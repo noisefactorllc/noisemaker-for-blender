@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""gui-harnesses -- run the native Blender harnesses that need a GUI session.
+
+Runs each blender/harness/test_*.py harness that draws with the GPU in its own
+Blender process, in a logged-in graphics session, and grades it from the marker
+lines and JSON evidence it writes: most harnesses quit Blender with exit code 0
+whether they pass or fail, so an exit code alone never passes a harness. Each
+process gets its own Blender user resources directory, so the host user's
+Blender configuration is never read or changed, and a timeout, after which the
+runner stops that Blender process by its PID.
+
+Harnesses that send keyboard or mouse input to the session are never run, and
+nor is test_live_performance.py. test_backend_contract.py runs in tests.yml
+with --background, and test_pngread.py runs in scripts/test. Every other
+harness must be listed here: an unlisted harness fails the run.
+
+Prints one `HARNESS <name> PASS|FAIL ...` line per harness and a final
+`GUI-HARNESSES {...}` line, and exits 0 only when every listed harness passed.
+
+Environment:
+  NM_BLENDER         Blender executable (required)
+  NM_REFERENCE_ROOT  reference noisemaker checkout at parity/reference-revision
+                     (required: the integration harness's graph inputs)
+  NM_HARNESS_WORK    a new or empty directory for evidence and logs
+                     (default: a new directory under parity/out/)
+  NM_HARNESS_ONLY    comma-separated harness names to run (a local aid; the
+                     summary still counts every listed harness as expected)
+  NM_HARNESS_TIMEOUT seconds that caps each Blender process's own timeout
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HARNESS = ROOT / 'blender' / 'harness'
+OUT = ROOT / 'parity' / 'out'
+
+# Never run here, each with its reason.
+EXCLUDED = {
+    'test_interactive_gui.py': 'sends keyboard and mouse input to the session',
+    'test_interactive_mac.py': 'sends keyboard and mouse input to the session',
+    'test_live_performance.py': 'excluded from the GPU job',
+    'test_backend_contract.py': 'runs in tests.yml with --background',
+    'test_pngread.py': 'runs in scripts/test',
+}
+
+
+class Failure(Exception):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise Failure(reason)
+
+
+def read_json(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError) as error:
+        raise Failure('%s is missing or unreadable: %s' % (Path(path).name, error))
+
+
+class Runner:
+    def __init__(self, blender, work, reference):
+        self.blender, self.work, self.reference = blender, work, reference
+
+    def blender_run(self, name, label, args, env=None, timeout=300, background=False, factory=True, blend=None):
+        """One Blender process; returns (exit code, log text). Times out by stopping that PID."""
+        cap = os.environ.get('NM_HARNESS_TIMEOUT')
+        timeout = min(timeout, int(cap)) if cap else timeout
+        user = self.work / name / ('user-' + label)
+        user.mkdir(parents=True, exist_ok=True)
+        argv = [self.blender]
+        if background:
+            argv.append('--background')
+        if factory:
+            argv.append('--factory-startup')
+        if blend is not None:
+            argv.append(str(blend))
+        argv += ['--python-exit-code', '1'] + args
+        # A harness's own BLENDER_USER_RESOURCES (two sessions that share preferences) wins.
+        full = dict(os.environ)
+        full['BLENDER_USER_RESOURCES'] = str(user)
+        full.update(env or {})
+        log = self.work / name / (label + '.log')
+        with open(log, 'wb') as out:
+            proc = subprocess.Popen(argv, cwd=str(ROOT), env=full, stdout=out, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL)
+            try:
+                code = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise Failure('%s timed out after %d s' % (label, timeout))
+        return code, log.read_text(errors='replace')
+
+    def harness(self, name, label, **kwargs):
+        return self.blender_run(name, label, ['--python', str(HARNESS / name)], **kwargs)
+
+    def evidence(self, name):
+        path = (self.work / name / 'evidence').resolve()
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    # -- one method per harness ------------------------------------------------------------
+
+    def bake_ownership(self, name):
+        code, log = self.harness(name, 'gui', timeout=420)
+        require(code == 0, 'Blender exited %d' % code)
+        require(not re.search(r'(?m)^  FAIL |GAP005 FAIL', log), 'a check failed')
+        expected = set(re.findall(r'check\("([a-z0-9-]+)"', (HARNESS / name).read_text()))
+        passed = set(re.findall(r'(?m)^  OK     ([a-z0-9-]+)', log))
+        require(expected and expected <= passed, 'checks without an OK line: %s' % sorted(expected - passed))
+
+    def final_render(self, name):
+        evidence = self.evidence(name)
+        env = {'NM_HARNESS_AUTOCLOSE': '1', 'NM_EVIDENCE_DIR': str(evidence)}
+        code, log = self.harness(name, 'gui', env=env)
+        require(code == 0, 'Blender exited %d' % code)
+        result = read_json(evidence / 'final_render.json')
+        require(result.get('status') == 'passed' and 'error' not in result, 'final_render.json: %s' % result.get('error', result.get('status')))
+        require(re.search(r'(?m)^FINAL RENDER PASS ', log), 'no FINAL RENDER PASS line')
+        # The background cache gate consumes this preparation in a fresh --background process.
+        code, log = self.harness('test_frame_cache_background.py', 'background', env=env, background=True)
+        require(code == 0, 'the background cache gate exited %d' % code)
+        cache = read_json(evidence / 'background_cache.json')
+        require(cache.get('status') == 'passed', 'background_cache.json: %s' % cache.get('status'))
+        require(re.search(r'(?m)^BACKGROUND CACHE PASS ', log), 'no BACKGROUND CACHE PASS line')
+
+    def host_inputs(self, name):
+        evidence = self.evidence(name)
+        code, _ = self.harness(name, 'gui', env={'NM_HARNESS_AUTOCLOSE': '1', 'NMR_INPUT_EVIDENCE': str(evidence / 'host-inputs.json')})
+        require(code == 0, 'Blender exited %d' % code)
+        result = read_json(evidence / 'host-inputs.json')
+        require(result.get('passed') is True, 'host-inputs.json: %s' % result.get('error', 'not passed'))
+
+    def host_workflows(self, name):
+        # Two sessions share one isolated user resources directory: session 2 reads the
+        # preferences session 1 saved. No --factory-startup, by the harness's design.
+        evidence = self.evidence(name)
+        blend = evidence / 'hostworkflows.blend'
+        shared = self.work / name / 'user-shared'
+        shared.mkdir(parents=True, exist_ok=True)
+        env = {'NM_SAVE_BLEND': str(blend), 'BLENDER_USER_RESOURCES': str(shared)}
+        code, log = self.harness(name, 'session1', env=dict(env, NM_HOSTWORKFLOWS='1'), factory=False)
+        require(code == 0 and re.search(r'HOSTWORKFLOWS SESSION1 PASS', log), 'session 1 did not pass (exit %d)' % code)
+        code, log = self.harness(name, 'session2', env=dict(env, NM_HOSTWORKFLOWS='2'), factory=False, blend=blend)
+        require(code == 0 and re.search(r'HOSTWORKFLOWS SESSION2 PASS', log), 'session 2 did not pass (exit %d)' % code)
+        # The harness leaves the pixel comparison of its saved and reopened renders to the runner.
+        sys.path.insert(0, str(HARNESS))
+        import pngread
+        try:
+            saved = pngread.read_png_rgba(str(blend) + '.png')
+            reopened = pngread.read_png_rgba(str(blend) + '.reopen.png')
+        except (OSError, ValueError) as error:
+            raise Failure('the saved or reopened render is unreadable: %s' % error)
+        require(saved == reopened, 'the reopened render differs from the saved render')
+
+    def hsv_sector_wrap(self, name):
+        code, log = self.harness(name, 'gui')
+        require(code == 0 and re.search(r'HSV-WRAP PASS', log), 'no HSV-WRAP PASS line (exit %d)' % code)
+
+    def integration(self, name):
+        # The harness skips invariants B and C without its inputs and still prints PASS, so the
+        # runner prepares them as parity/integration.sh does and fails on any skip.
+        OUT.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ, NM_REFERENCE_ROOT=str(self.reference))
+        graphs = [('parity/programs/adjust.dsl', 'adjust')] + [('parity/corpus/%s.dsl' % n, n) for n in ('bRUa1g', 'kQ_2mw', 'MQ2ojg')]
+        for source, stem in graphs:
+            target = OUT / (stem + '.graph.json')
+            done = subprocess.run(['node', 'tools/export-graph.mjs', '--file', source, str(target)], cwd=str(ROOT), env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+            require(done.returncode == 0 and target.is_file(), 'export-graph failed for %s' % source)
+        golden = OUT / 'adjust.golden.png'
+        if golden.exists():
+            golden.unlink()
+        jobs = json.dumps([{'graph': 'parity/out/adjust.graph.json', 'out': 'parity/out/adjust.golden.png'}])
+        code, _ = self.blender_run(name, 'golden', ['--python', str(HARNESS / 'render_all.py')], env={'NM_JOBS': jobs})
+        require(golden.is_file(), 'render_all.py wrote no adjust golden (exit %d)' % code)
+        code, log = self.harness(name, 'gui')
+        require(code == 0, 'Blender exited %d' % code)
+        skipped = re.search(r'(?m)^\s*INVARIANT [A-Z] skipped[^\n]*', log)
+        require(not skipped, 'an invariant was skipped: %s' % (skipped.group(0).strip() if skipped else ''))
+        require(re.search(r'INVARIANT B \(bake == golden\)', log), 'invariant B did not run')
+        for stem in ('bRUa1g', 'kQ_2mw', 'MQ2ojg'):
+            require(re.search(r'C\(compile_graph==graph\.json\)[^\n]*\[%s\]' % stem, log), 'invariant C did not run for %s' % stem)
+        require(re.search(r'(?m)INTEGRATION PASS', log) and not re.search(r'INTEGRATION FAIL', log), 'no INTEGRATION PASS line')
+
+    def live_interactive(self, name):
+        evidence = self.evidence(name)
+        code, _ = self.harness(name, 'gui', env={'NM_HARNESS_AUTOCLOSE': '1', 'NM_EVIDENCE_DIR': str(evidence)})
+        require(code == 0, 'Blender exited %d' % code)
+        result = read_json(evidence / 'interactive.json')
+        require(result.get('success') is True, 'interactive.json: %s' % result.get('error'))
+
+    def live_preview(self, name):
+        evidence = self.evidence(name)
+        code, _ = self.harness(name, 'gui', env={'NM_HARNESS_AUTOCLOSE': '1', 'NM_EVIDENCE_DIR': str(evidence)})
+        require(code == 0, 'Blender exited %d' % code)
+        result = read_json(evidence / 'result.json')
+        require(result.get('success') is True, 'result.json: %s' % result.get('error'))
+
+    def prepared_geometry(self, name):
+        evidence = self.evidence(name)
+        env = {'NM_HARNESS_AUTOCLOSE': '1', 'NM_EVIDENCE_DIR': str(evidence)}
+        code, log = self.harness(name, 'prepare', env=dict(env, NM_GN_PHASE='prepare'))
+        require(code == 0 and read_json(evidence / 'gn_prepare.json').get('status') == 'passed', 'the prepare phase did not pass (exit %d)' % code)
+        code, log = self.harness(name, 'consume', env=dict(env, NM_GN_PHASE='consume'), background=True)
+        require(code == 0 and read_json(evidence / 'gn_consume.json').get('status') == 'passed', 'the consume phase did not pass (exit %d)' % code)
+
+    def render_session_native(self, name):
+        evidence = self.evidence(name)
+        code, _ = self.harness(name, 'gui', env={'NM_HARNESS_AUTOCLOSE': '1', 'NM_EVIDENCE_DIR': str(evidence)})
+        require(code == 0, 'Blender exited %d' % code)
+        result = read_json(evidence / 'render_session.json')
+        require(result.get('status') == 'passed', 'render_session.json: %s' % result.get('error', result.get('status')))
+
+    def save_reopen_live(self, name):
+        evidence = self.evidence(name)
+        env = {'NM_HARNESS_AUTOCLOSE': '1', 'NM_EVIDENCE_DIR': str(evidence)}
+        for phase, blend in (('create', None), ('verify', evidence / 'live-instance.blend'), ('post_redo_verify', evidence / 'post-redo.blend')):
+            require(blend is None or blend.is_file(), '%s has no %s to open' % (phase, blend.name if blend else ''))
+            code, _ = self.harness(name, phase, env=dict(env, NM_LIVE_PHASE=phase), blend=blend)
+            result = read_json(evidence / (phase + '.json'))
+            require(code == 0 and result.get('success') is True, 'phase %s: %s (exit %d)' % (phase, result.get('error'), code))
+
+    def shader_catalog_native(self, name):
+        evidence = self.evidence(name)
+        code, _ = self.harness(name, 'gui', env={'NM_HARNESS_AUTOCLOSE': '1', 'NM_EVIDENCE_DIR': str(evidence)})
+        require(code == 0, 'Blender exited %d' % code)
+        result = read_json(evidence / 'shader_catalog.json')
+        # The harness's own pass: every packaged shader ran and only its declared unsupported set failed.
+        require(result.get('status') == 'qualified_with_known_unsupported' and 'error' not in result,
+                'shader_catalog.json: %s' % result.get('error', result.get('status')))
+
+    def timeline(self, name):
+        evidence = self.evidence(name)
+        code, _ = self.harness(name, 'gui', env={'NM_HARNESS_AUTOCLOSE': '1', 'NM_EVIDENCE_DIR': str(evidence)})
+        require(code == 0, 'Blender exited %d' % code)
+        result = read_json(evidence / 'timeline.json')
+        require(result.get('passed') is True, 'timeline.json: %s' % result.get('error'))
+
+
+# Each run harness and the runner method that runs and grades it, in run order. A harness
+# that a method runs as a later phase of another is listed under the first.
+HARNESSES = [
+    ('test_bake_ownership.py', Runner.bake_ownership),
+    ('test_final_render.py', Runner.final_render),
+    ('test_host_inputs.py', Runner.host_inputs),
+    ('test_host_workflows.py', Runner.host_workflows),
+    ('test_hsv_sector_wrap.py', Runner.hsv_sector_wrap),
+    ('test_integration.py', Runner.integration),
+    ('test_live_interactive.py', Runner.live_interactive),
+    ('test_live_preview.py', Runner.live_preview),
+    ('test_prepared_geometry.py', Runner.prepared_geometry),
+    ('test_render_session_native.py', Runner.render_session_native),
+    ('test_save_reopen_live.py', Runner.save_reopen_live),
+    ('test_shader_catalog_native.py', Runner.shader_catalog_native),
+    ('test_timeline.py', Runner.timeline),
+]
+PHASES = {'test_frame_cache_background.py': 'test_final_render.py'}
+
+
+def unlisted():
+    """Harness files that the runner neither runs nor excludes."""
+    known = {name for name, _ in HARNESSES} | set(PHASES) | set(EXCLUDED)
+    return sorted(path.name for path in HARNESS.glob('test_*.py') if path.name not in known)
+
+
+def main():
+    blender = os.environ.get('NM_BLENDER')
+    reference = os.environ.get('NM_REFERENCE_ROOT')
+    if not blender or not os.access(blender, os.X_OK):
+        print('gui-harnesses: NM_BLENDER must name an executable Blender', file=sys.stderr)
+        return 2
+    if not reference or not (Path(reference) / 'shaders').is_dir():
+        print('gui-harnesses: NM_REFERENCE_ROOT must name the reference checkout', file=sys.stderr)
+        return 2
+    missing = unlisted()
+    if missing:
+        print('gui-harnesses: harnesses neither run nor excluded: %s' % ', '.join(missing), file=sys.stderr)
+        return 1
+    if os.environ.get('NM_HARNESS_WORK'):
+        work = Path(os.environ['NM_HARNESS_WORK']).resolve()
+        work.mkdir(parents=True, exist_ok=True)
+        if any(work.iterdir()):
+            print('gui-harnesses: NM_HARNESS_WORK must be a new or empty directory', file=sys.stderr)
+            return 2
+    else:
+        OUT.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix='gui-harnesses-', dir=str(OUT))).resolve()
+    only = [name for name in os.environ.get('NM_HARNESS_ONLY', '').split(',') if name]
+    runner = Runner(blender, work, Path(reference).resolve())
+    passed = failed = 0
+    for name, method in HARNESSES:
+        if only and name not in only:
+            continue
+        started = time.monotonic()
+        (work / name).mkdir(parents=True, exist_ok=True)
+        try:
+            method(runner, name)
+        except Failure as failure:
+            failed += 1
+            print('HARNESS %s FAIL %s seconds=%d' % (name, failure, time.monotonic() - started), flush=True)
+            continue
+        passed += 1
+        print('HARNESS %s PASS seconds=%d' % (name, time.monotonic() - started), flush=True)
+    expected = len(HARNESSES)
+    print('GUI-HARNESSES %s' % json.dumps({'expected': expected, 'passed': passed, 'failed': failed,
+                                           'not_run': expected - passed - failed, 'work': str(work)}), flush=True)
+    return 0 if passed == expected else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
