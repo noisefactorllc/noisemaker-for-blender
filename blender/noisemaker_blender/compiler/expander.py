@@ -751,8 +751,9 @@ def expand(compilation_result, options=None):
                     # copied verbatim. `name`/`type` stay queryable metadata
                     # (backend shader-kind dispatch remains source-derived);
                     # `viewport` is resolved to backend x/y/w/h numbers by
-                    # Pipeline.resolve_pass_viewport(); `clear` drives the
-                    # WebGPU render-pass loadOp; `samplerTypes` selects
+                    # Pipeline.resolve_pass_viewport(); `clear` clears render-pass
+                    # colour output attachments to transparent black on both
+                    # WebGL2 and WebGPU; `samplerTypes` selects
                     # per-binding samplers in the WebGPU backend.
                     "name": pass_def.get("name", _UNDEFINED),
                     "type": pass_def.get("type", _UNDEFINED),

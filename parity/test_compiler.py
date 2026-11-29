@@ -1595,6 +1595,30 @@ class CompilerTests(unittest.TestCase):
         self.assertEqual(resolved_dim, {"x": 2, "y": 4, "w": 32, "h": 64})
         self.assertEqual(dim_pass["viewportResolved"], {"x": 2, "y": 4, "w": 32, "h": 64})
 
+    def test_resolve_pass_viewport_omitted_and_zero_origins_resolve_to_0(self):
+        # Mirrors reference test_pass_fields.js 'resolvePassViewport resolves
+        # omitted and explicit zero origins to 0' (upstream a3d53a4d, 96f336c6):
+        # origins resolve with a 0 floor instead of clamping to 1.
+        from noisemaker_blender.runtime.pipeline import resolve_pass_viewport
+
+        cases = [
+            ({"width": 32, "height": 32}, {}, {"x": 0, "y": 0, "w": 32, "h": 32}),
+            ({"x": 0, "y": 0, "width": 32, "height": 32}, {}, {"x": 0, "y": 0, "w": 32, "h": 32}),
+            ({"w": 24, "h": 20}, {}, {"x": 0, "y": 0, "w": 24, "h": 20}),
+            ({"x": "0%", "y": "25%", "width": "50%", "height": "50%"}, {}, {"x": 0, "y": 16, "w": 32, "h": 32}),
+            ({"x": -4, "y": -2, "width": 16, "height": 16}, {}, {"x": 0, "y": 0, "w": 16, "h": 16}),
+            ({"width": {"param": "volumeSize", "default": 32},
+              "height": {"param": "volumeSize", "power": 2, "default": 1024}},
+             {"volumeSize": 32}, {"x": 0, "y": 0, "w": 32, "h": 1024}),
+            ({"x": {"param": "ox", "paramDefault": 0}, "y": {"param": "oy", "paramDefault": 0},
+              "width": 16, "height": 12}, {"ox": 0, "oy": 0}, {"x": 0, "y": 0, "w": 16, "h": 12}),
+        ]
+        for viewport, uniforms, expected in cases:
+            with self.subTest(viewport=viewport):
+                pass_obj = {"viewport": viewport, "uniforms": uniforms}
+                resolved = resolve_pass_viewport(pass_obj, 64, 64)
+                self.assertEqual(pass_obj["viewportResolved"], expected)
+
     def test_expander_pass_field_propagation_all_gap005_fields(self):
         from noisemaker_blender.compiler.expander import expand
         from noisemaker_blender.compiler.registry import _register

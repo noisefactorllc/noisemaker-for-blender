@@ -186,13 +186,13 @@ class GpuBackend:
         return gpu.capabilities.max_texture_size_get()
 
     # ---- dimension resolution (reference/04 §resolveDimension) -------------
-    def resolve_dim(self, spec, uniforms, axis="width"):
+    def resolve_dim(self, spec, uniforms, axis="width", min=1):
         _, warned_dim, _ = self._diagnostic_state()
         screen_size = (getattr(self, "height", self.size) if axis == "height"
                        else getattr(self, "width", self.size))
         return resolve_dimension(spec, screen_size, uniforms,
                                  diagnostics=self.diagnostics,
-                                 warned=warned_dim)
+                                 warned=warned_dim, min=min)
 
     def _fmt(self, spec):
         diag, _, warned_fmt = self._diagnostic_state()
@@ -660,17 +660,16 @@ class GpuBackend:
         h_spec = vp.get("h", vp.get("height"))
         # A viewportResolved box (set by runtime resolve_pass_viewport) already
         # holds concrete pixel ints — consume it directly. Re-resolving it here
-        # clamped an authored 0 through resolve_dimension's max(1, ...) floor
-        # and drew every viewport-spec pass at (1, 1) instead of (0, 0): the
-        # leftmost column and the bottom GPU row of the 64x4096 volume-cache
-        # atlas were silently unwritten (measured on the M4 host: box=(1,1,64,4096)).
+        # clamped an authored 0 through the historical max(1, ...) floor before
+        # origins resolved with a 0 floor (upstream a3d53a4d, 96f336c6); the
+        # fallback re-resolution below keeps that 0 floor for raw specs.
         numeric = (isinstance(vx_spec, (int, float)) and not isinstance(vx_spec, bool) and
                    isinstance(vy_spec, (int, float)) and not isinstance(vy_spec, bool))
         if numeric:
             vx, vy = int(vx_spec), int(vy_spec)
         else:
-            vx = self.resolve_dim(vx_spec, merged) if vp.get("x") is not None else 0
-            vy = self.resolve_dim(vy_spec, merged) if vp.get("y") is not None else 0
+            vx = self.resolve_dim(vx_spec, merged, min=0) if vp.get("x") is not None else 0
+            vy = self.resolve_dim(vy_spec, merged, min=0) if vp.get("y") is not None else 0
         if isinstance(w_spec, (int, float)) and not isinstance(w_spec, bool) \
                 and isinstance(h_spec, (int, float)) and not isinstance(h_spec, bool):
             return vx, vy, int(w_spec), int(h_spec)
