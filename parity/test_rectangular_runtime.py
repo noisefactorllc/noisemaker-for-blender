@@ -28,8 +28,6 @@ class RectangularRuntimeTests(unittest.TestCase):
     def test_viewport_resolves_axis_specific_screen_dimensions(self):
         render_pass = {"viewport": {"x": 0, "y": 0, "w": "50%", "h": "50%"}}
         box = pipeline.resolve_pass_viewport(render_pass, 257, 129)
-        # Authored origins resolve with a 0 floor (upstream a3d53a4d): an
-        # explicit zero origin stays 0 instead of clamping to 1.
         self.assertEqual(box, {"x": 0, "y": 0, "w": 128, "h": 64})
 
     def test_size_alias_matches_explicit_square_session(self):

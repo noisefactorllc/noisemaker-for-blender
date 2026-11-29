@@ -659,20 +659,19 @@ class GpuBackend:
         w_spec = vp.get("w", vp.get("width"))
         h_spec = vp.get("h", vp.get("height"))
         # A viewportResolved box (set by runtime resolve_pass_viewport) already
-        # holds concrete pixel ints — consume it directly. Re-resolving it here
-        # clamped an authored 0 through the historical max(1, ...) floor before
-        # origins resolved with a 0 floor (upstream a3d53a4d, 96f336c6); the
-        # fallback re-resolution below keeps that 0 floor for raw specs.
+        # holds concrete pixel ints — consume it directly, with the upstream
+        # floors applied (origins 0, sizes 1; upstream a3d53a4d, 96f336c6).
+        # The fallback re-resolution below keeps those floors for raw specs.
         numeric = (isinstance(vx_spec, (int, float)) and not isinstance(vx_spec, bool) and
                    isinstance(vy_spec, (int, float)) and not isinstance(vy_spec, bool))
         if numeric:
-            vx, vy = int(vx_spec), int(vy_spec)
+            vx, vy = max(0, int(vx_spec)), max(0, int(vy_spec))
         else:
             vx = self.resolve_dim(vx_spec, merged, min=0) if vp.get("x") is not None else 0
             vy = self.resolve_dim(vy_spec, merged, min=0) if vp.get("y") is not None else 0
         if isinstance(w_spec, (int, float)) and not isinstance(w_spec, bool) \
                 and isinstance(h_spec, (int, float)) and not isinstance(h_spec, bool):
-            return vx, vy, int(w_spec), int(h_spec)
+            return vx, vy, max(1, int(w_spec)), max(1, int(h_spec))
         vw = self.resolve_dim(w_spec, merged) if w_spec is not None else default_w
         vh = self.resolve_dim(h_spec, merged) if h_spec is not None else default_h
         return int(vx), int(vy), int(vw), int(vh)

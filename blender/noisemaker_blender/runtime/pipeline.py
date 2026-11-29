@@ -790,9 +790,6 @@ def resolve_pass_viewport(pass_obj, width, height, cache_holder=None):
         return spec
 
     uniforms = pass_obj.get("uniforms") or {}
-    # Authored origins resolve with a 0 floor: an omitted or explicit-zero
-    # origin coalesces to 0 instead of clamping to 1 (upstream a3d53a4d,
-    # 96f336c6), preserving the bottom-of-presented-image y: 0 convention.
     x_spec = spec.get("x")
     y_spec = spec.get("y")
     x = resolve_dimension(0 if x_spec is None else x_spec, width, uniforms, min=0)

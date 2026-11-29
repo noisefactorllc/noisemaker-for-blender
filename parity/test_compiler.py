@@ -1596,9 +1596,6 @@ class CompilerTests(unittest.TestCase):
         self.assertEqual(dim_pass["viewportResolved"], {"x": 2, "y": 4, "w": 32, "h": 64})
 
     def test_resolve_pass_viewport_omitted_and_zero_origins_resolve_to_0(self):
-        # Mirrors reference test_pass_fields.js 'resolvePassViewport resolves
-        # omitted and explicit zero origins to 0' (upstream a3d53a4d, 96f336c6):
-        # origins resolve with a 0 floor instead of clamping to 1.
         from noisemaker_blender.runtime.pipeline import resolve_pass_viewport
 
         cases = [
