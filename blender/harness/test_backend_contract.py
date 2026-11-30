@@ -228,6 +228,113 @@ assert _box == (0, 0, 64, 4096), _box
 
 print("BACKEND CONTRACT PASS — pass viewport box consumes resolved pixel ints")
 
+from contextlib import contextmanager
+from copy import deepcopy
+from types import SimpleNamespace
+from noisemaker_blender.compiler.compiler import compile_graph
+from noisemaker_blender.compiler import registry as _registry
+
+_mesh_original = _registry.get_effect("render.meshRender")
+_missing_clear = object()
+
+
+def _expanded_mesh_pass(clear):
+    definition = deepcopy(_mesh_original)
+    triangle = next(p for p in definition["passes"] if p.get("drawMode") == "triangles")
+    if clear is _missing_clear:
+        triangle.pop("clear", None)
+    else:
+        triangle["clear"] = clear
+    _registry._register(definition)
+    try:
+        graph = compile_graph("search render\nmeshLoader().meshRender().write(o0)\nrender(o0)")
+    finally:
+        _registry._register(_mesh_original)
+    return next(p for p in graph["passes"] if p.get("drawMode") == "triangles")
+
+
+class _RecordingFramebuffer:
+    def __init__(self):
+        self.clears = []
+
+    def clear(self, **kwargs):
+        self.clears.append(kwargs)
+
+
+class _RecordingOffscreen:
+    @contextmanager
+    def bind(self):
+        yield
+
+
+class _RecordingState:
+    def __init__(self, framebuffer):
+        self.framebuffer = framebuffer
+
+    def active_framebuffer_get(self):
+        return self.framebuffer
+
+    def blend_get(self):
+        return "NONE"
+
+    def blend_set(self, _value):
+        pass
+
+    def viewport_get(self):
+        return (0, 0, 8, 8)
+
+    def viewport_set(self, *_box):
+        pass
+
+    def depth_test_get(self):
+        return "NONE"
+
+    def depth_test_set(self, _value):
+        pass
+
+    def depth_mask_get(self):
+        return False
+
+    def depth_mask_set(self, _value):
+        pass
+
+
+class _RecordingBatch:
+    def __init__(self, **_kwargs):
+        pass
+
+    def draw(self, _shader):
+        pass
+
+
+_framebuffer = _RecordingFramebuffer()
+_state = _RecordingState(_framebuffer)
+_triangle_backend = GpuBackend.__new__(GpuBackend)
+_triangle_backend.compile = lambda *_args: (SimpleNamespace(bind=lambda: None), {}, None)
+_triangle_backend._sync_async_overlay = lambda *_args: None
+_triangle_backend._resolve_outputs = lambda *_args: ([_RecordingOffscreen()], 8, 8)
+_triangle_backend._read = lambda *_args: SimpleNamespace(vertex_count=3)
+_triangle_backend._resolve_pass_viewport_box = lambda *_args: (0, 0, 8, 8)
+_triangle_backend._blend_mode = lambda *_args: "NONE"
+_triangle_backend._bind_inputs = lambda *_args: None
+_triangle_backend._points_vbuf = lambda *_args: object()
+_real_gpu, _real_batch = _gb.gpu, _gb.GPUBatch
+try:
+    _gb.gpu = SimpleNamespace(state=_state)
+    _gb.GPUBatch = _RecordingBatch
+    for _clear in (True, False, _missing_clear):
+        _pass = _expanded_mesh_pass(_clear)
+        assert _pass["passType"] == "effect" and _pass["drawMode"] == "triangles"
+        _framebuffer.clears.clear()
+        _triangle_backend.execute(_pass, {}, {})
+        assert sum("depth" in item for item in _framebuffer.clears) == 1
+        _colors = [item["color"] for item in _framebuffer.clears if "color" in item]
+        assert _colors == ([(0.0, 0.0, 0.0, 0.0)] if _clear is True else []), (
+            _clear, _framebuffer.clears)
+finally:
+    _gb.gpu, _gb.GPUBatch = _real_gpu, _real_batch
+print("BACKEND CONTRACT PASS — expanded triangle effect clear controls color without changing depth")
+
 print("BACKEND CONTRACT PASS — global surface refreshed when format or dimensions change")
 
 # A volume surface that no write3d exported keeps the native 64^3 atlas

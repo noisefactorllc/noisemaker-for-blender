@@ -732,6 +732,8 @@ class GpuBackend:
         try:
             with _preserve_gpu_state():
                 with offs[0].bind():
+                    if p.get("clear"):
+                        gpu.state.active_framebuffer_get().clear(color=(0.0, 0.0, 0.0, 0.0))
                     gpu.state.active_framebuffer_get().clear(depth=1.0)
                     gpu.state.depth_test_set("LESS")
                     gpu.state.depth_mask_set(True)
