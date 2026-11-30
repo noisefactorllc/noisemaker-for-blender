@@ -89,16 +89,16 @@ vpy="$venv/bin/python"
 # below what the changed paths require.
 run_all=1
 run_pngread=0
-declare -A seen=()
+seen=$'\n'
 unit_selection=()
 gate_selection=()
 add_unit() {
   [[ -f "$1" ]] || return 0
-  [[ -n "${seen[$1]-}" ]] && return 0
-  seen[$1]=1
+  [[ "$seen" == *$'\n'"unit:$1"$'\n'* ]] && return 0
+  seen+="unit:$1"$'\n'
   unit_selection+=("$1")
 }
-add_gate() { [[ -n "${seen[gate:$1]-}" ]] || { seen[gate:$1]=1; gate_selection+=("$1"); }; }
+add_gate() { [[ "$seen" == *$'\n'"gate:$1"$'\n'* ]] || { seen+="gate:$1"$'\n'; gate_selection+=("$1"); }; }
 if [[ -n "${NM_CHANGED_FILES:-}" && -n "${NM_CHANGED_FILES//[[:space:]]/}" ]]; then
   run_all=0
   all_mapped=1
@@ -116,16 +116,11 @@ if [[ -n "${NM_CHANGED_FILES:-}" && -n "${NM_CHANGED_FILES//[[:space:]]/}" ]]; t
           for g in lex parse compile expanded graph; do add_gate "$g"; done
         fi
         hit=1 ;;
-      parity/*)
-        for g in lex parse compile expanded graph; do add_gate "$g"; done
-        hit=1 ;;
-      blender/noisemaker_blender/compiler/*)
-        for g in lex parse compile expanded graph; do add_gate "$g"; done
-        add_unit "parity/test_compiler.py"
-        hit=1 ;;
+      parity/*|blender/noisemaker_blender/compiler/*|\
       blender/noisemaker_blender/effects/*|blender/noisemaker_blender/shaders/*)
-        for g in lex parse compile expanded graph; do add_gate "$g"; done
-        add_unit "parity/test_particle_input_textures.py"
+        # Helper imports and generated resources cannot be mapped by their
+        # literal paths to every covering unit suite. Run all units and gates.
+        run_all=1
         hit=1 ;;
       blender/harness/*) run_pngread=1; hit=1 ;;
     esac
