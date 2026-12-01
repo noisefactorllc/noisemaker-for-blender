@@ -101,7 +101,8 @@ async function collectEffects (filter) {
       try {
         effectMod = await import(pathToFileURL(defPath).href)
       } catch (err) {
-        process.stderr.write(`[convert-defs] skip ${namespace}/${name}: ${err?.message || err}\n`)
+        process.stderr.write(`[convert-defs] import failure ${namespace}/${name}: ${err?.message || err}\n`)
+        process.exitCode = 1
         continue
       }
       const def = effectMod.default
@@ -308,12 +309,18 @@ function normalizeEffect (instance, namespace, name) {
 
 async function main () {
   const argv = process.argv.slice(2)
+  const usage = 'Usage: convert-defs-blender.mjs [--dry-run] [namespace/effect]'
+  const invalidFlag = argv.find(a => a.startsWith('-') && a !== '--dry-run')
+  const filters = argv.filter(a => !a.startsWith('-'))
+  if (invalidFlag || filters.length > 1) {
+    throw new Error(`${usage}\n${invalidFlag ? `Unknown option: ${invalidFlag}` : 'Too many effect filters'}`)
+  }
   const dryRun = argv.includes('--dry-run')
-  const filter = argv.find(a => !a.startsWith('--')) || null
+  const filter = filters[0] || null
 
   const collected = await collectEffects(filter)
   if (process.exitCode) {
-    throw new Error('[convert-defs] Aborting: validation errors encountered during collection')
+    throw new Error('[convert-defs] Aborting: validation or import errors encountered during collection')
   }
 
   // Clean regen: remove stale per-namespace dirs so a renamed/removed effect
