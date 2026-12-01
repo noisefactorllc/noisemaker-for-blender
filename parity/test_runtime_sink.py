@@ -167,6 +167,50 @@ class SinkManagerTests(unittest.TestCase):
             "format": "rgba8unorm",
         })
 
+    def test_add_closes_late_sink_when_configure_closes_manager(self):
+        manager = SinkManager()
+        early = RecordingSink()
+        manager.add(early)
+        manager.configure({"width": 3, "height": 2})
+
+        class ClosingSink(RecordingSink):
+            def configure(self, descriptor):
+                super().configure(descriptor)
+                manager.close()
+
+        late = ClosingSink()
+        with self.assertRaisesRegex(RuntimeError, "SinkManager is closed"):
+            manager.add(late)
+
+        self.assertEqual(early.events[-1], ("close", None))
+        self.assertEqual([event[0] for event in late.events], ["configure", "close"])
+        self.assertEqual(manager.stats, {})
+        self.assertEqual(manager._registrations, [])
+
+    def test_add_rejects_reentrant_registration_of_same_sink(self):
+        manager = SinkManager()
+        manager.configure({"width": 3, "height": 2})
+
+        class ReaddingSink(RecordingSink):
+            def configure(self, descriptor):
+                super().configure(descriptor)
+                if len(self.events) == 1:
+                    manager.add(self)
+
+        sink = ReaddingSink()
+        with self.assertRaisesRegex(ValueError, "Sink is already registered"):
+            manager.add(sink)
+
+        self.assertNotIn(sink, manager.stats)
+        self.assertEqual(manager._registrations, [])
+        manager.submit("global_o0", 1)
+        self.assertEqual([event[0] for event in sink.events], ["configure"])
+
+        manager.add(sink)
+        self.assertIn(sink, manager.stats)
+        manager.remove(sink)
+        self.assertEqual(manager._registrations, [])
+
     def test_isolates_failures_and_counts_submit_outcomes(self):
         reported = []
         manager = SinkManager(on_error=lambda error, sink: reported.append((str(error), sink)))

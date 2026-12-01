@@ -9,6 +9,7 @@ the single source of truth for the block layout, shared by:
 Verified against Blender's actual struct layout by blender/harness/spike_ubo*.py (the std140
 alignment traps — vec3 to 16, vec2 to 8 after a vec3 — land exactly where this computes them).
 """
+import re as _re
 import struct as _struct
 
 import numpy as np
@@ -570,6 +571,26 @@ def rewrite_uniform_refs(src, fields, instance=INSTANCE):
     return "".join(out)
 
 
+def vector_components(value, width, allow_hex=False, allow_scalar=False, name="vector"):
+    """Normalize a vector to its declared width; return components and truncation state."""
+    if isinstance(value, str):
+        if (not allow_hex or width not in (3, 4)
+                or not _re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", value)):
+            raise TypeError("%s requires numeric components or a hex color" % name)
+        components = [int(value[index:index + 2], 16) / 255.0
+                      for index in range(1, len(value), 2)]
+        if width == 4 and len(components) == 3:
+            components.append(1.0)
+    else:
+        try:
+            components = list(value)
+        except TypeError:
+            if not allow_scalar:
+                raise TypeError("%s requires numeric components" % name) from None
+            components = [value]
+    return components[:width], len(components) > width
+
+
 def pack(fields, values):
     """Pack values (dict name->value) into a std140 float32 numpy array matching layout().
     Ints/bools are bit-cast into the float buffer — only the bytes matter; the shader reads
@@ -587,10 +608,10 @@ def pack(fields, values):
         elif ctype == "BOOL":
             _struct.pack_into("<i", buf, off, 1 if v else 0)
         elif ctype in ("VEC2", "VEC3", "VEC4"):
-            for i, c in enumerate(list(v)):
+            for i, c in enumerate(vector_components(v, int(ctype[-1]), allow_hex=True, name=name)[0]):
                 _struct.pack_into("<f", buf, off + 4 * i, float(c))
         elif ctype in ("IVEC2", "IVEC3", "IVEC4"):
-            for i, c in enumerate(list(v)):
+            for i, c in enumerate(vector_components(v, int(ctype[-1]), name=name)[0]):
                 _struct.pack_into("<i", buf, off + 4 * i, int(c))
     # np.frombuffer preserves the exact bytes (incl. int bit patterns that look like NaN
     # floats) — pure-Python float() round-trips would not.
@@ -634,7 +655,8 @@ def pack_with_layout(uniforms, layout, slots):
         if len(comps) == 1:
             buf[base] = 1.0 if v is True else (0.0 if v is False else float(v))
         else:
-            seq = list(v) if isinstance(v, (list, tuple)) else [v]
-            for i in range(min(len(seq), len(comps))):
+            seq, _ = vector_components(v, len(comps), allow_hex=True,
+                                       allow_scalar=True, name=name)
+            for i in range(len(seq)):
                 buf[base + i] = float(seq[i])
     return buf

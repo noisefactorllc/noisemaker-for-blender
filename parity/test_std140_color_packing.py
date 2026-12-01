@@ -1,0 +1,62 @@
+"""Hex colors and vector bounds in Blender's std140 packers."""
+import struct
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
+from noisemaker_blender.backend import std140
+
+
+class Std140ColorPackingTests(unittest.TestCase):
+    def test_pack_hex_rgb_and_rgba_match_push_constant_components(self):
+        rgb = std140.pack([("VEC3", "color"), ("FLOAT", "next")],
+                          {"color": "#ff8040", "next": 0.25})
+        self.assertAlmostEqual(rgb[0], 1.0)
+        self.assertAlmostEqual(rgb[1], 128 / 255)
+        self.assertAlmostEqual(rgb[2], 64 / 255)
+        self.assertEqual(rgb[3], 0.0)
+        self.assertEqual(rgb[4], 0.25)
+
+        rgba = std140.pack([("VEC4", "color")], {"color": "#ff804080"})
+        for actual, expected in zip(rgba, (1.0, 128 / 255, 64 / 255, 128 / 255)):
+            self.assertAlmostEqual(actual, expected)
+        opaque = std140.pack([("VEC4", "color")], {"color": "#ff8040"})
+        self.assertEqual(opaque[3], 1.0)
+
+    def test_pack_clamps_float_and_int_vectors_before_adjacent_fields(self):
+        floats = std140.pack([("VEC2", "vector"), ("FLOAT", "next")],
+                             {"vector": [1.0, 2.0, 99.0]})
+        self.assertEqual(tuple(floats[:3]), (1.0, 2.0, 0.0))
+        ints = std140.pack([("IVEC2", "vector"), ("INT", "next")],
+                           {"vector": [1, 2, 99]})
+        self.assertEqual(struct.unpack("<3i", ints.tobytes()[:12]), (1, 2, 0))
+        vec3 = std140.pack([("VEC3", "vector")], {"vector": [1, 2, 3, 99]})
+        self.assertEqual(tuple(vec3[:4]), (1.0, 2.0, 3.0, 0.0))
+
+    def test_pack_with_layout_hex_and_overlength_values_respect_declared_width(self):
+        layout = {
+            "color": {"slot": 0, "components": "xyz"},
+            "next": {"slot": 0, "components": "w"},
+        }
+        rgb = std140.pack_with_layout({"color": "#ff8040", "next": 0.25}, layout, 1)
+        for actual, expected in zip(rgb, (1.0, 128 / 255, 64 / 255, 0.25)):
+            self.assertAlmostEqual(actual, expected)
+        rgba = std140.pack_with_layout({"color": "#ff804080"},
+                                       {"color": {"slot": 0, "components": "xyzw"}}, 1)
+        self.assertAlmostEqual(rgba[3], 128 / 255)
+        overlength = std140.pack_with_layout({"color": [1, 2, 3, 99]}, layout, 1)
+        self.assertEqual(tuple(overlength), (1.0, 2.0, 3.0, 0.0))
+
+    def test_malformed_hex_strings_raise_type_error(self):
+        with self.assertRaises(TypeError):
+            std140.pack([("VEC3", "color")], {"color": "#not-a-color"})
+        with self.assertRaises(TypeError):
+            std140.pack_with_layout({"color": "#not-a-color"},
+                                    {"color": {"slot": 0, "components": "xyz"}}, 1)
+        with self.assertRaises(TypeError):
+            std140.pack([("VEC3", "color")], {"color": 0.5})
+
+
+if __name__ == "__main__":
+    unittest.main()

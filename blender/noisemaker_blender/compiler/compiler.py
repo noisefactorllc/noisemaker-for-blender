@@ -42,6 +42,8 @@ stdlib-only and self-contained: imports only sibling compiler modules + stdlib.
 
 from __future__ import annotations
 
+import math
+
 from .compile import compile
 from .expander import expand
 from .resources import allocate_resources
@@ -381,7 +383,8 @@ def _normalize_pass(pass_, programs, define_map):
                 if isinstance(v, bool):
                     out["defines"][define_name] = 1 if v else 0
                 else:
-                    out["defines"][define_name] = int(_trunc(float(v)))
+                    number = float(v)
+                    out["defines"][define_name] = _trunc(number) if math.isfinite(number) else None
                 del out["uniforms"][global_key]
 
     # Optional execution modifiers -- only emit when present (key order matches

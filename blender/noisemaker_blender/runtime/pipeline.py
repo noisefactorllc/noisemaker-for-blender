@@ -678,6 +678,26 @@ def _record_dimension_fallback(spec, screen_size, diagnostics, warned):
     })
 
 
+def _finite_dimension_number(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _transform_dimension_number(value, spec):
+    try:
+        if spec.get("multiply") is not None:
+            value *= spec["multiply"]
+        if spec.get("power") is not None:
+            value = value ** spec["power"]
+    except (ArithmeticError, TypeError, ValueError):
+        return None
+    return value if _finite_dimension_number(value) else None
+
+
 def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned=None):
     """Resolve an authored dimension expression against screen size and uniforms.
 
@@ -700,25 +720,23 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
     if isinstance(spec, dict):
         if spec.get("param") is not None:
             val = uniforms.get(spec["param"], spec.get("default", spec.get("paramDefault", 64)))
-            if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
+            if not _finite_dimension_number(val):
                 # Func wrappers and other nonnumeric authored values are not
                 # evaluated by the runtime. Use the texture spec's existing
                 # numeric default so backends never allocate a NaN size.
-                if spec.get("default") is not None:
+                if _finite_dimension_number(spec.get("default")):
                     val = spec["default"]
                 else:
-                    val = spec.get("paramDefault", 64)
-                    if spec.get("multiply") is not None:
-                        val *= spec["multiply"]
-                    if spec.get("power") is not None:
-                        val = val ** spec["power"]
+                    val = _transform_dimension_number(spec.get("paramDefault", 64), spec)
             else:
-                if spec.get("multiply") is not None:
-                    val *= spec["multiply"]
-                if spec.get("power") is not None:
-                    val = val ** spec["power"]
+                val = _transform_dimension_number(val, spec)
+                if val is None:
+                    if _finite_dimension_number(spec.get("default")):
+                        val = spec["default"]
+                    else:
+                        val = _transform_dimension_number(spec.get("paramDefault", 64), spec)
             if (spec.get("power") is not None or spec.get("multiply") is not None) \
-                    and uniforms.get(spec["param"]) is None and spec.get("default") is not None:
+                    and uniforms.get(spec["param"]) is None and _finite_dimension_number(spec.get("default")):
                 val = spec["default"]
             return max(1, int(math.floor(val)))
         if spec.get("screenDivide") is not None:
@@ -727,7 +745,14 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
                 div = spec.get("default", 1) or 1
             return max(1, int(round(screen_size / div)))
         if spec.get("scale") is not None:
-            return max(1, int(math.floor(screen_size * spec["scale"])))
+            computed = math.floor(screen_size * spec["scale"])
+            clamp = spec.get("clamp")
+            if isinstance(clamp, dict):
+                if clamp.get("min") is not None:
+                    computed = max(clamp["min"], computed)
+                if clamp.get("max") is not None:
+                    computed = min(clamp["max"], computed)
+            return max(1, computed)
     # An unknown object form (no param/screenDivide/scale key) keeps the
     # historical screen-size fallback but records it; an absent spec
     # (None) is a default, not an unknown form, and adds no diagnostic.

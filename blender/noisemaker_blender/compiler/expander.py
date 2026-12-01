@@ -43,6 +43,7 @@ stdlib-only and self-contained: imports only sibling compiler modules + stdlib.
 
 from __future__ import annotations
 
+import math
 import re
 
 from .registry import get_effect
@@ -1252,12 +1253,15 @@ def _is_int_str(s):
 def _js_value_str(v):
     """Stringify a define value the way JS template literals do (for cache keys).
 
-    Booleans become ``true``/``false``; everything else uses ``str``. Numbers in
-    the corpus are ints, so this matches; floats would print like Python, but no
-    define value in the catalog is a float.
+    Booleans and non-finite floats use JavaScript tokens. Finite values keep
+    the existing string representation.
     """
     if isinstance(v, bool):
         return "true" if v else "false"
+    if isinstance(v, float) and not math.isfinite(v):
+        if math.isnan(v):
+            return "NaN"
+        return "Infinity" if v > 0 else "-Infinity"
     return str(v)
 
 

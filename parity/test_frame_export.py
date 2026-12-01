@@ -105,6 +105,128 @@ class FrameExportQueueTests(unittest.TestCase):
             ("destroy", 0),
         ])
 
+    def test_configure_destroys_slot_returned_after_reentrant_close(self):
+        class ClosingAdapter(FakeAdapter):
+            def create_slot(self, index, descriptor):
+                slot = super().create_slot(index, descriptor)
+                queue.close()
+                return slot
+
+        adapter = ClosingAdapter()
+        queue = FrameExportQueue(adapter, slots=2)
+
+        queue.configure({"width": 4})
+
+        self.assertEqual([event[:2] for event in adapter.events],
+                         [("create", 0), ("destroy", 0)])
+        self.assertIsNone(queue.adapter)
+        self.assertFalse(queue.available)
+
+    def test_reconfigure_stops_when_slot_destruction_closes_queue(self):
+        class ClosingAdapter(FakeAdapter):
+            def destroy_slot(self, slot):
+                super().destroy_slot(slot)
+                queue.close()
+
+        adapter = ClosingAdapter()
+        queue = FrameExportQueue(adapter, slots=2)
+        queue.configure({"width": 4})
+
+        queue.configure({"width": 8})
+
+        self.assertEqual([event for event in adapter.events if event[0] == "create"],
+                         [("create", 0, {"width": 4}), ("create", 1, {"width": 4})])
+        self.assertEqual([event for event in adapter.events if event[0] == "destroy"],
+                         [("destroy", 0), ("destroy", 1)])
+        self.assertIsNone(queue.adapter)
+
+    def test_enqueue_does_not_accept_frame_after_reentrant_close(self):
+        class ClosingAdapter(FakeAdapter):
+            def begin(self, slot, texture_id, timestamp):
+                super().begin(slot, texture_id, timestamp)
+                queue.close()
+
+        adapter = ClosingAdapter()
+        queue = FrameExportQueue(adapter, slots=2)
+        queue.configure({"width": 4})
+
+        self.assertFalse(queue.enqueue("o0", 1, lambda *_: None))
+
+        self.assertEqual(queue.stats, {
+            "accepted": 0, "dropped": 1, "completed": 0, "failed": 0,
+        })
+        self.assertIsNone(queue.adapter)
+
+    def test_poll_stops_when_adapter_poll_reentrantly_closes_queue(self):
+        class ClosingAdapter(FakeAdapter):
+            def poll(self, slot):
+                super().poll(slot)
+                queue.close()
+                return True
+
+        adapter = ClosingAdapter()
+        errors = []
+        queue = FrameExportQueue(adapter, slots=2, on_error=errors.append)
+        queue.configure({"width": 4})
+        queue.enqueue("o0", 1, lambda *_: None)
+
+        queue.poll()
+
+        self.assertEqual(errors, [])
+        self.assertEqual(queue.stats, {
+            "accepted": 1, "dropped": 1, "completed": 0, "failed": 0,
+        })
+        self.assertFalse(any(event[0] == "read" for event in adapter.events))
+
+    def test_poll_stops_when_adapter_read_reentrantly_closes_queue(self):
+        class ClosingAdapter(FakeAdapter):
+            def poll(self, slot):
+                return True
+
+            def read(self, slot):
+                frame = super().read(slot)
+                queue.close()
+                return frame
+
+        adapter = ClosingAdapter()
+        errors = []
+        delivered = []
+        queue = FrameExportQueue(adapter, slots=2, on_error=errors.append)
+        queue.configure({"width": 4})
+        queue.enqueue("o0", 1, lambda *frame: delivered.append(frame))
+
+        queue.poll()
+
+        self.assertEqual(errors, [])
+        self.assertEqual(delivered, [])
+        self.assertEqual(queue.stats, {
+            "accepted": 1, "dropped": 1, "completed": 0, "failed": 0,
+        })
+
+    def test_poll_stops_after_on_frame_reentrantly_closes_queue(self):
+        adapter = FakeAdapter()
+        queue = FrameExportQueue(adapter, slots=2)
+        queue.configure({"width": 4})
+        delivered = []
+
+        def close_on_frame(frame, timestamp, context):
+            delivered.append(frame)
+            queue.close()
+
+        queue.enqueue("first", 1, close_on_frame)
+        queue.enqueue("second", 2, lambda *frame: delivered.append(frame))
+        adapter.slots[0]["ready"] = True
+        adapter.slots[1]["ready"] = True
+
+        queue.poll()
+
+        self.assertEqual(len(delivered), 1)
+        self.assertEqual(queue.stats, {
+            "accepted": 2, "dropped": 1, "completed": 1, "failed": 0,
+        })
+        self.assertEqual([event for event in adapter.events if event[0] == "poll"],
+                         [("poll", 0)])
+
     def test_drops_on_saturation_preserves_context_and_reuses_completed_slot(self):
         adapter = FakeAdapter()
         queue = FrameExportQueue(adapter, slots=2)

@@ -443,22 +443,18 @@ class GpuBackend:
                 # (zero) colors — gradient came out all-black. Normalize any
                 # sequence to exactly the declared component count.
                 n = {"VEC2": 2, "VEC3": 3, "VEC4": 4}.get(ctype)
-                if isinstance(value, str):
-                    if not re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", value) or n not in (3, 4):
-                        raise TypeError("%s requires numeric components or a hex color" % name)
-                    value = [int(value[index:index + 2], 16) / 255.0
-                             for index in range(1, len(value), 2)]
-                    if n == 4 and len(value) == 3:
-                        value.append(1.0)
-                if n is not None and not isinstance(value, (str, bytes)) and hasattr(value, "__len__"):
-                    value = list(value)
-                    if len(value) > n:
+                if n is not None and (isinstance(value, str) or
+                                      (not isinstance(value, bytes) and hasattr(value, "__len__"))):
+                    original_value = value
+                    value, truncated = std140.vector_components(value, n, allow_hex=True, name=name)
+                    if truncated:
                         # Colors arrive as 4-component RGBA for a declared vec3 —
                         # the normal shape — but a genuine width mismatch would
                         # also land here, so the truncation is visible once.
-                        _warn_uniform_once(name, ctype, value,
+                        _warn_uniform_once(name, ctype, original_value,
                                            "truncated — over-length value cut to the declared %d-component width" % n)
-                        value = value[:n]
+                elif isinstance(value, str):
+                    raise TypeError("%s requires numeric components or a hex color" % name)
                 shader.uniform_float(name, value)
             elif ctype == "INT":
                 shader.uniform_int(name, int(value))
