@@ -1165,6 +1165,8 @@ class FrameStepper:
         self.prev_tt = None
         self.defaults = collect_default_uniforms(graph)
         backend.setup(graph, self.defaults)
+        self.width = getattr(backend, "width", backend.size)
+        self.height = getattr(backend, "height", backend.size)
         self.out_name = graph.render_surface  # surface name, e.g. "o1"
         if sink_manager is not None:
             if getattr(sink_manager, "_on_error", None) is None:
@@ -1173,8 +1175,8 @@ class FrameStepper:
                 # that supplied its own reporter keeps it.
                 sink_manager._on_error = report_sink_error
             sink_manager.configure({
-                "width": backend.size,
-                "height": backend.size,
+                "width": self.width,
+                "height": self.height,
                 "format": "rgba8unorm",
                 "colorSpace": "srgb",
                 "alphaMode": "premultiplied",
@@ -1196,7 +1198,8 @@ class FrameStepper:
         if self.sink_manager is not None and callable(getattr(self.sink_manager, "should_defer_render", None)) and self.sink_manager.should_defer_render():
             self.frame = f
             return f + 1 < self.frames
-        engine = default_engine(backend.size, tt, f, dt)
+        engine = default_engine(backend.size, tt, f, dt,
+                                width=self.width, height=self.height)
         lookup = dict(engine)
         lookup.update(defaults)
         backend.frame_begin()
@@ -1204,7 +1207,7 @@ class FrameStepper:
             if should_skip(p, lookup):
                 continue
             effective_pass = _resolve_pass_uniforms(p, tt, external_state or {})
-            resolve_pass_viewport(effective_pass, backend.size, backend.size, cache_holder=p)
+            resolve_pass_viewport(effective_pass, self.width, self.height, cache_holder=p)
             effective_lookup = dict(engine)
             effective_lookup.update(effective_pass.get("uniforms") or {})
             count = resolve_repeat_count(effective_pass, effective_lookup)

@@ -251,6 +251,9 @@ function projectTexture (spec, is3D) {
   // `format` key the reference spec doesn't have (e.g. navierStokes'
   // global_ns_smoothed), breaking expander parity. Defaulting stays downstream.
   if (spec.format !== undefined) t.format = spec.format
+  if (spec.persistent !== undefined) t.persistent = spec.persistent
+  if (spec.mipmaps !== undefined) t.mipmaps = spec.mipmaps
+  if (spec.filter !== undefined) t.filter = spec.filter
   return t
 }
 
