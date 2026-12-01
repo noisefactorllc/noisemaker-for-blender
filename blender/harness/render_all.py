@@ -62,6 +62,7 @@ def run():
     jobs = json.loads(os.environ["NM_JOBS"])
     bindings = json.loads(os.environ.get("NM_INPUT_BINDINGS", "{}"))
     shaders_root = os.path.join(ADDON, "shaders", "effects")
+    failures = 0
     for job in jobs:
         try:
             # "dsl" job -> compile the DSL to a graph in-process (in-Blender Python compiler,
@@ -100,11 +101,17 @@ def run():
         except Exception as e:
             print("NMR FAIL", job.get("graph"), "::", repr(e))
             traceback.print_exc()
+            failures += 1
     sys.stdout.flush()
+    return failures
 
 
 if bpy.app.background:
-    run()
+    if run():
+        # A per-job failure must fail the whole run: --python-exit-code turns
+        # the raised error into a non-zero exit whose tail carries the
+        # traceback, so a caller never sees "exit 0, no candidate".
+        sys.exit(1)
 else:
     def _t():
         try:
