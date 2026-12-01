@@ -382,6 +382,8 @@ def _normalize_pass(pass_, programs, define_map):
                 v = out["uniforms"][global_key]
                 if isinstance(v, bool):
                     out["defines"][define_name] = 1 if v else 0
+                elif v is None:
+                    out["defines"][define_name] = 0
                 else:
                     number = float(v)
                     out["defines"][define_name] = _trunc(number) if math.isfinite(number) else None

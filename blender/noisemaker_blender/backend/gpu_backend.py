@@ -453,13 +453,16 @@ class GpuBackend:
                         # also land here, so the truncation is visible once.
                         _warn_uniform_once(name, ctype, original_value,
                                            "truncated — over-length value cut to the declared %d-component width" % n)
+                    value = [0.0 if c is None else float(c) for c in value]
                 elif isinstance(value, str):
                     raise TypeError("%s requires numeric components or a hex color" % name)
+                elif not isinstance(value, bytes) and hasattr(value, "__len__"):
+                    value = [0.0 if c is None else float(c) for c in list(value)]
                 shader.uniform_float(name, value)
             elif ctype == "INT":
                 shader.uniform_int(name, int(value))
             elif ctype in ("IVEC2", "IVEC3", "IVEC4"):
-                shader.uniform_int(name, [int(x) for x in value])
+                shader.uniform_int(name, [0 if x is None else int(x) for x in value])
             elif ctype == "BOOL":
                 shader.uniform_bool(name, [bool(value)])
         except ValueError:
