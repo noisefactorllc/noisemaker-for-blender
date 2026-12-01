@@ -126,6 +126,9 @@ if [[ -n "${NM_CHANGED_FILES:-}" && -n "${NM_CHANGED_FILES//[[:space:]]/}" ]]; t
       parity/*)
         for g in lex parse compile expanded graph; do add_gate "$g"; done
         hit=1 ;;
+      blender/noisemaker_blender/__init__.py)
+        add_unit "parity/test_archive_identity.py"
+        hit=1 ;;
       blender/noisemaker_blender/compiler/*)
         for g in lex parse compile expanded graph; do add_gate "$g"; done
         add_unit "parity/test_compiler.py"
@@ -135,6 +138,7 @@ if [[ -n "${NM_CHANGED_FILES:-}" && -n "${NM_CHANGED_FILES//[[:space:]]/}" ]]; t
         add_unit "parity/test_particle_input_textures.py"
         hit=1 ;;
       blender/harness/*) run_pngread=1; hit=1 ;;
+      scripts/test) run_pngread=1; hit=1 ;;
     esac
     if [[ -f "$p" ]]; then
       shopt -s nullglob

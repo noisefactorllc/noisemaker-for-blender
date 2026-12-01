@@ -342,6 +342,12 @@ class GpuBackend:
         self._shader_cache.clear(); self._batch_cache.clear()
         self._ubo_cache.clear()
         self._fb_cache.clear(); self._vbuf_cache.clear()
+        # The default fallback texture lives outside the surfaces/pool maps, so
+        # free it explicitly (the reference WebGL2 backend frees its
+        # defaultTexture in dispose); the lazy accessor recreates it on reuse.
+        default_tex = self.__dict__.pop("_default_texture_cache", None)
+        if default_tex is not None:
+            default_tex.free()
         self.__dict__.pop("tex_dims", None)
         self.__dict__.pop("pool_key", None)
         self.__dict__.pop("texture_aliases", None)
