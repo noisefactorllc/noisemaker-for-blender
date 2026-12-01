@@ -343,11 +343,12 @@ class GpuBackend:
         self._ubo_cache.clear()
         self._fb_cache.clear(); self._vbuf_cache.clear()
         # The default fallback texture lives outside the surfaces/pool maps, so
-        # free it explicitly (the reference WebGL2 backend frees its
-        # defaultTexture in dispose); the lazy accessor recreates it on reuse.
-        default_tex = self.__dict__.pop("_default_texture_cache", None)
-        if default_tex is not None:
-            default_tex.free()
+        # release its reference here (the reference WebGL2 backend frees its
+        # defaultTexture in dispose); Blender's GPUTexture has no explicit
+        # free API (checked on 5.1.2), so garbage collection releases the GPU
+        # resource once this backend drops its reference. The lazy accessor
+        # recreates the texture on reuse.
+        self.__dict__.pop("_default_texture_cache", None)
         self.__dict__.pop("tex_dims", None)
         self.__dict__.pop("pool_key", None)
         self.__dict__.pop("texture_aliases", None)

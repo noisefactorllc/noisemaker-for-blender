@@ -2,10 +2,11 @@
 
 The reference WebGL2 backend frees its defaultTexture in dispose (upstream
 #452). The port's default texture lives outside the surfaces/pool maps, so
-free() must release it explicitly and drop the cache entry. The lazy accessor
-recreates it on reuse. A backend that never rendered (no cache entry) skips
-the free path. These tests extract the free() method from the source by AST,
-the same engine-free pattern parity/test_stable_sync.py uses for _blend_mode.
+free() must drop the cache entry; Blender's GPUTexture has no explicit free
+API (checked on 5.1.2), so dropping the reference is the release, and the
+lazy accessor recreates the texture on reuse. These tests extract the free()
+method from the source by AST, the same engine-free pattern
+parity/test_stable_sync.py uses for _blend_mode.
 """
 
 import ast
@@ -28,14 +29,6 @@ def _load_free():
     return namespace["free"]
 
 
-class _Texture:
-    def __init__(self):
-        self.freed = False
-
-    def free(self):
-        self.freed = True
-
-
 class _StubBackend:
     def __init__(self):
         self.surfaces = {}
@@ -54,16 +47,14 @@ class _StubBackend:
 
 
 class TestFreeReleasesDefaultTexture(unittest.TestCase):
-    def test_frees_default_texture_and_drops_the_cache_entry(self):
+    def test_drops_the_default_texture_cache_entry(self):
         free = _load_free()
         backend = _StubBackend()
-        texture = _Texture()
-        backend.__dict__["_default_texture_cache"] = texture
-        free(backend)
-        self.assertTrue(texture.freed)
+        backend.__dict__["_default_texture_cache"] = object()  # real GPUTexture
+        free(backend)  # must not touch the texture object: no free API on 5.1.2
         self.assertNotIn("_default_texture_cache", backend.__dict__)
 
-    def test_backend_without_the_cache_skips_the_free_path(self):
+    def test_backend_without_the_cache_skips_the_release(self):
         free = _load_free()
         backend = _StubBackend()
         free(backend)
