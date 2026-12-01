@@ -27,7 +27,6 @@ stdlib-only and self-contained: imports only sibling compiler modules + stdlib.
 
 from __future__ import annotations
 
-import copy
 import math
 import re
 
@@ -94,7 +93,7 @@ def _js_truthy(value):
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
-        return value != 0
+        return value != 0 and not math.isnan(value)
     if isinstance(value, str):
         return len(value) > 0
     # objects/arrays are always truthy in JS
@@ -103,9 +102,12 @@ def _js_truthy(value):
 
 def clamp(value, vmin, vmax):
     """Port of ``clamp``."""
-    if isinstance(vmin, (int, float)) and not isinstance(vmin, bool) and value < vmin:
+    comparable = 0 if value is None else value
+    if not _is_number(comparable):
+        return value
+    if _is_number(vmin) and comparable < vmin:
         return vmin
-    if isinstance(vmax, (int, float)) and not isinstance(vmax, bool) and value > vmax:
+    if _is_number(vmax) and comparable > vmax:
         return vmax
     return value
 
@@ -248,8 +250,18 @@ def validate(ast):
         return cur
 
     def clone(node):
-        if isinstance(node, (dict, list)):
-            return copy.deepcopy(node)
+        if isinstance(node, bool) or node is None:
+            return node
+        if isinstance(node, float):
+            if math.isnan(node) or math.isinf(node):
+                return None
+            if node == 0.0 and math.copysign(1.0, node) < 0:
+                return 0
+            return node
+        if isinstance(node, list):
+            return [None if item is _UNDEF else clone(item) for item in node]
+        if isinstance(node, dict):
+            return {k: clone(v) for k, v in node.items() if v is not _UNDEF}
         return node
 
     def can_resolve_op_name(name):
@@ -951,12 +963,21 @@ def validate(ast):
 
 def _js_string(value):
     """JS ``String(x)`` for the scalar shapes ``extract_identifier_name`` sees."""
+    if value is None:
+        return "null"
+    if value is _UNDEF:
+        return "undefined"
     if value is True:
         return "true"
     if value is False:
         return "false"
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "-Infinity" if value < 0 else "Infinity"
+        if value.is_integer():
+            return str(int(value))
     return str(value)
 
 

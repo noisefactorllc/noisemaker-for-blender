@@ -588,10 +588,10 @@ def pack(fields, values):
             _struct.pack_into("<i", buf, off, 1 if v else 0)
         elif ctype in ("VEC2", "VEC3", "VEC4"):
             for i, c in enumerate(list(v)):
-                _struct.pack_into("<f", buf, off + 4 * i, float(c))
+                _struct.pack_into("<f", buf, off + 4 * i, 0.0 if c is None else float(c))
         elif ctype in ("IVEC2", "IVEC3", "IVEC4"):
             for i, c in enumerate(list(v)):
-                _struct.pack_into("<i", buf, off + 4 * i, int(c))
+                _struct.pack_into("<i", buf, off + 4 * i, 0 if c is None else int(c))
     # np.frombuffer preserves the exact bytes (incl. int bit patterns that look like NaN
     # floats) — pure-Python float() round-trips would not.
     return np.frombuffer(bytes(buf), dtype=np.float32).copy()
@@ -636,5 +636,5 @@ def pack_with_layout(uniforms, layout, slots):
         else:
             seq = list(v) if isinstance(v, (list, tuple)) else [v]
             for i in range(min(len(seq), len(comps))):
-                buf[base + i] = float(seq[i])
+                buf[base + i] = 0.0 if seq[i] is None else float(seq[i])
     return buf

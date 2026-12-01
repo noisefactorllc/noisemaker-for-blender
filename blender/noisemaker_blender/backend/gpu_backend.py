@@ -457,20 +457,23 @@ class GpuBackend:
                              for index in range(1, len(value), 2)]
                     if n == 4 and len(value) == 3:
                         value.append(1.0)
-                if n is not None and not isinstance(value, (str, bytes)) and hasattr(value, "__len__"):
+                if not isinstance(value, (str, bytes)) and hasattr(value, "__len__"):
                     value = list(value)
-                    if len(value) > n:
+                    if n is not None and len(value) > n:
                         # Colors arrive as 4-component RGBA for a declared vec3 —
                         # the normal shape — but a genuine width mismatch would
                         # also land here, so the truncation is visible once.
                         _warn_uniform_once(name, ctype, value,
                                            "truncated — over-length value cut to the declared %d-component width" % n)
                         value = value[:n]
+                    # GAP-016: JSON cloning turns non-finite let-bound scalars into
+                    # null; the authority's WebGL2 upload converts null lanes to 0.
+                    value = [0.0 if c is None else float(c) for c in value]
                 shader.uniform_float(name, value)
             elif ctype == "INT":
                 shader.uniform_int(name, int(value))
             elif ctype in ("IVEC2", "IVEC3", "IVEC4"):
-                shader.uniform_int(name, [int(x) for x in value])
+                shader.uniform_int(name, [0 if x is None else int(x) for x in value])
             elif ctype == "BOOL":
                 shader.uniform_bool(name, [bool(value)])
         except ValueError:
