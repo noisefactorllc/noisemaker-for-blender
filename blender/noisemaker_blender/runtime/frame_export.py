@@ -47,9 +47,16 @@ class FrameExportQueue:
         self._configured = False
         if destroy_error is not None:
             raise destroy_error
+        if self._closed:
+            return
+        adapter = self.adapter
         try:
             for index, record in enumerate(self._slots):
-                record["adapter_slot"] = self.adapter.create_slot(index, descriptor)
+                adapter_slot = adapter.create_slot(index, descriptor)
+                if self._closed:
+                    adapter.destroy_slot(adapter_slot)
+                    return
+                record["adapter_slot"] = adapter_slot
                 record["created"] = True
         except Exception:
             cleanup_error = self._destroy_slots()
@@ -79,9 +86,13 @@ class FrameExportQueue:
         try:
             self.adapter.begin(record["adapter_slot"], texture_id, timestamp)
         except Exception as error:
+            if self._closed:
+                return False
             self._release(record)
             self.stats["failed"] += 1
             self._report(error)
+            return False
+        if self._closed or not self._configured:
             return False
         self.stats["accepted"] += 1
         return True
@@ -89,20 +100,27 @@ class FrameExportQueue:
     def poll(self):
         if not self._configured or self._closed:
             return
+        adapter = self.adapter
         for record in self._slots:
             if not record["pending"]:
                 continue
             try:
-                ready = self.adapter.poll(record["adapter_slot"])
+                ready = adapter.poll(record["adapter_slot"])
+                if self._closed:
+                    return
                 if ready is False:
                     continue
                 if ready is not True:
                     raise TypeError("Frame export adapter poll must return a boolean")
-                frame = self.adapter.read(record["adapter_slot"])
+                frame = adapter.read(record["adapter_slot"])
+                if self._closed:
+                    return
                 timestamp = record["timestamp"]
                 on_frame = record["on_frame"]
                 context = record["context"]
             except Exception as error:
+                if self._closed:
+                    return
                 self._release(record)
                 self.stats["failed"] += 1
                 self._report(error)
@@ -115,6 +133,8 @@ class FrameExportQueue:
             except Exception as error:
                 self.stats["failed"] += 1
                 self._report(error)
+            if self._closed:
+                return
 
     def close(self, options=None):
         if self._closed:

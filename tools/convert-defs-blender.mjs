@@ -101,7 +101,8 @@ async function collectEffects (filter) {
       try {
         effectMod = await import(pathToFileURL(defPath).href)
       } catch (err) {
-        process.stderr.write(`[convert-defs] skip ${namespace}/${name}: ${err?.message || err}\n`)
+        process.stderr.write(`[convert-defs] import failure ${namespace}/${name}: ${err?.message || err}\n`)
+        process.exitCode = 1
         continue
       }
       const def = effectMod.default
@@ -251,6 +252,9 @@ function projectTexture (spec, is3D) {
   // `format` key the reference spec doesn't have (e.g. navierStokes'
   // global_ns_smoothed), breaking expander parity. Defaulting stays downstream.
   if (spec.format !== undefined) t.format = spec.format
+  if (spec.persistent !== undefined) t.persistent = spec.persistent
+  if (spec.mipmaps !== undefined) t.mipmaps = spec.mipmaps
+  if (spec.filter !== undefined) t.filter = spec.filter
   return t
 }
 
@@ -305,12 +309,18 @@ function normalizeEffect (instance, namespace, name) {
 
 async function main () {
   const argv = process.argv.slice(2)
+  const usage = 'Usage: convert-defs-blender.mjs [--dry-run] [namespace/effect]'
+  const invalidFlag = argv.find(a => a.startsWith('-') && a !== '--dry-run')
+  const filters = argv.filter(a => !a.startsWith('-'))
+  if (invalidFlag || filters.length > 1) {
+    throw new Error(`${usage}\n${invalidFlag ? `Unknown option: ${invalidFlag}` : 'Too many effect filters'}`)
+  }
   const dryRun = argv.includes('--dry-run')
-  const filter = argv.find(a => !a.startsWith('--')) || null
+  const filter = filters[0] || null
 
   const collected = await collectEffects(filter)
   if (process.exitCode) {
-    throw new Error('[convert-defs] Aborting: validation errors encountered during collection')
+    throw new Error('[convert-defs] Aborting: validation or import errors encountered during collection')
   }
 
   // Clean regen: remove stale per-namespace dirs so a renamed/removed effect

@@ -55,6 +55,7 @@ class SinkManager:
         self._on_error = on_error
         self._registrations = []
         self._registrations_by_sink = _IdentityMap()
+        self._configuring_sinks = _IdentityMap()
         self._stats = _IdentityMap()
         self._descriptor = _EMPTY_DESCRIPTOR
         self._configured = False
@@ -70,10 +71,19 @@ class SinkManager:
         if self._closed:
             raise RuntimeError("SinkManager is closed")
         _validate_sink(sink)
-        if sink in self._registrations_by_sink:
+        if sink in self._registrations_by_sink or sink in self._configuring_sinks:
             raise ValueError("Sink is already registered")
         if self._configured:
-            sink.configure(self._descriptor)
+            self._configuring_sinks[sink] = True
+            try:
+                sink.configure(self._descriptor)
+            finally:
+                del self._configuring_sinks[sink]
+                if self._closed:
+                    try:
+                        sink.close()
+                    finally:
+                        raise RuntimeError("SinkManager is closed")
 
         registration = {
             "sink": sink,

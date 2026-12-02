@@ -42,6 +42,8 @@ stdlib-only and self-contained: imports only sibling compiler modules + stdlib.
 
 from __future__ import annotations
 
+import math
+
 from .compile import compile
 from .expander import expand, _truthy
 from .resources import allocate_resources
@@ -155,6 +157,13 @@ def extract_texture_specs(passes, options, texture_specs=None):
             spec["depth"] = _or(effect_spec.get("depth"), _or(effect_spec.get("width"), 64))
             spec["is3D"] = True
             spec["usage"] = ["storage", "sample", "copySrc", "copyDst"]
+            if effect_spec.get("filter"):
+                spec["filter"] = effect_spec["filter"]
+        else:
+            if "mipmaps" in effect_spec:
+                spec["mipmaps"] = effect_spec["mipmaps"]
+            if "persistent" in effect_spec:
+                spec["persistent"] = effect_spec["persistent"]
         textures[tex_id] = spec
 
     # Then: output textures from passes that aren't already defined.
@@ -400,7 +409,8 @@ def _normalize_pass(pass_, programs, define_map):
                 elif v is None:
                     out["defines"][define_name] = 0
                 else:
-                    out["defines"][define_name] = int(_trunc(float(v)))
+                    number = float(v)
+                    out["defines"][define_name] = int(_trunc(number)) if math.isfinite(number) else None
                 del out["uniforms"][global_key]
 
     # Optional execution modifiers -- only emit when present (key order matches

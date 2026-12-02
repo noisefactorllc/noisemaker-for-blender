@@ -678,6 +678,23 @@ def _record_dimension_fallback(spec, screen_size, diagnostics, warned):
     })
 
 
+def _finite_dimension_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _transform_dimension_number(value, spec):
+    if not _finite_dimension_number(value):
+        return None
+    try:
+        if spec.get("multiply") is not None:
+            value *= spec["multiply"]
+        if spec.get("power") is not None:
+            value = value ** spec["power"]
+    except (ArithmeticError, TypeError, ValueError):
+        return None
+    return value if _finite_dimension_number(value) else None
+
+
 def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned=None, min=1):
     """Resolve an authored dimension expression against screen size and uniforms.
 
@@ -700,25 +717,23 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
     if isinstance(spec, dict):
         if spec.get("param") is not None:
             val = uniforms.get(spec["param"], spec.get("default", spec.get("paramDefault", 64)))
-            if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
+            if not _finite_dimension_number(val):
                 # Func wrappers and other nonnumeric authored values are not
                 # evaluated by the runtime. Use the texture spec's existing
                 # numeric default so backends never allocate a NaN size.
-                if spec.get("default") is not None:
+                if _finite_dimension_number(spec.get("default")):
                     val = spec["default"]
                 else:
-                    val = spec.get("paramDefault", 64)
-                    if spec.get("multiply") is not None:
-                        val *= spec["multiply"]
-                    if spec.get("power") is not None:
-                        val = val ** spec["power"]
+                    val = _transform_dimension_number(spec.get("paramDefault", 64), spec)
             else:
-                if spec.get("multiply") is not None:
-                    val *= spec["multiply"]
-                if spec.get("power") is not None:
-                    val = val ** spec["power"]
+                val = _transform_dimension_number(val, spec)
+                if val is None:
+                    if _finite_dimension_number(spec.get("default")):
+                        val = spec["default"]
+                    else:
+                        val = _transform_dimension_number(spec.get("paramDefault", 64), spec)
             if (spec.get("power") is not None or spec.get("multiply") is not None) \
-                    and uniforms.get(spec["param"]) is None and spec.get("default") is not None:
+                    and uniforms.get(spec["param"]) is None and _finite_dimension_number(spec.get("default")):
                 val = spec["default"]
             return max(min, int(math.floor(val)))
         if spec.get("screenDivide") is not None:
@@ -727,7 +742,14 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
                 div = spec.get("default", 1) or 1
             return max(min, int(round(screen_size / div)))
         if spec.get("scale") is not None:
-            return max(min, int(math.floor(screen_size * spec["scale"])))
+            computed = math.floor(screen_size * spec["scale"])
+            clamp = spec.get("clamp")
+            if isinstance(clamp, dict):
+                if clamp.get("min") is not None and computed < clamp["min"]:
+                    computed = clamp["min"]
+                if clamp.get("max") is not None and computed > clamp["max"]:
+                    computed = clamp["max"]
+            return max(min, int(computed))
     # An unknown object form (no param/screenDivide/scale key) keeps the
     # historical screen-size fallback but records it; an absent spec
     # (None) is a default, not an unknown form, and adds no diagnostic.
@@ -1115,6 +1137,13 @@ def report_sink_error(error, sink):
         handler(error)
 
 
+def _backend_dimension(backend, attr):
+    value = getattr(backend, attr, None)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    return backend.size
+
+
 class FrameStepper:
     """One-frame-at-a-time driver for the render loop in ``render``.
 
@@ -1142,6 +1171,8 @@ class FrameStepper:
         self.prev_tt = None
         self.defaults = collect_default_uniforms(graph)
         backend.setup(graph, self.defaults)
+        self.width = _backend_dimension(backend, "width")
+        self.height = _backend_dimension(backend, "height")
         self.out_name = graph.render_surface  # surface name, e.g. "o1"
         if sink_manager is not None:
             if getattr(sink_manager, "_on_error", None) is None:
@@ -1150,8 +1181,8 @@ class FrameStepper:
                 # that supplied its own reporter keeps it.
                 sink_manager._on_error = report_sink_error
             sink_manager.configure({
-                "width": backend.size,
-                "height": backend.size,
+                "width": self.width,
+                "height": self.height,
                 "format": "rgba8unorm",
                 "colorSpace": "srgb",
                 "alphaMode": "premultiplied",
@@ -1175,7 +1206,8 @@ class FrameStepper:
         if self.sink_manager is not None and callable(getattr(self.sink_manager, "should_defer_render", None)) and self.sink_manager.should_defer_render():
             self.frame = f
             return f + 1 < self.frames
-        engine = default_engine(backend.size, tt, f, dt)
+        engine = default_engine(backend.size, tt, f, dt,
+                                width=self.width, height=self.height)
         lookup = dict(engine)
         lookup.update(defaults)
         backend.frame_begin()
@@ -1183,7 +1215,7 @@ class FrameStepper:
             if should_skip(p, lookup):
                 continue
             effective_pass = _resolve_pass_uniforms(p, tt, external_state or {})
-            resolve_pass_viewport(effective_pass, backend.size, backend.size, cache_holder=p)
+            resolve_pass_viewport(effective_pass, self.width, self.height, cache_holder=p)
             effective_lookup = dict(engine)
             effective_lookup.update(effective_pass.get("uniforms") or {})
             count = resolve_repeat_count(effective_pass, effective_lookup)
