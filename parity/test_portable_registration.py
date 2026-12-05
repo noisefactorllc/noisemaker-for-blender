@@ -22,6 +22,11 @@ from noisemaker_blender.compiler import (  # noqa: E402
 from noisemaker_blender.compiler import ops, registry  # noqa: E402
 
 
+class _CallableInstance:
+    def __call__(self):
+        return None
+
+
 def definition(func, overrides=None):
     raw = {
         "namespace": "user",
@@ -161,12 +166,10 @@ class PortableRegistrationTests(unittest.TestCase):
         self.assertIsNotNone(registry.get_effect("user.portableInvalid"))
 
     def test_portable_registration_rejects_non_function_hook_values_without_reserving_the_name(self):
-        # Upstream 0c96a71a: registration-input validation rejects a Portable
-        # definition whose lifecycle hook fields are not functions, before any
-        # registry write, so the name stays available.
         for hook_index, hook in enumerate(("onInit", "onUpdate", "onDestroy", "asyncInit")):
             for value_index, value in enumerate((
-                    "not-a-function", None, False, True, 0, 1, "", [], {})):
+                    "not-a-function", None, False, True, 0, 1, "", [], {},
+                    _CallableInstance())):
                 func = "portableInvalidHook%dValue%d" % (hook_index, value_index)
                 raw = definition(func, {hook: value})
                 with self.subTest(hook=hook, value=value):

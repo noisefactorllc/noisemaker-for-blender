@@ -30,6 +30,7 @@ stdlib-only and self-contained: imports only sibling compiler modules + stdlib.
 
 from __future__ import annotations
 
+import inspect
 import math
 import threading
 
@@ -433,7 +434,7 @@ def _validate_portable(definition) -> str:
     if "starter" in definition and not isinstance(definition["starter"], bool):
         _fail("starter must be boolean")
     for field in ("onInit", "onUpdate", "onDestroy", "asyncInit"):
-        if field in definition and not callable(definition[field]):
+        if field in definition and not inspect.isroutine(definition[field]):
             _fail("%s must be a function" % field)
     passes = definition.get("passes")
     if not isinstance(passes, list) or len(passes) == 0:
