@@ -160,6 +160,67 @@ class PortableRegistrationTests(unittest.TestCase):
         register_portable_effect(definition("portableInvalid"))
         self.assertIsNotNone(registry.get_effect("user.portableInvalid"))
 
+    def test_portable_registration_rejects_non_function_hook_values_without_reserving_the_name(self):
+        # Upstream 0c96a71a: registration-input validation rejects a Portable
+        # definition whose lifecycle hook fields are not functions, before any
+        # registry write, so the name stays available.
+        for hook_index, hook in enumerate(("onInit", "onUpdate", "onDestroy", "asyncInit")):
+            for value_index, value in enumerate((
+                    "not-a-function", None, False, True, 0, 1, "", [], {})):
+                func = "portableInvalidHook%dValue%d" % (hook_index, value_index)
+                raw = definition(func, {hook: value})
+                with self.subTest(hook=hook, value=value):
+                    with self.assertRaisesRegex(
+                            PortableEffectError,
+                            r"Portable effect: %s must be a function" % hook):
+                        register_portable_effect(raw)
+                    for name in (func, "user.%s" % func, "user/%s" % func):
+                        self.assertIsNone(registry.get_effect(name), name)
+                    self.assertFalse(ops.is_starter_op("user.%s" % func))
+                accepted = register_portable_effect(definition(func))
+                self.assertIs(registry.get_effect("user.%s" % func), accepted)
+                self.assertIs(registry.get_effect("user/%s" % func), accepted)
+                self.assertIsNone(registry.get_effect(func))
+
+    def test_portable_registration_preserves_function_hook_receivers_arguments_and_results(self):
+        calls = []
+        update_context = {"time": 0.5}
+        async_context = {"width": 8, "height": 8}
+        uniforms = {"level": 0.75}
+        async_result = {"ready": True}
+
+        def on_init():
+            calls.append(("init",))
+
+        def on_update(context):
+            calls.append(("update", context))
+            return uniforms
+
+        def on_destroy():
+            calls.append(("destroy",))
+
+        def async_init(context):
+            calls.append(("async", context))
+            return async_result
+
+        registered = register_portable_effect(definition("portableFunctionHooks", {
+            "onInit": on_init,
+            "onUpdate": on_update,
+            "onDestroy": on_destroy,
+            "asyncInit": async_init,
+        }))
+        for hook, callable_ in (("onInit", on_init), ("onUpdate", on_update),
+                                ("onDestroy", on_destroy), ("asyncInit", async_init)):
+            self.assertIs(registered[hook], callable_, hook)
+            self.assertIs(registry.get_effect("user.portableFunctionHooks")[hook],
+                          callable_, hook)
+        self.assertIsNone(on_init())
+        self.assertIs(on_update(update_context), uniforms)
+        self.assertIs(async_init(async_context), async_result)
+        self.assertIsNone(on_destroy())
+        self.assertEqual(calls, [("init",), ("update", update_context),
+                                 ("async", async_context), ("destroy",)])
+
     def test_a_name_only_portable_effect_preserves_an_existing_bare_built_in_name(self):
         registry.load()  # populate the catalog before injecting a bare built-in
         prior = {"namespace": "synth", "func": "portableNameOnly"}

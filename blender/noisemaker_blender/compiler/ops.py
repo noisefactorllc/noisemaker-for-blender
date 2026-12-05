@@ -432,6 +432,9 @@ def _validate_portable(definition) -> str:
         _fail("namespace must be user")
     if "starter" in definition and not isinstance(definition["starter"], bool):
         _fail("starter must be boolean")
+    for field in ("onInit", "onUpdate", "onDestroy", "asyncInit"):
+        if field in definition and not callable(definition[field]):
+            _fail("%s must be a function" % field)
     passes = definition.get("passes")
     if not isinstance(passes, list) or len(passes) == 0:
         _fail("passes must be a nonempty array")
