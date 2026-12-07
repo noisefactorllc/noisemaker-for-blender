@@ -185,6 +185,15 @@ function projectGlobal (spec) {
   if (spec.enumPath !== undefined) out.enumPath = spec.enumPath
   if (spec.colorModeUniform !== undefined) out.colorModeUniform = spec.colorModeUniform
   if (spec.defaultFrom !== undefined) out.defaultFrom = spec.defaultFrom
+  if (spec.inheritsSeed !== undefined) out.inheritsSeed = spec.inheritsSeed
+  if (spec.unset !== undefined) out.unset = spec.unset
+  if (spec.displayOrder !== undefined) out.displayOrder = spec.displayOrder
+  if (spec.ui !== undefined && spec.ui !== null && typeof spec.ui === 'object') {
+    const uiOut = {}
+    if (spec.ui.category !== undefined) uiOut.category = spec.ui.category
+    if (spec.ui.control !== undefined) uiOut.control = spec.ui.control
+    if (Object.keys(uiOut).length > 0) out.ui = uiOut
+  }
   return out
 }
 
@@ -288,9 +297,20 @@ function normalizeEffect (instance, namespace, name) {
   if (instance.paramAliases !== undefined) def.paramAliases = instance.paramAliases
   // externalTexture: expander binds `${texRef}_step_${i}` for media/text/meshLoader.
   if (instance.externalTexture !== undefined) def.externalTexture = instance.externalTexture
+  if (instance.externalMesh !== undefined) def.externalMesh = instance.externalMesh
   if (instance.defaultProgram !== undefined) def.defaultProgram = instance.defaultProgram
   if (instance.hidden) def.hidden = true
   if (instance.deprecatedBy !== undefined) def.deprecatedBy = instance.deprecatedBy
+  // 2.x declarative metadata (tiling, loop level, cooperating state, shader includes, package markers).
+  if (instance.tiling !== undefined) def.tiling = instance.tiling
+  if (instance.tilingReason !== undefined) def.tilingReason = instance.tilingReason
+  if (instance.samplingRadius !== undefined) def.samplingRadius = instance.samplingRadius
+  if (instance.loopLevel !== undefined) def.loopLevel = instance.loopLevel
+  if (instance.cooperatingGroups !== undefined) def.cooperatingGroups = instance.cooperatingGroups
+  if (instance.includes !== undefined) def.includes = instance.includes
+  if (instance.format !== undefined) def.format = instance.format
+  if (instance.version !== undefined) def.version = instance.version
+  if (instance.formatVersion !== undefined) def.formatVersion = instance.formatVersion
   // Uniform layouts — the expander copies these onto each program entry.
   if (instance.uniformLayout !== undefined) def.uniformLayout = instance.uniformLayout
   if (instance.uniformLayouts !== undefined) def.uniformLayouts = instance.uniformLayouts

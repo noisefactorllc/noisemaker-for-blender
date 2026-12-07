@@ -54,12 +54,35 @@ def _key_forms(namespace: str, func: str) -> tuple[str, str, str]:
     return (func, "%s.%s" % (namespace, func), "%s/%s" % (namespace, func))
 
 
+MAX_FORMAT_VERSION = 2
+PORTABLE_FORMAT = "noisemaker-portable-effect"
+
+
+def validate_definition_version(definition: dict, label: str = "definition") -> None:
+    """Fail closed on unsupported Portable/definition formatVersion or version > 2."""
+    if not isinstance(definition, dict):
+        raise ValueError("%s: expected a JSON object" % label)
+    if "formatVersion" in definition:
+        fv = definition["formatVersion"]
+        if isinstance(fv, bool) or not isinstance(fv, int) or fv < 1 or fv > MAX_FORMAT_VERSION:
+            raise ValueError("%s: unsupported formatVersion %r (supported: 1..%d)" % (
+                label, fv, MAX_FORMAT_VERSION))
+    if "format" in definition:
+        if definition["format"] != PORTABLE_FORMAT:
+            raise ValueError("%s: unsupported format %r" % (label, definition["format"]))
+        ver = definition.get("version")
+        if isinstance(ver, bool) or not isinstance(ver, int) or ver != MAX_FORMAT_VERSION:
+            raise ValueError("%s: unsupported Portable version %r (expected %d)" % (
+                label, ver, MAX_FORMAT_VERSION))
+
+
 def _register(definition: dict) -> None:
     """Register one definition under all of its lookup-key forms.
 
     Bare-``func`` is last-writer-wins (matches the reference Map). The dotted and
     slash forms are unique per effect, so they never clobber another effect.
     """
+    validate_definition_version(definition, label=definition.get("func") or "definition")
     namespace = definition.get("namespace")
     func = definition.get("func")
     if not namespace or not func:

@@ -36,6 +36,32 @@ import threading
 from . import registry
 from .lang_data import STD_ENUMS
 
+PORTABLE_FORMAT = "noisemaker-portable-effect"
+PORTABLE_VERSION = 2
+LOOP_LEVELS = frozenset(["noise", "exact"])
+DEFAULT_LOOP_LEVEL = "noise"
+TILING_MODES = frozenset(["exact", "overlap", "none"])
+UNSET_BEHAVIORS = frozenset(["chain", "black", "own", "named"])
+INPUT_TEXTURE_TYPES = frozenset(["surface", "volume", "geometry"])
+COOPERATING_GROUP_ROLES = frozenset(["owner", "writer", "reader", "reader-writer", "host-filled"])
+COOPERATING_RESOURCE_ROLES = frozenset(["read", "write", "read-write", "host-filled"])
+
+
+def effective_loop_level(definition) -> str:
+    """Resolve a definition's loop level, defaulting to 'noise' when omitted."""
+    if isinstance(definition, dict):
+        level = definition.get("loopLevel")
+        if level in LOOP_LEVELS:
+            return level
+    return DEFAULT_LOOP_LEVEL
+
+
+def is_seed_param(param_name: str, spec=None) -> bool:
+    """Return True if a parameter inherits the program seed (named 'seed' or inheritsSeed: true)."""
+    if param_name == "seed":
+        return True
+    return isinstance(spec, dict) and spec.get("inheritsSeed") is True
+
 # Pipeline-input surface names; a pass referencing any of these (in pass.inputs)
 # means the effect needs an input -> NOT a starter.
 #
@@ -398,10 +424,110 @@ def _has_source(source) -> bool:
     return isinstance(source, str) and bool(source.strip())
 
 
-def _validate_portable(definition) -> str:
-    """Port of registerPortableEffect's validation, verbatim in order."""
+def _is_finite_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _validate_tiling_fields(definition: dict) -> None:
+    has_tiling = "tiling" in definition
+    has_reason = "tilingReason" in definition
+    has_radius = "samplingRadius" in definition
+    if not has_tiling:
+        if has_reason:
+            _fail('tilingReason requires tiling: "none"')
+        if has_radius:
+            _fail("samplingRadius requires a tiling declaration")
+        return
+    tiling = definition["tiling"]
+    if not isinstance(tiling, str) or tiling not in TILING_MODES:
+        _fail("tiling must be one of exact, overlap, none")
+    if tiling == "exact":
+        if has_reason:
+            _fail('tilingReason is only allowed when tiling is "none"')
+        if has_radius and definition["samplingRadius"] != 0:
+            _fail('samplingRadius must be 0 or omitted when tiling is "exact"')
+    elif tiling == "overlap":
+        if has_reason:
+            _fail('tilingReason is only allowed when tiling is "none"')
+        if not has_radius:
+            _fail('samplingRadius is required when tiling is "overlap"')
+        radius = definition["samplingRadius"]
+        if isinstance(radius, (int, float)) and not isinstance(radius, bool):
+            if not math.isfinite(radius) or radius < 0:
+                _fail("samplingRadius must be a non-negative finite number")
+        elif not _is_record(radius) or not radius:
+            _fail("samplingRadius must be a non-negative number or a radius expression object")
+    elif tiling == "none":
+        reason = definition.get("tilingReason")
+        if not isinstance(reason, str) or not reason.strip():
+            _fail('tilingReason must be a non-empty string when tiling is "none"')
+        if has_radius:
+            _fail('samplingRadius must be omitted when tiling is "none"')
+
+
+def _validate_cooperating_groups(groups) -> None:
+    if not isinstance(groups, list):
+        _fail("cooperatingGroups must be an array")
+    for idx, entry in enumerate(groups):
+        if not _is_record(entry):
+            _fail("cooperatingGroups[%d] must be an object" % idx)
+        group = entry.get("group")
+        if not isinstance(group, str) or not group.strip():
+            _fail("cooperatingGroups[%d].group must be a non-empty string" % idx)
+        role = entry.get("role")
+        if not isinstance(role, str) or role not in COOPERATING_GROUP_ROLES:
+            _fail("cooperatingGroups[%d].role must be one of %s" % (idx, ", ".join(sorted(COOPERATING_GROUP_ROLES))))
+        resources = entry.get("resources")
+        if not _is_record(resources) or not resources:
+            _fail("cooperatingGroups[%d].resources must be a nonempty object" % idx)
+        for res_name, res_role in resources.items():
+            if not isinstance(res_name, str) or not res_name.startswith("global_"):
+                _fail("cooperatingGroups[%d].resources key %r must start with global_" % (idx, res_name))
+            if not isinstance(res_role, str) or res_role not in COOPERATING_RESOURCE_ROLES:
+                _fail("cooperatingGroups[%d].resources[%r] has invalid role" % (idx, res_name))
+
+
+def _normalize_portable_passes(definition: dict) -> list:
+    passes = definition.get("passes")
+    if "format" in definition and _is_record(passes):
+        if not passes:
+            _fail("passes must be a nonempty object or array")
+        out = []
+        for pass_name, pass_body in passes.items():
+            if not _is_valid_identifier(pass_name):
+                _fail("pass key %r must be a DSL identifier" % pass_name)
+            if not _is_record(pass_body):
+                _fail("pass %s must be an object" % pass_name)
+            if "name" in pass_body and pass_body["name"] != pass_name:
+                _fail("pass %s name must equal its key, or be omitted" % pass_name)
+            item = {"name": pass_name}
+            for k, v in pass_body.items():
+                if k != "name":
+                    item[k] = v
+            out.append(item)
+        return out
+    if _is_record(passes):
+        _fail('passes is keyed by name (version 2 form) without format: "%s" and version: %d' % (
+            PORTABLE_FORMAT, PORTABLE_VERSION))
+    if not isinstance(passes, list) or len(passes) == 0:
+        _fail("passes must be a nonempty array")
+    return passes
+
+
+def _validate_portable(definition) -> tuple[str, list]:
+    """Port of registerPortableEffect's validation, including Portable v2 checks."""
     if not _is_record(definition):
         _fail("expected a definition object")
+    if "formatVersion" in definition:
+        fv = definition["formatVersion"]
+        if isinstance(fv, bool) or not isinstance(fv, int) or fv < 1 or fv > PORTABLE_VERSION:
+            _fail("unsupported formatVersion %r (supported: 1..%d)" % (fv, PORTABLE_VERSION))
+    if "format" in definition:
+        if definition["format"] != PORTABLE_FORMAT:
+            _fail('unsupported format %r (expected "%s")' % (definition["format"], PORTABLE_FORMAT))
+        ver = definition.get("version")
+        if isinstance(ver, bool) or not isinstance(ver, int) or ver != PORTABLE_VERSION:
+            _fail("unsupported version %r (expected %d)" % (ver, PORTABLE_VERSION))
     func = definition.get("func")
     if func is None:
         func = definition.get("name")
@@ -427,14 +553,23 @@ def _validate_portable(definition) -> str:
         else:
             pending.extend(value)
     # JS distinguishes absent (undefined) from null: an explicit null fails.
-    namespace = definition.get("namespace")
     if "namespace" in definition and definition["namespace"] != "user":
         _fail("namespace must be user")
     if "starter" in definition and not isinstance(definition["starter"], bool):
         _fail("starter must be boolean")
-    passes = definition.get("passes")
-    if not isinstance(passes, list) or len(passes) == 0:
-        _fail("passes must be a nonempty array")
+    if "loopLevel" in definition:
+        if not isinstance(definition["loopLevel"], str) or definition["loopLevel"] not in LOOP_LEVELS:
+            _fail("loopLevel must be 'noise' or 'exact'")
+    _validate_tiling_fields(definition)
+    if "cooperatingGroups" in definition:
+        _validate_cooperating_groups(definition["cooperatingGroups"])
+    if "includes" in definition:
+        from ..backend.includes import IncludeError, validate_declared_includes
+        try:
+            validate_declared_includes(definition["includes"])
+        except IncludeError as exc:
+            _fail(str(exc))
+    passes = _normalize_portable_passes(definition)
     shaders = definition.get("shaders")
     if not _is_record(shaders):
         _fail("loaded shaders are required")
@@ -461,12 +596,21 @@ def _validate_portable(definition) -> str:
         if not _is_record(globals_) or not all(_is_record(spec) for spec in globals_.values()):
             _fail("globals must contain parameter objects")
         for key, spec in globals_.items():
+            if "inheritsSeed" in spec and spec["inheritsSeed"] is not True:
+                _fail("globals.%s.inheritsSeed must be true when present" % key)
+            if "unset" in spec:
+                if spec.get("type") not in INPUT_TEXTURE_TYPES:
+                    _fail("globals.%s.unset is only valid on surface, volume, or geometry parameters" % key)
+                if not isinstance(spec["unset"], str) or spec["unset"] not in UNSET_BEHAVIORS:
+                    _fail("globals.%s.unset must be one of chain, black, own, named" % key)
+            if "displayOrder" in spec and not _is_finite_number(spec["displayOrder"]):
+                _fail("globals.%s.displayOrder must be a finite number" % key)
             choices = spec.get("choices")
             if "choices" in spec:
                 if not _is_record(choices) or any(
                     v is not None and (
                         (not isinstance(v, str)) if spec.get("type") == "string"
-                        else not (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v))
+                        else not _is_finite_number(v)
                     )
                     for v in choices.values()
                 ):
@@ -479,7 +623,7 @@ def _validate_portable(definition) -> str:
         _fail("paramAliases is no longer supported")
     if registry.get_effect("user.%s" % func) or registry.get_effect("user/%s" % func):
         _fail("user.%s is already registered" % func)
-    return func
+    return func, passes
 
 
 def register_portable_effect(definition) -> dict:
@@ -495,10 +639,11 @@ def register_portable_effect(definition) -> dict:
     Raises :class:`PortableEffectError` without registering anything on invalid
     input, leaving the name available.
     """
-    func = _validate_portable(definition)
+    func, normalized_passes = _validate_portable(definition)
     registered = dict(definition)
     registered["namespace"] = "user"
     registered["func"] = func
+    registered["passes"] = normalized_passes
     if registered.get("starter") is None:
         # Explicit starter wins; otherwise infer from the passes with the
         # wider portable pipeline-input set (upstream registerPortableEffect).
