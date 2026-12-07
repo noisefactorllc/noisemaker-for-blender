@@ -35,7 +35,7 @@ class ParticleSurfacesTests(unittest.TestCase):
             "namespace": "user",
             "starter": True,
             "cooperatingGroups": [
-                {"group": "particles", "role": "owner", "resources": {"global_xyz": "rw"}}
+                {"group": "particles", "role": "owner", "resources": {"global_xyz": "read-write"}}
             ],
             "textures": {"global_xyz": {"width": 64, "height": 64, "format": "rgba32f"}},
             "globals": {
@@ -54,7 +54,7 @@ class ParticleSurfacesTests(unittest.TestCase):
             "namespace": "user",
             "starter": False,
             "cooperatingGroups": [
-                {"group": "particles", "role": "modifier", "resources": {"global_xyz": "rw"}}
+                {"group": "particles", "role": "reader-writer", "resources": {"global_xyz": "read-write"}}
             ],
             "globals": {
                 "heightTex": {"type": "surface", "default": "none", "colorModeUniform": "fieldActive"},

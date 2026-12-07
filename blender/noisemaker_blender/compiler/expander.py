@@ -1113,6 +1113,13 @@ def expand(compilation_result, options=None):
                     # from inline binding, forwarded particle flags, or default.
                     if d.get("type") == "surface" and d.get("colorModeUniform"):
                         cm_u = d["colorModeUniform"]
+                        if is_particle_forwarded_flag(global_name, cm_u):
+                            baseline_flag = (
+                                current_particle_field_active
+                                if cm_u == "fieldActive"
+                                else current_particle_diffuse_active
+                            )
+                            pipeline_uniforms[cm_u] = baseline_flag
                         if global_name in inline_bound_inputs:
                             step_color_mode_uniforms[cm_u] = 1
                             if not is_particle_forwarded_flag(global_name, cm_u):

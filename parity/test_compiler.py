@@ -1667,30 +1667,25 @@ class NonFiniteNumericTests(unittest.TestCase):
                 )
 
     def test_direct_neg_zero_and_unbounded_non_finite(self):
-        neg_zero = compile("search synth\nnoise(speed: -0).write(o0)\nrender(o0)")
-        speed = self._step_arg(neg_zero, "synth.noise", "speed")
-        self.assertEqual(speed, 0.0)
-        self.assertLess(math.copysign(1.0, speed), 0)
-        self.assertEqual(neg_zero["diagnostics"], [])
+        # Float parameter (adjust.rotation: [-180, 180]) preserves -0.0;
+        # discrete int parameter (noise.speed: [-100, 100]) normalizes -0 to int 0.
+        neg_zero_float = compile("search synth, filter\nnoise().adjust(rotation: -0).write(o0)\nrender(o0)")
+        rotation = self._step_arg(neg_zero_float, "filter.adjust", "rotation")
+        self.assertEqual(rotation, 0.0)
+        self.assertLess(math.copysign(1.0, rotation), 0)
+        self.assertEqual(neg_zero_float["diagnostics"], [])
+
+        neg_zero_int = compile("search synth\nnoise(speed: -0).write(o0)\nrender(o0)")
+        speed = self._step_arg(neg_zero_int, "synth.noise", "speed")
+        self.assertEqual(speed, 0)
+        self.assertIsInstance(speed, int)
+        self.assertEqual(neg_zero_int["diagnostics"], [])
 
         unbounded_inf = compile("search synth\nnoise(loopOffset: 1 / 0).write(o0)\nrender(o0)")
-        self.assertEqual(self._step_arg(unbounded_inf, "synth.noise", "loopOffset"), float("inf"))
-        self.assertEqual(unbounded_inf["diagnostics"], [])
+        self.assertEqual([d["code"] for d in unbounded_inf["diagnostics"]], ["S016"])
 
         unbounded_nan = compile("search synth\nnoise(loopOffset: 0 / 0).write(o0)\nrender(o0)")
-        val = self._step_arg(unbounded_nan, "synth.noise", "loopOffset")
-        self.assertTrue(isinstance(val, float) and math.isnan(val))
-        self.assertEqual(
-            self._diag_tuples(unbounded_nan),
-            [
-                (
-                    "S002",
-                    "warning",
-                    "Argument out of range for 'loopOffset' in noise() (got NaN, clamped to NaN)",
-                    "[Number]",
-                )
-            ],
-        )
+        self.assertEqual([d["code"] for d in unbounded_nan["diagnostics"]], ["S016"])
 
     def test_let_non_finite_scalars_json_clone_to_null_before_clamping(self):
         for expr in ("1 / 0", "-1 / 0", "0 / 0"):
@@ -1710,10 +1705,14 @@ class NonFiniteNumericTests(unittest.TestCase):
                     ],
                 )
 
-                # Negative min (speed: [-100, 100]): null stays None with zero warnings
-                neg = compile(f"search synth\nlet x = {expr}\nnoise(speed: x).write(o0)\nrender(o0)")
-                self.assertEqual(self._step_arg(neg, "synth.noise", "speed"), {"_varRef": "x", "value": None})
+                # Negative min float (adjust.rotation: [-180, 180]): null stays None with zero warnings
+                neg = compile(f"search synth, filter\nlet x = {expr}\nnoise().adjust(rotation: x).write(o0)\nrender(o0)")
+                self.assertEqual(self._step_arg(neg, "filter.adjust", "rotation"), {"_varRef": "x", "value": None})
                 self.assertEqual(neg["diagnostics"], [])
+
+                # Negative min discrete int (noise.speed: [-100, 100]): non-finite emits S016
+                neg_int = compile(f"search synth\nlet x = {expr}\nnoise(speed: x).write(o0)\nrender(o0)")
+                self.assertEqual([d["code"] for d in neg_int["diagnostics"]], ["S016"])
 
                 # Zero min (adjust.brightness: [0, 10]): null stays None with zero warnings
                 zero = compile(f"search synth, filter\nlet x = {expr}\nnoise().adjust(brightness: x).write(o0)\nrender(o0)")
