@@ -451,6 +451,10 @@ def expand(compilation_result, options=None):
         # particle textures get suffixed with this id for isolation.
         current_particle_pipeline_id = None
         current_particle_owner = None
+        current_particle_height_tex = None
+        current_particle_diffuse_tex = None
+        current_particle_field_active = 0
+        current_particle_diffuse_active = 0
 
         # Pipeline uniforms accumulate from upstream effects for downstream use.
         pipeline_uniforms = {}
@@ -995,8 +999,96 @@ def expand(compilation_result, options=None):
                 prev_node_id = "node_%s" % step_from
                 current_input = texture_map.get("%s_out" % prev_node_id)
 
+            def _resolve_surface_arg(arg):
+                if arg is None:
+                    return None
+                if isinstance(arg, dict):
+                    kind = arg.get("kind")
+                    name = arg.get("name")
+                    if kind == "temp":
+                        return texture_map.get("node_%s_out" % arg.get("index"))
+                    if kind == "pipeline" and name in ("inputTex", "inputColor"):
+                        return current_input or name
+                    if kind in ("output", "source", "vol", "geo", "xyz", "vel", "rgba"):
+                        return None if name == "none" else "global_%s" % name
+                    return None
+                if isinstance(arg, str):
+                    return None if arg == "none" else _resolve_global_surface_ref(arg)
+                return None
+
+            if creates_particle_textures:
+                current_particle_height_tex = None
+                current_particle_diffuse_tex = None
+                current_particle_field_active = 0
+                current_particle_diffuse_active = 0
+                pipeline_uniforms.pop("fieldActive", None)
+                pipeline_uniforms.pop("diffuseActive", None)
+                if not legacy_1x:
+                    height_resolved = inline_bound_inputs.get("heightTex")
+                    if height_resolved is None and isinstance(step_args, dict) and _has_own(step_args, "heightTex"):
+                        height_resolved = _resolve_surface_arg(step_args["heightTex"])
+                    if height_resolved:
+                        current_particle_height_tex = height_resolved
+                        current_particle_field_active = 1
+                    diffuse_resolved = inline_bound_inputs.get("diffuseTex")
+                    if diffuse_resolved is None and isinstance(step_args, dict) and _has_own(step_args, "diffuseTex"):
+                        diffuse_resolved = _resolve_surface_arg(step_args["diffuseTex"])
+                    if diffuse_resolved:
+                        current_particle_diffuse_tex = diffuse_resolved
+                        current_particle_diffuse_active = 1
+
             color_mode_controlled_uniforms = set()
             step_color_mode_uniforms = {}
+
+            def is_particle_forwarded_flag(gname, uname):
+                return bool(
+                    current_particle_pipeline_id
+                    and ((gname == "heightTex" and uname == "fieldActive")
+                         or (gname == "diffuseTex" and uname == "diffuseActive"))
+                )
+
+            def is_explicit_surface_arg(param_name):
+                if param_name in inline_bound_inputs:
+                    return True
+                if not isinstance(step_args, dict) or not _has_own(step_args, param_name):
+                    return False
+                raw_kw = step.get("rawKwargs")
+                if isinstance(raw_kw, dict) and _has_own(raw_kw, param_name):
+                    return True
+                aliases = effect_def.get("paramAliases")
+                if isinstance(raw_kw, dict) and isinstance(aliases, dict):
+                    for alias, canonical in aliases.items():
+                        if canonical == param_name and _has_own(raw_kw, alias):
+                            return True
+                gdef = effect_globals.get(param_name) if isinstance(effect_globals, dict) else None
+                arg = step_args[param_name]
+                def_val = gdef.get("default") if isinstance(gdef, dict) else None
+                if def_val == "none":
+                    return not (arg == "none" or (isinstance(arg, dict) and arg.get("name") == "none"))
+                if def_val in ("inputTex", "inputColor"):
+                    return not (
+                        arg == def_val
+                        or (isinstance(arg, dict) and arg.get("kind") == "pipeline" and arg.get("name") == def_val)
+                    )
+                return True
+
+            def should_inherit_particle_surface(param_name):
+                return bool(
+                    not legacy_1x
+                    and current_particle_pipeline_id
+                    and not creates_particle_textures
+                    and param_name in ("heightTex", "diffuseTex")
+                    and isinstance(effect_globals, dict)
+                    and isinstance(effect_globals.get(param_name), dict)
+                    and effect_globals[param_name].get("type") == "surface"
+                    and not is_explicit_surface_arg(param_name)
+                )
+
+            inherited_particle_surfaces = {}
+            if should_inherit_particle_surface("heightTex") and current_particle_height_tex:
+                inherited_particle_surfaces["heightTex"] = current_particle_height_tex
+            if should_inherit_particle_surface("diffuseTex") and current_particle_diffuse_tex:
+                inherited_particle_surfaces["diffuseTex"] = current_particle_diffuse_tex
 
             # --- Process globals BEFORE passes (downstream inheritance) ------
             if _truthy(effect_globals):
@@ -1015,22 +1107,35 @@ def expand(compilation_result, options=None):
                         pipeline_uniforms[d["uniform"]] = val
 
                     # surface-type globals with colorModeUniform: set colorMode
-                    # from inline binding or default when param isn't provided.
+                    # from inline binding, forwarded particle flags, or default.
                     if d.get("type") == "surface" and d.get("colorModeUniform"):
                         cm_u = d["colorModeUniform"]
                         if global_name in inline_bound_inputs:
                             step_color_mode_uniforms[cm_u] = 1
-                            pipeline_uniforms[cm_u] = 1
+                            if not is_particle_forwarded_flag(global_name, cm_u):
+                                pipeline_uniforms[cm_u] = 1
+                            color_mode_controlled_uniforms.add(cm_u)
+                        elif should_inherit_particle_surface(global_name):
+                            if global_name == "heightTex" and cm_u == "fieldActive":
+                                step_color_mode_uniforms["fieldActive"] = current_particle_field_active
+                            elif global_name == "diffuseTex" and cm_u == "diffuseActive":
+                                step_color_mode_uniforms["diffuseActive"] = current_particle_diffuse_active
                             color_mode_controlled_uniforms.add(cm_u)
                         elif not (isinstance(step_args, dict) and _has_own(step_args, global_name)):
                             is_none = d.get("default") == "none"
                             active_val = 0 if is_none else 1
                             step_color_mode_uniforms[cm_u] = active_val
-                            pipeline_uniforms[cm_u] = active_val
+                            if not is_particle_forwarded_flag(global_name, cm_u):
+                                pipeline_uniforms[cm_u] = active_val
 
             # FIRST PASS: surface args -> colorModeControlledUniforms
             if isinstance(step_args, dict):
                 for arg_name, arg in step_args.items():
+                    if should_inherit_particle_surface(arg_name):
+                        global_def = effect_globals.get(arg_name) if effect_globals else None
+                        if global_def and global_def.get("colorModeUniform"):
+                            color_mode_controlled_uniforms.add(global_def["colorModeUniform"])
+                        continue
                     is_surf_str = (
                         isinstance(arg, str)
                         and isinstance(effect_globals, dict)
@@ -1047,7 +1152,8 @@ def expand(compilation_result, options=None):
                             )
                             active_val = 0 if is_none else 1
                             step_color_mode_uniforms[cm_u] = active_val
-                            pipeline_uniforms[cm_u] = active_val
+                            if not is_particle_forwarded_flag(arg_name, cm_u):
+                                pipeline_uniforms[cm_u] = active_val
                             color_mode_controlled_uniforms.add(cm_u)
 
             # SECOND PASS: non-surface args
@@ -1310,6 +1416,8 @@ def expand(compilation_result, options=None):
                             pass_obj["inputs"][uniform_name] = ext_id
                         elif tex_ref in inline_bound_inputs:
                             pass_obj["inputs"][uniform_name] = inline_bound_inputs[tex_ref]
+                        elif tex_ref in inherited_particle_surfaces:
+                            pass_obj["inputs"][uniform_name] = inherited_particle_surfaces[tex_ref]
                         elif isinstance(step_args, dict) and _has_own(step_args, tex_ref):
                             arg = step_args[tex_ref]
                             if arg is None:
