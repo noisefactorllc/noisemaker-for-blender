@@ -1,12 +1,10 @@
-import json
-import math
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
 
-from noisemaker_blender.compiler import compile as compile_dsl, compile_graph, expand
+from noisemaker_blender.compiler import CompilationError, compile as compile_dsl, compile_graph
 
 
 class NonfiniteDefineTests(unittest.TestCase):
@@ -22,34 +20,29 @@ class NonfiniteDefineTests(unittest.TestCase):
     def source(parameter, expression):
         return f"search synth\nnoise({parameter}: {expression}).write(o0)\nrender(o0)\n"
 
-    def test_expansion_keeps_nonfinite_values_and_javascript_suffixes(self):
-        for parameter, define in self.parameters:
+    def test_nonfinite_int_defines_emit_s016(self):
+        for parameter, _define in self.parameters:
             for expression, token in self.nonfinite:
                 with self.subTest(parameter=parameter, token=token):
-                    expanded = expand(compile_dsl(self.source(parameter, expression)))
-                    self.assertEqual(expanded["errors"], [])
-                    render_pass = expanded["passes"][0]
-                    self.assertIn(f"__{define}_{token}", render_pass["program"])
-                    self.assertFalse(math.isfinite(render_pass["uniforms"][parameter]))
+                    compiled = compile_dsl(self.source(parameter, expression))
+                    self.assertTrue(
+                        any(d.get("code") == "S016" for d in compiled["diagnostics"]),
+                        compiled["diagnostics"],
+                    )
+                    with self.assertRaises(CompilationError) as ctx:
+                        compile_graph(self.source(parameter, expression))
+                    self.assertTrue(
+                        any(d.get("code") == "S016" for d in ctx.exception.diagnostics),
+                        ctx.exception.diagnostics,
+                    )
 
-    def test_graph_normalizes_nonfinite_defines_to_json_null(self):
+    def test_finite_defines_round_with_math_round_and_update_suffixes(self):
         for parameter, define in self.parameters:
-            for expression, token in self.nonfinite:
-                with self.subTest(parameter=parameter, token=token):
-                    graph = compile_graph(self.source(parameter, expression))
-                    render_pass = graph["passes"][0]
-                    self.assertIn(f"__{define}_{token}", render_pass["program"])
-                    self.assertIsNone(render_pass["defines"][define])
-                    self.assertNotIn(parameter, render_pass["uniforms"])
-                    self.assertEqual(json.loads(json.dumps(graph, allow_nan=False)), graph)
-
-    def test_finite_defines_keep_truncation_and_suffixes(self):
-        for parameter, define in self.parameters:
-            for expression, expected in (("0", 0), ("42", 42), ("1.5", 1), ("-1.5", -1)):
+            for expression, expected in (("0", 0), ("42", 42), ("1.5", 2), ("-1.5", -1)):
                 with self.subTest(parameter=parameter, expression=expression):
                     graph = compile_graph(self.source(parameter, expression))
                     render_pass = graph["passes"][0]
-                    self.assertIn(f"__{define}_{expression}", render_pass["program"])
+                    self.assertIn(f"__{define}_{expected}", render_pass["program"])
                     self.assertEqual(render_pass["defines"][define], expected)
 
     def test_boolean_defines_keep_numeric_graph_values(self):

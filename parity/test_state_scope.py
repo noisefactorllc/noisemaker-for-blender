@@ -76,7 +76,7 @@ class StateScopeTests(unittest.TestCase):
             "namespace": "user",
             "starter": True,
             "cooperatingGroups": [
-                {"group": "flowField", "role": "owner", "resources": {"global_flow": "rw"}}
+                {"group": "flowField", "role": "owner", "resources": {"global_flow": "read-write"}}
             ],
             "textures": {"global_flow": {"width": 64, "height": 64, "format": "rgba16f"}},
             "globals": {},
@@ -92,7 +92,7 @@ class StateScopeTests(unittest.TestCase):
             "namespace": "user",
             "starter": False,
             "cooperatingGroups": [
-                {"group": "flowField", "role": "consumer", "resources": {"global_flow": "read"}}
+                {"group": "flowField", "role": "reader", "resources": {"global_flow": "read"}}
             ],
             "globals": {},
             "shaders": {"main": {"glsl": "void main(){}"}},
@@ -159,6 +159,62 @@ class StateScopeTests(unittest.TestCase):
         ]
         self.assertIn("global_accum_chain_0", begin_refs)
         self.assertIn("global_accum_chain_0", end_refs)
+
+    def test_2x_particle_behavior_isolates_private_base_color_while_sharing_particles(self):
+        self._register({
+            "name": "customParticleStep",
+            "func": "customParticleStep",
+            "namespace": "user",
+            "starter": False,
+            "cooperatingGroups": [
+                {
+                    "group": "particles",
+                    "role": "reader-writer",
+                    "resources": {
+                        "global_xyz": "read-write",
+                        "global_vel": "read-write",
+                        "global_rgba": "read-write",
+                    },
+                }
+            ],
+            "textures": {
+                "global_custom_base_color": {
+                    "width": {"param": "stateSize", "inherit": True, "default": 256},
+                    "height": {"param": "stateSize", "inherit": True, "default": 256},
+                    "format": "rgba8",
+                }
+            },
+            "globals": {},
+            "shaders": {"agent": {"glsl": "void main(){}"}},
+            "passes": [
+                {
+                    "name": "agent",
+                    "program": "agent",
+                    "inputs": {
+                        "inputTex": "inputTex",
+                        "xyzTex": "global_xyz",
+                        "baseColorTex": "global_custom_base_color",
+                    },
+                    "outputs": {
+                        "outXYZ": "global_xyz",
+                        "outBaseColor": "global_custom_base_color",
+                    },
+                }
+            ],
+        })
+        exp = expand(compile_dsl(
+            "search synth, render, user\n"
+            "solid(color: #00ff00).pointsEmit().customParticleStep().write(o0)\n"
+            "render(o0)\n"
+        ))
+        step_passes = [p for p in exp["passes"] if p.get("effectKey") == "user.customParticleStep"]
+        self.assertEqual(len(step_passes), 1)
+        self.assertEqual(step_passes[0]["inputs"]["xyzTex"], "global_xyz_node_1")
+        self.assertEqual(step_passes[0]["outputs"]["outBaseColor"], "global_custom_base_color_chain_0")
+        self.assertEqual(
+            exp["textureSpecs"]["global_custom_base_color_chain_0"]["width"]["param"],
+            "stateSize_node_1",
+        )
 
 
 if __name__ == "__main__":

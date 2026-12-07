@@ -1720,10 +1720,12 @@ class NonFiniteNumericTests(unittest.TestCase):
                 self.assertEqual(self._step_arg(zero, "filter.adjust", "brightness"), {"_varRef": "x", "value": None})
                 self.assertEqual(zero["diagnostics"], [])
 
-                # Unbounded (loopOffset): null stays None with zero warnings
+                # Discrete int parameter (loopOffset): non-finite values emit S016 on 2.x
                 unbounded = compile(f"search synth\nlet x = {expr}\nnoise(loopOffset: x).write(o0)\nrender(o0)")
-                self.assertEqual(self._step_arg(unbounded, "synth.noise", "loopOffset"), {"_varRef": "x", "value": None})
-                self.assertEqual(unbounded["diagnostics"], [])
+                self.assertEqual(
+                    [d["code"] for d in unbounded["diagnostics"]],
+                    ["S016"],
+                )
 
     def test_let_chained_neg_zero_array_and_vec_json_cloning(self):
         chained = compile("search synth\nlet a = 1 / 0\nlet b = a\nnoise(scaleX: b).write(o0)\nrender(o0)")
@@ -1761,9 +1763,8 @@ class NonFiniteNumericTests(unittest.TestCase):
         self.assertEqual(color_let["diagnostics"][0]["code"], "S002")
         self.assertEqual(color_let["diagnostics"][0]["identifier"], "[Number]")
 
-    def test_let_non_finite_define_promotion_normalizes_null_to_zero(self):
-        import json
-        from noisemaker_blender.compiler import compile_graph
+    def test_let_non_finite_define_promotion_rejects_int_with_s016(self):
+        from noisemaker_blender.compiler import CompilationError, compile_graph
 
         huge = "1" + "0" * 400
         cases = (
@@ -1774,14 +1775,14 @@ class NonFiniteNumericTests(unittest.TestCase):
         for effect, param, define_name in cases:
             for expr in ("1 / 0", "-1 / 0", "0 / 0", huge, f"{huge} - {huge}"):
                 with self.subTest(effect=effect, param=param, expr=expr):
-                    graph = compile_graph(
-                        f"search synth\nlet v = {expr}\n{effect}({param}: v).write(o0)\nrender(o0)\n"
+                    with self.assertRaises(CompilationError) as ctx:
+                        compile_graph(
+                            f"search synth\nlet v = {expr}\n{effect}({param}: v).write(o0)\nrender(o0)\n"
+                        )
+                    self.assertTrue(
+                        any(d.get("code") == "S016" for d in ctx.exception.diagnostics),
+                        ctx.exception.diagnostics,
                     )
-                    render_pass = graph["passes"][0]
-                    self.assertEqual(render_pass["defines"][define_name], 0)
-                    self.assertNotIn(param, render_pass["uniforms"])
-                    self.assertNotIn(f"__{define_name}_", render_pass["program"])
-                    self.assertEqual(json.loads(json.dumps(graph, allow_nan=False)), graph)
 
             with self.subTest(effect=effect, param=param, expr="42"):
                 graph = compile_graph(

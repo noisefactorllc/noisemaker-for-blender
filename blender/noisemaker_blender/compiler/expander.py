@@ -166,16 +166,19 @@ def _effective_cooperating_groups(effect_def: dict, op_name: str):
         if op_name in _BUILTIN_COOPERATING_GROUPS:
             return _BUILTIN_COOPERATING_GROUPS[op_name]
         if op_name.startswith("points."):
+            func_name = op_name.split(".", 1)[1]
+            resources = {
+                "global_xyz": "rw",
+                "global_vel": "rw",
+                "global_rgba": "rw",
+                "global_points_trail": "rw",
+                "global_life_data": "rw",
+                "global_%s_base_color" % func_name: "rw",
+            }
             return [{
                 "group": "particles",
                 "role": "modifier",
-                "resources": {
-                    "global_xyz": "rw",
-                    "global_vel": "rw",
-                    "global_rgba": "rw",
-                    "global_points_trail": "rw",
-                    "global_life_data": "rw",
-                },
+                "resources": resources,
             }]
     return None
 

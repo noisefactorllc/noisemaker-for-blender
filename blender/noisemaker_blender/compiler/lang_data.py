@@ -72,14 +72,17 @@ def effect_alias_warning(old_op_name: str, new_name: str) -> str:
     return "effect '%s' is deprecated, use '%s' instead." % (bare, new_name)
 
 
+ALIAS_EOL_DATE = "2028-06-01"
+
+
 def param_alias_warning(old_name: str, new_name: str) -> str:
     """The exact deprecation-warning string for a parameter alias (S007).
 
-    Mirrors ``paramAliases.resolveParamAliases`` (upstream 27a2b58f): one
-    message per renamed key, carrying the shared alias EOL date.
+    Mirrors ``paramAliases.resolveParamAliases``: one message per renamed key,
+    carrying the shared alias EOL date (``ALIAS_EOL_DATE``).
     """
     return ("param '%s' is deprecated, use '%s' instead. "
-            "Aliases will be removed on 2027-06-01." % (old_name, new_name))
+            "Aliases will be removed on %s." % (old_name, new_name, ALIAS_EOL_DATE))
 
 
 # --- std_enums.js -------------------------------------------------------------

@@ -95,8 +95,9 @@ class ParticleInputTextureTests(unittest.TestCase):
         self.assertNotIn("diffuseTex", agent.get("uniformSpecs", {}))
 
     def test_fieldTex_alias_compiles_with_s007_to_the_same_graph(self):
-        # Upstream 27a2b58f: fieldTex stays accepted as a deprecated alias for
-        # heightTex until 2027-06-01; the validator rewrites it and warns S007.
+        # Upstream 27a2b58f + 2.x ALIAS_EOL_DATE: fieldTex stays accepted as a
+        # deprecated alias for heightTex until 2028-06-01; the validator
+        # rewrites it and warns S007.
         # The alias registry is a runtime-registration path (canvas.js), not
         # part of the compile() golden contract (the oracle's bootstrap never
         # registers aliases), so compile() reports the alias as unknown (S001)
@@ -145,7 +146,7 @@ class ParticleInputTextureTests(unittest.TestCase):
             self.assertEqual(kwargs, {"heightTex": 1})
             self.assertEqual(len(warnings), 1)
             self.assertIn("param 'fieldTex' is deprecated, use 'heightTex' instead", warnings[0])
-            self.assertIn("2027-06-01", warnings[0])
+            self.assertIn("2028-06-01", warnings[0])
             both = {"fieldTex": 1, "heightTex": 2}
             warnings = ops_mod.resolve_param_aliases("points.flow", both)
             self.assertEqual(both, {"heightTex": 2})
@@ -191,16 +192,22 @@ class ParticleInputTextureTests(unittest.TestCase):
                 self.assertIn("outBaseColor = keptBaseColor(", frag)
 
     def test_agent_base_color_graph_scope(self):
-        # The base-color texture scopes per particle pipeline like the other
-        # particle state textures, and its stateSize dimension is inherited.
+        # On 2.x definitions (carrying explicit cooperatingGroups), each
+        # behavior's base-color texture is private (chain-scoped) while still
+        # inheriting the emitter's particle stateSize dimension. Pre-2.x
+        # catalog JSONs without cooperatingGroups keep particle-pipeline scope.
+        import json
+        defn = json.load(open(ROOT / "blender/noisemaker_blender/effects/points/flow.json"))
+        expected_scope = "chain_0" if "cooperatingGroups" in defn else "node_1"
         graph = compile_graph(
             "search synth, render, points\n"
             "solid(color: #00ff00).pointsEmit().flow(heightTex: read(o1)).write(o0)\n"
             "render(o0)"
         )
         passes = [p for p in graph["passes"] if p["program"].endswith("_agent")]
-        self.assertEqual(passes[0]["outputs"]["outBaseColor"], "global_flow_base_color_node_1")
+        self.assertEqual(passes[0]["outputs"]["outBaseColor"], f"global_flow_base_color_{expected_scope}")
         self.assertEqual(passes[0]["inputs"]["baseColorTex"], passes[0]["outputs"]["outBaseColor"])
+        self.assertEqual(graph["textures"][f"global_flow_base_color_{expected_scope}"]["width"]["param"], "stateSize_node_1")
 
     def test_base_color_memory_sizes_like_pointsEmit_when_stateSize_is_a_function(self):
         # Upstream 12751c78..32d8d3e6: the runtime does not evaluate a
@@ -220,7 +227,12 @@ class ParticleInputTextureTests(unittest.TestCase):
                 graph = compile_graph(dsl)
                 specs = graph["textures"]
                 state = specs["global_xyz_node_1"]
-                memory = specs["global_%s_base_color_node_1" % name]
+                mem_key = (
+                    f"global_{name}_base_color_chain_0"
+                    if f"global_{name}_base_color_chain_0" in specs
+                    else f"global_{name}_base_color_node_1"
+                )
+                memory = specs[mem_key]
                 wrapper = {"fn": {"_func_src": "128"}}
                 state_size = resolve_dimension(state["width"], 512, {})
                 memory_size = resolve_dimension(memory["width"], 512,
