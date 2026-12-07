@@ -39,6 +39,7 @@ production. ``parse(tokens)`` is the primary entry point; ``parse_source(src)`` 
 import math
 
 from .lang_data import DIAGNOSTICS
+from .shaders_pragma import is_valid_shaders_pragma
 from .lexer import lex
 
 
@@ -145,6 +146,7 @@ def parse(tokens, options=None):
 
     # Track the search order for the program (set by search directive - REQUIRED).
     program_search_order = {"value": None}
+    program_shaders = {"value": None}
 
     # Program namespace starts empty - must be set by search directive.
     program_namespace = {"imports": [], "default": None}
@@ -683,6 +685,71 @@ def parse(tokens, options=None):
             while peek()["type"] == "SEMICOLON":
                 advance()
 
+        def is_shaders_directive_start():
+            t = peek()
+            if t["type"] != "IDENT" or t["lexeme"] != "shaders":
+                return False
+            nxt_tok = tok_at(state["current"] + 1)
+            nxt = nxt_tok["type"] if nxt_tok is not None else None
+            return nxt not in ("LPAREN", "DOT")
+
+        def parse_shaders_directive():
+            t = advance()  # consume 'shaders'
+            if program_shaders["value"] is not None:
+                raise parser_error(
+                    "P014",
+                    f"Only one shaders directive is allowed per program {loc_suffix(t)}",
+                    t,
+                )
+            if len(plans) or len(variables) or render["value"]:
+                raise parser_error(
+                    "P014",
+                    f"'shaders' directive must appear before other statements {loc_suffix(t)}",
+                    t,
+                )
+            if program_search_order["value"] is None:
+                raise parser_error(
+                    "P014",
+                    f"'shaders' directive must follow the search directive {loc_suffix(t)}",
+                    t,
+                )
+            first = peek()
+            if first["type"] != "NUMBER" or first["line"] != t["line"]:
+                raise parser_error(
+                    "P014",
+                    f"The shaders version must be a 1.x version (1, 1.0, or 1.0.353) {loc_suffix(first)}",
+                    first,
+                )
+            prev = advance()
+            version = prev["lexeme"]
+            while (
+                peek()["type"] == "NUMBER"
+                and peek()["lexeme"].startswith(".")
+                and peek()["line"] == prev["line"]
+                and peek()["col"] == prev["col"] + len(prev["lexeme"])
+            ):
+                prev = advance()
+                version += prev["lexeme"]
+            trailing = peek()
+            if (
+                trailing["line"] == t["line"]
+                and trailing["type"] not in ("EOF", "SEMICOLON", "COMMENT")
+            ):
+                raise parser_error(
+                    "P014",
+                    f"Unexpected token '{trailing['lexeme']}' in shaders directive {loc_suffix(trailing)}",
+                    trailing,
+                )
+            if not is_valid_shaders_pragma(version):
+                raise parser_error(
+                    "P014",
+                    f"The shaders version '{version}' must be a 1.x version (1, 1.0, or 1.0.353) {loc_suffix(first)}",
+                    first,
+                )
+            program_shaders["value"] = {"value": version, "loc": {"line": t["line"], "col": t["col"]}}
+            while peek()["type"] == "SEMICOLON":
+                advance()
+
         while peek()["type"] != "EOF":
             if peek()["type"] == "SEMICOLON":
                 advance()
@@ -704,6 +771,9 @@ def parse(tokens, options=None):
                     )
                 parse_search_directive()
                 continue
+            if is_shaders_directive_start():
+                parse_shaders_directive()
+                continue
             if peek()["type"] == "RENDER":
                 consume_render()
                 if len(leading_comments) > 0 and render["value"]:
@@ -719,6 +789,8 @@ def parse(tokens, options=None):
             while peek()["type"] == "SEMICOLON":
                 advance()
 
+        if is_shaders_directive_start():
+            parse_shaders_directive()
         eof = expect("EOF", "Expected end of input")
         if not program_search_order["value"] or len(program_search_order["value"]) == 0:
             raise parser_error(
@@ -729,6 +801,8 @@ def parse(tokens, options=None):
             )
 
         program = {"type": "Program", "plans": plans, "render": render["value"]}
+        if program_shaders["value"] is not None:
+            program["shaders"] = program_shaders["value"]
         if len(variables):
             program["vars"] = variables
         if len(trailing_comments):

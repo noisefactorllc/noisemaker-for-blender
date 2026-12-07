@@ -945,6 +945,8 @@ def validate(ast):
         "vars": vars_,
         "searchNamespaces": search_namespaces,
     }
+    if ast.get("shaders"):
+        result["shaders"] = ast["shaders"]["value"]
     if ast.get("trailingComments"):
         result["trailingComments"] = ast["trailingComments"]
     return result

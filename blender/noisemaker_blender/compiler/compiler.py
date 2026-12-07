@@ -268,7 +268,10 @@ def compile_graph(source, options=None):
         "renderSurface": render_surface,
     }
 
-    return _normalize_graph(graph)
+    normalized = _normalize_graph(graph)
+    if compilation_result.get("shaders"):
+        normalized["shaders"] = compilation_result["shaders"]
+    return normalized
 
 
 # ---------------------------------------------------------------------------
