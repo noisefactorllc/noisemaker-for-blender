@@ -32,6 +32,7 @@ import re
 
 from . import ops as _ops_mod
 from .discrete_int import DISCRETE_INT_LIMIT, coerce_discrete_int
+from .shaders_pragma import is_legacy_1x_edition
 from .lang_data import (
     DIAGNOSTICS,
     STD_ENUMS,
@@ -152,6 +153,7 @@ def _to_surface(arg):
 
 def validate(ast):
     """Port of ``validate(ast)`` -> validated program dict."""
+    is_legacy_1x = is_legacy_1x_edition(ast)
     ops = _ops_mod.ops()
     enums = _ops_mod.enums()
 
@@ -797,9 +799,10 @@ def validate(ast):
                     push_diag("S005", original)
                     continue
                 starter_has_input = bool(is_starter and current is not None)
-                from_input = None if starter_has_input else current
-                if starter_has_input:
+                if starter_has_input and is_legacy_1x:
                     push_diag("S005", original)
+                from_input = None if (starter_has_input and is_legacy_1x) else current
+                authored_inputs = [] if (starter_has_input and not is_legacy_1x) else None
 
                 args = {}
                 arg_sources = [None]  # boxed: lazily-created dict
@@ -818,7 +821,7 @@ def validate(ast):
                 _resolve_args(
                     spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
                     process_chain, push_diag, resolve_enum, substitute, get_starter_info,
-                    symbols,
+                    symbols, authored_inputs,
                 )
 
                 if kw and "_id" in kw:
@@ -874,6 +877,10 @@ def validate(ast):
                     step["rawKwargs"] = original["kwargs"]
                 if arg_sources[0]:
                     step["argSources"] = arg_sources[0]
+                if starter_has_input and not is_legacy_1x:
+                    step["inlineStarter"] = True
+                    if authored_inputs:
+                        step["authoredInputs"] = authored_inputs
                 chain.append(step)
                 current = idx
             return current
@@ -997,6 +1004,7 @@ def _js_string(value):
 def _resolve_args(
     spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
     process_chain, push_diag, resolve_enum, substitute, get_starter_info, symbols,
+    authored_inputs=None,
 ):
     def call_to_surface(node):
         if not node or not isinstance(node, dict):
@@ -1019,11 +1027,17 @@ def _resolve_args(
     while i < n:
         def_ = spec_args[i]
         if kw and kw.get(def_["name"], _UNDEF) is not _UNDEF:
-            node = kw[def_["name"]]
+            raw_node = kw[def_["name"]]
         else:
             call_args = call.get("args") or []
-            node = call_args[i] if i < len(call_args) else _UNDEF
-        node = substitute(node) if node is not _UNDEF else _UNDEF
+            raw_node = call_args[i] if i < len(call_args) else _UNDEF
+        if (
+            authored_inputs is not None
+            and raw_node is not _UNDEF
+            and def_.get("type") in ("surface", "volume", "geometry")
+        ):
+            authored_inputs.append(def_["name"])
+        node = substitute(raw_node) if raw_node is not _UNDEF else _UNDEF
         if node is _UNDEF:
             node = None
         arg_key = def_["name"]

@@ -964,18 +964,48 @@ def expand(compilation_result, options=None):
                     new_spec["is3D"] = True
                     texture_specs[virtual_tex_id] = new_spec
 
+            # --- Inline starter automatic input binding (2.x) ----------------
+            inline_bound_inputs = {}
+            if not legacy_1x and step.get("inlineStarter") and step_from is not None:
+                prev_node_id = "node_%s" % step_from
+                upstream_2d = texture_map.get("%s_out" % prev_node_id) or current_input
+                upstream_3d = texture_map.get("%s_out3d" % prev_node_id) or current_input3d
+                upstream_geo = texture_map.get("%s_outGeo" % prev_node_id) or current_input_geo
+                authored_set = set(step.get("authoredInputs") or [])
+                bound_2d = False
+                bound_3d = False
+                bound_geo = False
+                if _truthy(effect_globals):
+                    for global_name, d in effect_globals.items():
+                        if not d or global_name in authored_set:
+                            continue
+                        dtype = d.get("type")
+                        if dtype == "surface" and not bound_2d and upstream_2d:
+                            inline_bound_inputs[global_name] = upstream_2d
+                            bound_2d = True
+                        elif dtype == "volume" and not bound_3d and upstream_3d:
+                            inline_bound_inputs[global_name] = upstream_3d
+                            bound_3d = True
+                        elif dtype == "geometry" and not bound_geo and upstream_geo:
+                            inline_bound_inputs[global_name] = upstream_geo
+                            bound_geo = True
+
             # --- Resolve inputs from step.from ------------------------------
             if step_from is not None:
                 prev_node_id = "node_%s" % step_from
                 current_input = texture_map.get("%s_out" % prev_node_id)
 
+            color_mode_controlled_uniforms = set()
+            step_color_mode_uniforms = {}
+
             # --- Process globals BEFORE passes (downstream inheritance) ------
             if _truthy(effect_globals):
                 for global_name, d in effect_globals.items():
                     if d.get("uniform") and _defined(_get(d, "default")):
+                        reset_own_volume_size = (d["uniform"] == "volumeSize" and owns_volume_size)
                         # Skip if already set from upstream (preserve inheritance).
                         # JS: ``if (pipelineUniforms[def.uniform] !== undefined)``.
-                        if pipeline_uniforms.get(d["uniform"], _UNDEFINED) is not _UNDEFINED:
+                        if not reset_own_volume_size and pipeline_uniforms.get(d["uniform"], _UNDEFINED) is not _UNDEFINED:
                             continue
                         val = d["default"]
                         if d.get("type") == "member" and isinstance(val, str):
@@ -985,24 +1015,40 @@ def expand(compilation_result, options=None):
                         pipeline_uniforms[d["uniform"]] = val
 
                     # surface-type globals with colorModeUniform: set colorMode
-                    # from the default when the surface param isn't provided.
+                    # from inline binding or default when param isn't provided.
                     if d.get("type") == "surface" and d.get("colorModeUniform"):
-                        if not (isinstance(step_args, dict) and _has_own(step_args, global_name)):
+                        cm_u = d["colorModeUniform"]
+                        if global_name in inline_bound_inputs:
+                            step_color_mode_uniforms[cm_u] = 1
+                            pipeline_uniforms[cm_u] = 1
+                            color_mode_controlled_uniforms.add(cm_u)
+                        elif not (isinstance(step_args, dict) and _has_own(step_args, global_name)):
                             is_none = d.get("default") == "none"
-                            pipeline_uniforms[d["colorModeUniform"]] = 0 if is_none else 1
-
-            # --- Process step.args (user values) into pipeline_uniforms ------
-            color_mode_controlled_uniforms = set()
+                            active_val = 0 if is_none else 1
+                            step_color_mode_uniforms[cm_u] = active_val
+                            pipeline_uniforms[cm_u] = active_val
 
             # FIRST PASS: surface args -> colorModeControlledUniforms
             if isinstance(step_args, dict):
                 for arg_name, arg in step_args.items():
-                    if _is_texture_arg(arg):
+                    is_surf_str = (
+                        isinstance(arg, str)
+                        and isinstance(effect_globals, dict)
+                        and isinstance(effect_globals.get(arg_name), dict)
+                        and effect_globals[arg_name].get("type") == "surface"
+                    )
+                    if _is_texture_arg(arg) or is_surf_str:
                         global_def = effect_globals.get(arg_name) if effect_globals else None
                         if global_def and global_def.get("colorModeUniform"):
-                            is_none = arg.get("name") == "none"
-                            pipeline_uniforms[global_def["colorModeUniform"]] = 0 if is_none else 1
-                            color_mode_controlled_uniforms.add(global_def["colorModeUniform"])
+                            cm_u = global_def["colorModeUniform"]
+                            is_none = (
+                                arg_name not in inline_bound_inputs
+                                and (arg == "none" or (isinstance(arg, dict) and arg.get("name") == "none"))
+                            )
+                            active_val = 0 if is_none else 1
+                            step_color_mode_uniforms[cm_u] = active_val
+                            pipeline_uniforms[cm_u] = active_val
+                            color_mode_controlled_uniforms.add(cm_u)
 
             # SECOND PASS: non-surface args
             if isinstance(step_args, dict):
@@ -1020,8 +1066,7 @@ def expand(compilation_result, options=None):
                     if uniform_name in color_mode_controlled_uniforms:
                         continue
 
-                    if (uniform_name == "volumeSize" and current_input3d and
-                            pipeline_uniforms.get("volumeSize", _UNDEFINED) is not _UNDEFINED):
+                    if uniform_name == "volumeSize" and inherits_upstream_volume_size:
                         continue
 
                     if is_object_arg and isinstance(arg, dict) and _get(arg, "value") is not _UNDEFINED:
@@ -1092,11 +1137,12 @@ def expand(compilation_result, options=None):
                     pass_obj["stateId"] = state_key
                 pass_obj["stepIndex"] = step_temp
 
-                if current_input3d and pipeline_uniforms.get("volumeSize", _UNDEFINED) is not _UNDEFINED:
+                if inherits_upstream_volume_size:
                     pass_obj["inheritsVolumeSize"] = True
 
-                # Start with pipeline uniforms inherited from upstream effects.
+                # Start with pipeline uniforms inherited from upstream effects plus per-step colorMode overrides.
                 pass_obj["uniforms"] = dict(pipeline_uniforms)
+                pass_obj["uniforms"].update(step_color_mode_uniforms)
 
                 # Initialize uniforms with defaults only if not already set.
                 if _truthy(effect_globals):
@@ -1156,8 +1202,7 @@ def expand(compilation_result, options=None):
                             if is_controlled:
                                 continue
 
-                        if (uniform_name == "volumeSize" and current_input3d and
-                                pipeline_uniforms.get("volumeSize", _UNDEFINED) is not _UNDEFINED):
+                        if uniform_name == "volumeSize" and inherits_upstream_volume_size:
                             continue
 
                         if is_object_arg and isinstance(arg, dict) and _get(arg, "value") is not _UNDEFINED:
@@ -1263,6 +1308,8 @@ def expand(compilation_result, options=None):
                             )
                             record_state(tex_ref, ext_id, True)
                             pass_obj["inputs"][uniform_name] = ext_id
+                        elif tex_ref in inline_bound_inputs:
+                            pass_obj["inputs"][uniform_name] = inline_bound_inputs[tex_ref]
                         elif isinstance(step_args, dict) and _has_own(step_args, tex_ref):
                             arg = step_args[tex_ref]
                             if arg is None:
