@@ -43,6 +43,7 @@ DIAGNOSTICS = {
     "P008": {"stage": "parser", "severity": "warning", "message": "Unknown subchain argument key"},
     "P009": {"stage": "parser", "severity": "warning", "message": "Duplicate subchain argument key"},
     "P010": {"stage": "parser", "severity": "warning", "message": "Missing ',' between subchain arguments"},
+    "P014": {"stage": "parser", "severity": "error", "message": "Invalid shaders directive"},
     "S001": {"stage": "semantic", "severity": "error", "message": "Unknown identifier"},
     "S002": {"stage": "semantic", "severity": "warning", "message": "Argument out of range"},
     "S003": {"stage": "semantic", "severity": "error", "message": "Variable used before assignment"},
@@ -55,6 +56,7 @@ DIAGNOSTICS = {
     "S007": {"stage": "semantic", "severity": "warning", "message": "Deprecated parameter alias"},
     "S008": {"stage": "semantic", "severity": "warning", "message": "Deprecated effect"},
     "S009": {"stage": "semantic", "severity": "warning", "message": "Too many positional arguments"},
+    "S016": {"stage": "semantic", "severity": "error", "message": "Integer value out of exact f32 range"},
     "R001": {"stage": "runtime", "severity": "error", "message": "Runtime error"},
 }
 

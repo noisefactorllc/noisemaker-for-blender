@@ -31,6 +31,7 @@ import math
 import re
 
 from . import ops as _ops_mod
+from .discrete_int import DISCRETE_INT_LIMIT, coerce_discrete_int
 from .lang_data import (
     DIAGNOSTICS,
     STD_ENUMS,
@@ -1401,10 +1402,30 @@ def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_e
     value = _UNDEF
     if node and node.get("type") in ("Number", "Boolean"):
         raw = (1 if node["value"] else 0) if node.get("type") == "Boolean" else node["value"]
-        clamped = clamp(raw, def_.get("min"), def_.get("max"))
-        if clamped != raw:
-            push_diag("S002", node, "Argument out of range for '%s' in %s() (got %s, clamped to %s)" % (def_["name"], call.get("name"), _js_string(raw), _js_string(clamped)))
-        value = clamped
+        if def_.get("type") == "int":
+            ok, coerced, was_clamped = coerce_discrete_int(raw, def_.get("min"), def_.get("max"))
+            if not ok:
+                push_diag(
+                    "S016",
+                    node,
+                    "Integer value %s for '%s' in %s() exceeds exact range (-%d, %d)"
+                    % (_js_string(raw), def_["name"], call.get("name"), DISCRETE_INT_LIMIT, DISCRETE_INT_LIMIT),
+                )
+                value = default
+            else:
+                if was_clamped:
+                    push_diag(
+                        "S002",
+                        node,
+                        "Argument out of range for '%s' in %s() (got %s, clamped to %s)"
+                        % (def_["name"], call.get("name"), _js_string(raw), _js_string(coerced)),
+                    )
+                value = coerced
+        else:
+            clamped = clamp(raw, def_.get("min"), def_.get("max"))
+            if clamped != raw:
+                push_diag("S002", node, "Argument out of range for '%s' in %s() (got %s, clamped to %s)" % (def_["name"], call.get("name"), _js_string(raw), _js_string(clamped)))
+            value = clamped
         if node.get("_varRef"):
             value = {"_varRef": node["_varRef"], "value": value}
     elif node and node.get("type") == "Func":

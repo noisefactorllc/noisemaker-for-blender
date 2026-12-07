@@ -14,6 +14,20 @@ import struct as _struct
 
 import numpy as np
 
+from ..compiler.discrete_int import DISCRETE_INT_LIMIT, round_discrete_canonical
+
+
+def _pack_discrete_int(value, name: str) -> int:
+    if isinstance(value, bool):
+        return 1 if value else 0
+    num = float(value)
+    if not np.isfinite(num) or abs(num) >= DISCRETE_INT_LIMIT:
+        raise ValueError(
+            "Integer uniform '%s' value %r exceeds exact range (-%d, %d)"
+            % (name, value, DISCRETE_INT_LIMIT, DISCRETE_INT_LIMIT)
+        )
+    return round_discrete_canonical(num)
+
 # std140 alignment/size in bytes. BOOL is declared as `int` in the block: std140 bool is a
 # 4-byte uint but MSL bool is 1 byte, so declaring int avoids the cross-compiler ambiguity;
 # the bare-name #define then expands a bool field to `(nm_ub.x != 0)` (a real bool expr).
@@ -604,7 +618,7 @@ def pack(fields, values):
         if ctype == "FLOAT":
             _struct.pack_into("<f", buf, off, float(v))
         elif ctype == "INT":
-            _struct.pack_into("<i", buf, off, int(v))
+            _struct.pack_into("<i", buf, off, _pack_discrete_int(v, name))
         elif ctype == "BOOL":
             _struct.pack_into("<i", buf, off, 1 if v else 0)
         elif ctype in ("VEC2", "VEC3", "VEC4"):
@@ -612,7 +626,7 @@ def pack(fields, values):
                 _struct.pack_into("<f", buf, off + 4 * i, 0.0 if c is None else float(c))
         elif ctype in ("IVEC2", "IVEC3", "IVEC4"):
             for i, c in enumerate(vector_components(v, int(ctype[-1]), name=name)[0]):
-                _struct.pack_into("<i", buf, off + 4 * i, 0 if c is None else int(c))
+                _struct.pack_into("<i", buf, off + 4 * i, 0 if c is None else _pack_discrete_int(c, name))
     # np.frombuffer preserves the exact bytes (incl. int bit patterns that look like NaN
     # floats) — pure-Python float() round-trips would not.
     return np.frombuffer(bytes(buf), dtype=np.float32).copy()
