@@ -38,6 +38,7 @@ def validate_declared_includes(includes) -> list[str]:
         raise IncludeError("includes must be a list of strings")
     seen: set[str] = set()
     result: list[str] = []
+    prev_bytes: bytes | None = None
     for entry in includes:
         if not isinstance(entry, str) or not entry:
             raise IncludeError("includes entries must be non-empty strings")
@@ -47,6 +48,10 @@ def validate_declared_includes(includes) -> list[str]:
             raise IncludeError(f"unknown shader include '{entry}'")
         if entry in seen:
             raise IncludeError(f"duplicate shader include '{entry}'")
+        entry_bytes = entry.encode("utf-8")
+        if prev_bytes is not None and entry_bytes < prev_bytes:
+            raise IncludeError(f"shader includes must be sorted in UTF-8 order: '{entry}'")
+        prev_bytes = entry_bytes
         seen.add(entry)
         result.append(entry)
     return result
@@ -130,10 +135,12 @@ def expand_glsl_includes(
                 f'{stage_path}:{line_no}: invalid #include syntax (expected #include "shared/...")'
             )
         include_path = qm.group(1)
-        if include_path not in resolved:
-            resolved[include_path] = _load_shared_include(include_path, shared_dir)
-            out_lines.append(resolved[include_path].rstrip("\r\n"))
-        # Subsequent identical includes in the same stage are deduplicated.
+        if include_path in resolved:
+            raise IncludeError(
+                f"{stage_path}:{line_no}: duplicate shader include '{include_path}'"
+            )
+        resolved[include_path] = _load_shared_include(include_path, shared_dir)
+        out_lines.append(resolved[include_path].rstrip("\r\n"))
     suffix = "\n" if source.endswith("\n") else ""
     return "\n".join(out_lines) + suffix, list(resolved.items())
 
@@ -141,17 +148,29 @@ def expand_glsl_includes(
 def compute_stage_include_digest(
     stage_source: str | bytes,
     resolved_includes: list[tuple[str, str | bytes]],
+    *,
+    stage_path: str = "<stage>",
 ) -> str:
-    """Compute SHA-256 hex digest with ``nm-include-v1\\0`` u64be framing."""
+    """Compute SHA-256 hex digest with ``nm-include-v1\\0`` u64be framing.
+
+    Frames ``stage_path``, ``stage_source``, then each dependency sorted by
+    UTF-8 byte order as ``frame(path) || frame(bytes)``.
+    """
     h = hashlib.sha256()
     h.update(b"nm-include-v1\x00")
+    stage_path_bytes = stage_path.encode("utf-8")
     stage_bytes = stage_source.encode("utf-8") if isinstance(stage_source, str) else stage_source
+    h.update(struct.pack(">Q", len(stage_path_bytes)))
+    h.update(stage_path_bytes)
     h.update(struct.pack(">Q", len(stage_bytes)))
     h.update(stage_bytes)
-    h.update(struct.pack(">Q", len(resolved_includes)))
+    deduped: dict[bytes, bytes] = {}
     for path, body in resolved_includes:
         p_bytes = path.encode("utf-8")
         b_bytes = body.encode("utf-8") if isinstance(body, str) else body
+        deduped[p_bytes] = b_bytes
+    for p_bytes in sorted(deduped):
+        b_bytes = deduped[p_bytes]
         h.update(struct.pack(">Q", len(p_bytes)))
         h.update(p_bytes)
         h.update(struct.pack(">Q", len(b_bytes)))

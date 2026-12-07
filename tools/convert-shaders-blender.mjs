@@ -66,7 +66,7 @@ const ALLOWED_GLSL_INCLUDES = new Set(["shared/hash.glsl"])
 
 function expandGlslIncludes (src, stageLabel) {
   if (!src.includes("#include")) return src
-  const refSharedDir = join(REFERENCE_ROOT, "shaders", "src", "shared")
+  const refSharedDir = join(REFERENCE_ROOT, "shaders", "shared")
   const localSharedDir = resolve(__dirname, "..", "blender", "noisemaker_blender", "shaders", "shared")
   const seen = new Set()
   const out = []
@@ -95,7 +95,9 @@ function expandGlslIncludes (src, stageLabel) {
     if (incPath.startsWith("/") || incPath.includes("\\") || incPath.split("/").includes("..") || !ALLOWED_GLSL_INCLUDES.has(incPath)) {
       throw new Error(`${stageLabel}:${idx + 1}: unsupported #include "${incPath}"`)
     }
-    if (seen.has(incPath)) continue
+    if (seen.has(incPath)) {
+      throw new Error(`${stageLabel}:${idx + 1}: duplicate #include "${incPath}"`)
+    }
     seen.add(incPath)
     const rel = incPath.slice("shared/".length)
     const candidate = existsSync(join(refSharedDir, rel)) ? join(refSharedDir, rel) : join(localSharedDir, rel)

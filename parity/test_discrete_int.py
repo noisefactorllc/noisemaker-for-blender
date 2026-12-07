@@ -46,6 +46,10 @@ class DiscreteIntTests(unittest.TestCase):
         self.assertEqual(coerce_discrete_int(-2.5, -10, 10), (True, -2, False))
         self.assertEqual(coerce_discrete_int(2.5, -10, 10), (True, 3, False))
         self.assertEqual(coerce_discrete_int(2.5, 0, 2), (True, 2, True))
+        self.assertEqual(coerce_discrete_int(0.49999999999999994, 0, 10), (True, 0, False))
+        self.assertEqual(coerce_discrete_int(-0.5000000000000001, -10, 10), (True, -1, False))
+        self.assertEqual(coerce_discrete_int(16777215.5, -100, 100), (False, None, False))
+        self.assertEqual(coerce_discrete_int(-16777215.5, -16777215, 100), (True, -16777215, False))
         self.assertEqual(coerce_discrete_int(16777216, -100, 100), (False, None, False))
         self.assertEqual(coerce_discrete_int(-16777216, -100, 100), (False, None, False))
 
@@ -72,6 +76,8 @@ class DiscreteIntTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<i", raw, offs["b"])[0], 3)
         self.assertEqual(struct.unpack_from("<ii", raw, offs["v"]), (-2, 3))
 
+        with self.assertRaises(ValueError):
+            std140.pack([("INT", "a")], {"a": 16777215.5})
         with self.assertRaises(ValueError):
             std140.pack([("INT", "a")], {"a": 16777216})
         with self.assertRaises(ValueError):

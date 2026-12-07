@@ -26,7 +26,13 @@ def _pack_discrete_int(value, name: str) -> int:
             "Integer uniform '%s' value %r exceeds exact range (-%d, %d)"
             % (name, value, DISCRETE_INT_LIMIT, DISCRETE_INT_LIMIT)
         )
-    return round_discrete_canonical(num)
+    rounded = round_discrete_canonical(num)
+    if abs(rounded) >= DISCRETE_INT_LIMIT:
+        raise ValueError(
+            "Integer uniform '%s' rounded value %r exceeds exact range (-%d, %d)"
+            % (name, value, DISCRETE_INT_LIMIT, DISCRETE_INT_LIMIT)
+        )
+    return rounded
 
 # std140 alignment/size in bytes. BOOL is declared as `int` in the block: std140 bool is a
 # 4-byte uint but MSL bool is 1 byte, so declaring int avoids the cross-compiler ambiguity;

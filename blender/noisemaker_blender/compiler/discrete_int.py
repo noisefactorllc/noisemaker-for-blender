@@ -26,12 +26,15 @@ def is_valid_discrete_int_bound(value) -> bool:
 
 
 def round_discrete_canonical(value: float) -> int:
-    """Round ``value`` using JS ``Math.round`` (half toward +infinity) and return ``int``."""
+    """Round ``value`` using exact JS binary64 ``Math.round`` (half toward +infinity) and return ``int``."""
     if isinstance(value, bool):
         return 1 if value else 0
     if isinstance(value, int):
         return value
-    rounded = math.floor(value + 0.5)
+    if value == 0.0:
+        return 0
+    floored = math.floor(value)
+    rounded = floored + 1 if (value - floored) >= 0.5 else floored
     return 0 if rounded == 0 else int(rounded)
 
 
@@ -43,7 +46,8 @@ def coerce_discrete_int(
     """Validate, round, and clamp a discrete integer value.
 
     Returns ``(ok, value, clamped)``:
-      * ``ok=False, value=None`` when ``raw`` is non-finite or ``abs(raw) >= 2^24``.
+      * ``ok=False, value=None`` when ``raw`` is non-finite or either
+        ``abs(raw) >= 2^24`` or ``abs(round(raw)) >= 2^24``.
       * Otherwise ``ok=True``, ``value`` is the rounded+clamped ``int``, and
         ``clamped`` is True iff clamping altered the rounded value.
     """
@@ -56,6 +60,8 @@ def coerce_discrete_int(
     if not math.isfinite(raw_num) or abs(raw_num) >= DISCRETE_INT_LIMIT:
         return (False, None, False)
     rounded = round_discrete_canonical(raw_num)
+    if abs(rounded) >= DISCRETE_INT_LIMIT:
+        return (False, None, False)
     clamped_val = rounded
     if minimum is not None and clamped_val < minimum:
         clamped_val = int(minimum) if float(minimum).is_integer() else round_discrete_canonical(float(minimum))

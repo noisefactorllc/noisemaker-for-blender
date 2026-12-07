@@ -31,7 +31,7 @@ import math
 import re
 
 from . import ops as _ops_mod
-from .discrete_int import DISCRETE_INT_LIMIT, coerce_discrete_int
+from .discrete_int import DISCRETE_INT_LIMIT, coerce_discrete_int, round_discrete_canonical
 from .shaders_pragma import is_legacy_1x_edition
 from .lang_data import (
     DIAGNOSTICS,
@@ -1448,11 +1448,12 @@ def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_e
                 value = default
             else:
                 if was_clamped:
+                    rounded = round_discrete_canonical(raw)
                     push_diag(
                         "S002",
                         node,
                         "Argument out of range for '%s' in %s() (got %s, clamped to %s)"
-                        % (def_["name"], call.get("name"), _js_string(raw), _js_string(coerced)),
+                        % (def_["name"], call.get("name"), _js_string(rounded), _js_string(coerced)),
                     )
                 value = coerced
         else:

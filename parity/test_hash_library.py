@@ -99,6 +99,7 @@ class HashLibraryTests(unittest.TestCase):
             ["shared\\hash.glsl"],
             ["shared/unknown.glsl"],
             ["shared/hash.glsl", "shared/hash.glsl"],
+            ["shared/hash.wgsl", "shared/hash.glsl"],
         ]:
             with self.assertRaises(IncludeError):
                 validate_declared_includes(bad)
@@ -111,18 +112,19 @@ class HashLibraryTests(unittest.TestCase):
         self.assertEqual(len(resolved), 1)
         self.assertEqual(resolved[0][0], "shared/hash.glsl")
 
-        d1 = compute_stage_include_digest(src, resolved)
-        d2 = compute_stage_include_digest(src, resolved)
-        d3 = compute_stage_include_digest(src + " ", resolved)
+        d1 = compute_stage_include_digest(src, resolved, stage_path="glsl/test.glsl")
+        d2 = compute_stage_include_digest(src, resolved, stage_path="glsl/test.glsl")
+        d3 = compute_stage_include_digest(src + " ", resolved, stage_path="glsl/test.glsl")
+        d4 = compute_stage_include_digest(src, resolved, stage_path="glsl/other.glsl")
         self.assertEqual(d1, d2)
         self.assertEqual(len(d1), 64)
         self.assertNotEqual(d1, d3)
+        self.assertNotEqual(d1, d4)
 
-        # Duplicate include is deduplicated cleanly.
+        # Duplicate include in the same stage is rejected per the include contract.
         dup_src = '#include "shared/hash.glsl"\n#include "shared/hash.glsl"\nvoid main() {}\n'
-        expanded_dup, resolved_dup = expand_glsl_includes(dup_src)
-        self.assertEqual(len(resolved_dup), 1)
-        self.assertEqual(expanded_dup.count("uint nm_hash_u32("), 1)
+        with self.assertRaises(IncludeError):
+            expand_glsl_includes(dup_src)
 
         # Fail closed on traversal, angle brackets, or unknown paths.
         for bad_src in [
