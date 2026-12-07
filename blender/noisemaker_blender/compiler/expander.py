@@ -1346,7 +1346,11 @@ def expand(compilation_result, options=None):
                             if not isinstance(pass_obj.get("uniformAliases"), dict):
                                 pass_obj["uniformAliases"] = {}
                             pass_obj["uniformAliases"][uniform_name] = global_ref
-                        if pipeline_uniforms.get(uniform_name, _UNDEFINED) is not _UNDEFINED:
+                        if uniform_name in step_color_mode_uniforms:
+                            pass_obj["uniforms"][uniform_name] = step_color_mode_uniforms[uniform_name]
+                        elif global_ref in step_color_mode_uniforms:
+                            pass_obj["uniforms"][uniform_name] = step_color_mode_uniforms[global_ref]
+                        elif pipeline_uniforms.get(uniform_name, _UNDEFINED) is not _UNDEFINED:
                             pass_obj["uniforms"][uniform_name] = pipeline_uniforms[uniform_name]
                         elif pipeline_uniforms.get(global_ref, _UNDEFINED) is not _UNDEFINED:
                             pass_obj["uniforms"][uniform_name] = pipeline_uniforms[global_ref]
