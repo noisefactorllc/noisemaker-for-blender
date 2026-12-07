@@ -31,6 +31,7 @@ stdlib-only and self-contained: imports only sibling compiler modules + stdlib.
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 import threading
 
 from . import registry
@@ -81,6 +82,43 @@ _EFFECT_ALIASES: dict[str, str] = {}
 
 _BUILT = False
 _LOCK = threading.Lock()
+_ACTIVE_EDITION = threading.local()
+
+
+def _active_tables():
+    return getattr(_ACTIVE_EDITION, "tables", None)
+
+
+def build_edition_tables(definitions: list[dict]) -> dict:
+    """Build isolated ops/starters/enums/alias tables from ``definitions`` without mutating globals."""
+    ops_map: dict[str, dict] = {}
+    starter_ops: set[str] = set()
+    enums_tree: dict[str, dict] = {}
+    _merge_choice_tree(enums_tree, _deepcopy_tree(STD_ENUMS))
+    for definition in definitions:
+        _register_effect_into(definition, ops_map, starter_ops, enums_tree)
+    return {
+        "ops": ops_map,
+        "starter_ops": starter_ops,
+        "enums": enums_tree,
+        "param_aliases": {},
+        "effect_aliases": {},
+    }
+
+
+@contextmanager
+def with_edition_tables(tables: dict):
+    """Bind isolated op/enum/alias tables on this thread without mutating globals."""
+    prev = getattr(_ACTIVE_EDITION, "tables", None)
+    _ACTIVE_EDITION.tables = tables
+    try:
+        yield
+    finally:
+        if prev is None:
+            if hasattr(_ACTIVE_EDITION, "tables"):
+                delattr(_ACTIVE_EDITION, "tables")
+        else:
+            _ACTIVE_EDITION.tables = prev
 
 
 # --- isValidIdentifier / sanitizeEnumName (canvas.js) -------------------------
@@ -170,8 +208,13 @@ def _merge_choice_tree(target: dict, source: dict) -> None:
             target[key] = source_val
 
 
-def _register_effect(definition: dict) -> None:
-    """Port of ``registerEffectWithRuntime`` + ``registerStarterOpForEffect``."""
+def _register_effect_into(
+    definition: dict,
+    ops_map: dict[str, dict],
+    starter_ops: set[str],
+    enums_tree: dict[str, dict],
+) -> None:
+    """Port of ``registerEffectWithRuntime`` + ``registerStarterOpForEffect`` into target tables."""
     namespace = definition.get("namespace")
     func = definition.get("func")
     if not namespace or not func:
@@ -196,7 +239,7 @@ def _register_effect(definition: dict) -> None:
                 if sanitized and sanitized != name:
                     key_tree[sanitized] = {"type": "Number", "value": val}
             # Merge into the running enum tree exactly like mergeIntoEnums would.
-            _merge_choice_tree(_ENUMS, {namespace: {func: {key: key_tree}}})
+            _merge_choice_tree(enums_tree, {namespace: {func: {key: key_tree}}})
 
         spec_type = spec.get("type")
         arg = {
@@ -212,38 +255,21 @@ def _register_effect(definition: dict) -> None:
         }
         args.append(arg)
 
-    _OPS[op_key] = {"name": func, "args": args}
-
-    # --- param aliases / effect aliases ---------------------------------------
-    # The Stage-1 contract is defined by the golden-generating oracle
-    # (tools/dump-compile.mjs ``bootstrapReference``), which registers effects,
-    # ops, starter ops, and enums. Upstream 27a2b58f moved registration of
-    # ``paramAliases`` into ``registerEffectWithRuntime`` (canvas.js), which
-    # ``bootstrapReference`` replaces with ``registerEffect`` calls per key
-    # form -- so the oracle still does NOT call registerParamAliases, and the
-    # port keeps _PARAM_ALIASES empty for the built-in catalog: a deprecated
-    # param NAME stays an UNKNOWN argument (S001, no remap, no S007) in the
-    # compile() contract, and a deprecated effect emits NO S008. The alias
-    # registry stays registered at runtime (canvas.js line for instance.paramAliases)
-    # for hosts that need it; the port exposes get_param_aliases/resolve_param_aliases
-    # for that shape without touching the golden contract.
-    #
-    # Portable registration keeps upstream's rejection of ``paramAliases``:
-    # registerPortableEffect fails the definition outright.
+    ops_map[op_key] = {"name": func, "args": args}
 
     # --- starter ops ----------------------------------------------------------
-    # An explicit boolean ``starter`` on the definition wins (portable
-    # registrations store the resolved flag there); otherwise infer via
-    # isStarterEffect. Builtins register the bare ``func`` starter name too;
-    # portable registrations register ONLY the dotted ``ns.func`` (upstream
-    # registerPortableEffect calls registerStarterOps(['user.<func>']) alone).
     starter = definition.get("starter")
     if not isinstance(starter, bool):
         starter = _is_starter_effect(definition)
     if starter:
-        _STARTER_OPS.add(op_key)
+        starter_ops.add(op_key)
         if namespace != "user":
-            _STARTER_OPS.add(func)
+            starter_ops.add(func)
+
+
+def _register_effect(definition: dict) -> None:
+    """Port of ``registerEffectWithRuntime`` + ``registerStarterOpForEffect``."""
+    _register_effect_into(definition, _OPS, _STARTER_OPS, _ENUMS)
 
 
 def _build(force: bool = False) -> None:
@@ -278,40 +304,57 @@ def _ensure_built() -> None:
 
 # --- public accessors (the validator's view of the registries) ----------------
 def ops() -> dict:
+    active = _active_tables()
+    if active is not None:
+        return active["ops"]
     _ensure_built()
     return _OPS
 
 
 def get_op(name: str):
+    active = _active_tables()
+    if active is not None:
+        return active["ops"].get(name)
     _ensure_built()
     return _OPS.get(name)
 
 
 def has_op(name: str) -> bool:
+    active = _active_tables()
+    if active is not None:
+        return name in active["ops"]
     _ensure_built()
     return name in _OPS
 
 
 def enums() -> dict:
+    active = _active_tables()
+    if active is not None:
+        return active["enums"]
     _ensure_built()
     return _ENUMS
 
 
 def is_starter_op(name) -> bool:
     """Port of ``validator.isStarterOp``."""
-    _ensure_built()
+    active = _active_tables()
+    if active is not None:
+        starters = active["starter_ops"]
+    else:
+        _ensure_built()
+        starters = _STARTER_OPS
     if not isinstance(name, str):
         return False
     # Force particles to be non-starter (workaround for stale manifest/cache).
     if name == "particles" or name == "render.particles":
         return False
-    if name in _STARTER_OPS:
+    if name in starters:
         return True
     parts = name.split(".")
     if len(parts) > 1:
         canonical = parts[-1]
-        if canonical in _STARTER_OPS:
-            for op in _STARTER_OPS:
+        if canonical in starters:
+            for op in starters:
                 if op.endswith("." + canonical):
                     # A namespaced starter exists but our exact name was not in
                     # the set -> we are not a starter.
@@ -326,24 +369,23 @@ def get_param_aliases(op_name: str) -> dict:
     Returns a copy of the alias map registered for ``op_name``
     (``{ oldName: newName }``, empty when none).
     """
-    _ensure_built()
-    aliases = _PARAM_ALIASES.get(op_name)
+    active = _active_tables()
+    if active is not None:
+        aliases = active["param_aliases"].get(op_name)
+    else:
+        _ensure_built()
+        aliases = _PARAM_ALIASES.get(op_name)
     return dict(aliases) if aliases else {}
 
 
 def resolve_param_aliases(op_name: str, kwargs: dict):
-    """Port of ``paramAliases.resolveParamAliases`` (mutates ``kwargs``).
-
-    Upstream 27a2b58f restores paramAliases.js: ``resolveParamAliases``
-    renames deprecated keys in place, lets the canonical key win when both
-    spellings are present, and returns one deprecation warning per hit. The
-    built-in catalog still never populates ``_PARAM_ALIASES`` (see the
-    registration note above), so for compiled programs this stays a no-op --
-    the port keeps it verbatim so the validator's call site mirrors
-    validator.js.
-    """
-    _ensure_built()
-    aliases = _PARAM_ALIASES.get(op_name)
+    """Port of ``paramAliases.resolveParamAliases`` (mutates ``kwargs``)."""
+    active = _active_tables()
+    if active is not None:
+        aliases = active["param_aliases"].get(op_name)
+    else:
+        _ensure_built()
+        aliases = _PARAM_ALIASES.get(op_name)
     if not aliases:
         return []
     warnings = []
@@ -363,8 +405,12 @@ def check_effect_alias(op_name: str):
     """Port of ``effectAliases.checkEffectAlias``. Returns a warning or None."""
     from .lang_data import effect_alias_warning
 
-    _ensure_built()
-    new_name = _EFFECT_ALIASES.get(op_name)
+    active = _active_tables()
+    if active is not None:
+        new_name = active["effect_aliases"].get(op_name)
+    else:
+        _ensure_built()
+        new_name = _EFFECT_ALIASES.get(op_name)
     if not new_name:
         return None
     return effect_alias_warning(op_name, new_name)

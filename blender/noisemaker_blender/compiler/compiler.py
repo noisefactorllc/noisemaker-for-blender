@@ -46,7 +46,15 @@ import math
 
 from .compile import compile
 from .expander import expand
+from .lexer import lex
+from .parser import parse
 from .resources import allocate_resources
+from .shaders_pragma import (
+    is_legacy_1x_edition,
+    resolve_and_load_legacy_edition,
+    with_legacy_edition,
+)
+from .validator import validate
 from . import registry
 
 
@@ -230,48 +238,67 @@ def compile_graph(source, options=None):
     if options is None:
         options = {}
 
-    # Stage 1: Parse + validate.
-    compilation_result = compile(source)
+    def _assemble(compilation_result):
+        diagnostics = compilation_result.get("diagnostics") or []
+        if diagnostics:
+            errors = [d for d in diagnostics if d.get("severity") == "error"]
+            if errors:
+                raise CompilationError(diagnostics)
 
-    diagnostics = compilation_result.get("diagnostics") or []
-    if diagnostics:
-        errors = [d for d in diagnostics if d.get("severity") == "error"]
-        if errors:
-            raise CompilationError(diagnostics)
+        # Stage 2: Expand logical graph into render passes.
+        expanded = expand(compilation_result, {"shaderOverrides": options.get("shaderOverrides")})
+        passes = expanded.get("passes") or []
+        expand_errors = expanded.get("errors") or []
+        programs = expanded.get("programs") or {}
+        texture_specs = expanded.get("textureSpecs") or {}
+        render_surface = expanded.get("renderSurface")
 
-    # Stage 2: Expand logical graph into render passes.
-    expanded = expand(compilation_result, {"shaderOverrides": options.get("shaderOverrides")})
-    passes = expanded.get("passes") or []
-    expand_errors = expanded.get("errors") or []
-    programs = expanded.get("programs") or {}
-    texture_specs = expanded.get("textureSpecs") or {}
-    render_surface = expanded.get("renderSurface")
+        if expand_errors:
+            raise ExpansionError(expand_errors)
 
-    if expand_errors:
-        raise ExpansionError(expand_errors)
+        # Stage 3: Allocate resources (texture pooling).
+        allocations = allocate_resources(passes)
 
-    # Stage 3: Allocate resources (texture pooling).
-    allocations = allocate_resources(passes)
+        # Stage 4: Build the (un-normalized) execution graph, then normalize it to
+        # the golden shape (export-graph.mjs drops id/source/compiledAt only for the
+        # serialized fields it doesn't need -- but normalizeGraph KEEPS id/source and
+        # drops compiledAt and the raw program source). We build directly in the
+        # normalized shape.
+        graph = {
+            "id": hash_source(source),
+            "source": source,
+            "passes": passes,
+            "programs": programs,
+            "allocations": allocations,
+            "textures": extract_texture_specs(passes, options, texture_specs),
+            "renderSurface": render_surface,
+        }
 
-    # Stage 4: Build the (un-normalized) execution graph, then normalize it to
-    # the golden shape (export-graph.mjs drops id/source/compiledAt only for the
-    # serialized fields it doesn't need -- but normalizeGraph KEEPS id/source and
-    # drops compiledAt and the raw program source). We build directly in the
-    # normalized shape.
-    graph = {
-        "id": hash_source(source),
-        "source": source,
-        "passes": passes,
-        "programs": programs,
-        "allocations": allocations,
-        "textures": extract_texture_specs(passes, options, texture_specs),
-        "renderSurface": render_surface,
-    }
+        normalized = _normalize_graph(graph)
+        if compilation_result.get("shaders"):
+            normalized["shaders"] = compilation_result["shaders"]
+        return normalized
 
-    normalized = _normalize_graph(graph)
-    if compilation_result.get("shaders"):
-        normalized["shaders"] = compilation_result["shaders"]
-    return normalized
+    # Stage 1: Parse + validate (within an isolated 1.x edition store when requested).
+    tokens = lex(source)
+    ast = parse(tokens, options=options)
+    if is_legacy_1x_edition(ast):
+        edition = resolve_and_load_legacy_edition(ast["shaders"]["value"], options=options)
+        with with_legacy_edition(edition):
+            compilation_result = validate(ast)
+            normalized = _assemble(compilation_result)
+        if not edition.get("builtinFallback"):
+            normalized["legacyEdition"] = {
+                "version": edition["version"],
+                "precision": edition["precision"],
+                "versionPath": edition["versionPath"],
+                "shadersRoot": edition["shadersRoot"],
+                "effectsDir": edition["effectsDir"],
+            }
+        return normalized
+
+    compilation_result = validate(ast)
+    return _assemble(compilation_result)
 
 
 # ---------------------------------------------------------------------------
@@ -281,6 +308,8 @@ _DEFINE_MAP = None
 
 
 def _define_map():
+    if registry.has_active_edition():
+        return _build_define_map()
     global _DEFINE_MAP
     if _DEFINE_MAP is None:
         _DEFINE_MAP = _build_define_map()

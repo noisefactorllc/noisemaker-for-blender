@@ -34,6 +34,11 @@ from __future__ import annotations
 
 from .lexer import lex
 from .parser import parse
+from .shaders_pragma import (
+    is_legacy_1x_edition,
+    resolve_and_load_legacy_edition,
+    with_legacy_edition,
+)
 from .validator import validate
 
 
@@ -45,7 +50,8 @@ def compile(source, options=None):  # noqa: A001 - mirrors the reference export 
     source : str
         DSL source code.
     options : dict, optional
-        Compiler options (e.g. ``{"subchainArguments": "strict"}``).
+        Compiler options (e.g. ``{"subchainArguments": "strict"}``,
+        ``legacyProviders``, ``legacyBundlesRoot``).
 
     Returns
     -------
@@ -55,4 +61,8 @@ def compile(source, options=None):  # noqa: A001 - mirrors the reference export 
     """
     tokens = lex(source)
     ast = parse(tokens, options=options)
+    if is_legacy_1x_edition(ast):
+        edition = resolve_and_load_legacy_edition(ast["shaders"]["value"], options=options)
+        with with_legacy_edition(edition):
+            return validate(ast)
     return validate(ast)

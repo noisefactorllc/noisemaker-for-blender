@@ -821,7 +821,7 @@ def validate(ast):
                 _resolve_args(
                     spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
                     process_chain, push_diag, resolve_enum, substitute, get_starter_info,
-                    symbols, authored_inputs,
+                    symbols, authored_inputs, legacy_1x=is_legacy_1x,
                 )
 
                 if kw and "_id" in kw:
@@ -1004,7 +1004,7 @@ def _js_string(value):
 def _resolve_args(
     spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
     process_chain, push_diag, resolve_enum, substitute, get_starter_info, symbols,
-    authored_inputs=None,
+    authored_inputs=None, legacy_1x=False,
 ):
     def call_to_surface(node):
         if not node or not isinstance(node, dict):
@@ -1102,7 +1102,7 @@ def _resolve_args(
         elif def_type == "string":
             _resolve_string(def_, node, args, arg_key, op_name, original, push_diag)
         else:
-            _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_enum)
+            _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_enum, legacy_1x=legacy_1x)
         i += 1
 
 
@@ -1427,7 +1427,7 @@ def _resolve_string(def_, node, args, arg_key, op_name, original, push_diag):
     args[arg_key] = value
 
 
-def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_enum):
+def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_enum, legacy_1x=False):
     default = def_.get("default")
     if node and node.get("type") == "String":
         push_diag("S001", node, "String literal not allowed for numeric parameter '%s' - strings are only valid for type: \"string\" parameters" % def_["name"])
@@ -1436,7 +1436,7 @@ def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_e
     value = _UNDEF
     if node and node.get("type") in ("Number", "Boolean"):
         raw = (1 if node["value"] else 0) if node.get("type") == "Boolean" else node["value"]
-        if def_.get("type") == "int":
+        if not legacy_1x and def_.get("type") == "int":
             ok, coerced, was_clamped = coerce_discrete_int(raw, def_.get("min"), def_.get("max"))
             if not ok:
                 push_diag(
