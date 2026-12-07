@@ -5,7 +5,7 @@ import re
 
 
 _MEDIA = re.compile(r"^(imageTex|textTex)_step_\d+$")
-_MESH = re.compile(r"^global_mesh\d+_(positions|normals|uvs)(?:_chain_\d+)?$")
+_MESH = re.compile(r"^global_mesh\d+_(positions|normals|uvs)(?:_chain_\d+|_id_.+)?$")
 
 
 class UnboundInputError(RuntimeError):

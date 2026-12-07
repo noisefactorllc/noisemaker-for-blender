@@ -821,6 +821,24 @@ def validate(ast):
                     symbols,
                 )
 
+                if kw and "_id" in kw:
+                    id_node = kw["_id"]
+                    if (
+                        isinstance(id_node, dict)
+                        and id_node.get("type") == "String"
+                        and not id_node.get("_varRef")
+                    ):
+                        id_val = id_node.get("value")
+                        if (
+                            isinstance(id_val, str)
+                            and id_val
+                            and id_val[0].isascii()
+                            and id_val[0].isalpha()
+                            and all(c.isascii() and (c.isalnum() or c == "_") for c in id_val[1:])
+                        ):
+                            args["_id"] = id_val
+                    seen.add("_id")
+
                 if kw and "_skip" in kw:
                     skip_node = kw["_skip"]
                     if skip_node and skip_node.get("type") == "Boolean":

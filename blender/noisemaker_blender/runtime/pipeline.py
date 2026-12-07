@@ -585,9 +585,10 @@ def _broadcast_particle_state_sizes(graph):
     authored = {}
     for render_pass in graph.passes:
         node_id = render_pass.get("nodeId")
+        state_id = render_pass.get("stateId") or node_id
         scoped_key = (render_pass.get("scopedParams") or {}).get("stateSize")
-        if (scoped_key == "stateSize_" + str(node_id) and
-                node_id is not None and
+        if (scoped_key == "stateSize_" + str(state_id) and
+                state_id is not None and
                 "stateSize" in (render_pass.get("uniforms") or {})):
             authored[scoped_key] = render_pass["uniforms"]["stateSize"]
     for render_pass in graph.passes:
@@ -600,7 +601,8 @@ def _broadcast_particle_state_sizes(graph):
 def _is_volume_size_uniform(name):
     return (name == "volumeSize" or
             name.startswith("volumeSize_chain_") or
-            name.startswith("volumeSize_node_"))
+            name.startswith("volumeSize_node_") or
+            name.startswith("volumeSize_id_"))
 
 
 def _clamp_volume_size(value, max_texture_size):
@@ -926,7 +928,7 @@ def build_texture_pooling_plan(graph):
     return aliases
 
 
-_MESH_SURFACE = re.compile(r"^mesh\d+_(positions|normals|uvs)(?:_chain_\d+)?$")
+_MESH_SURFACE = re.compile(r"^mesh\d+_(positions|normals|uvs)(?:_chain_\d+|_id_.+)?$")
 
 
 def _global_surface_name(tid):

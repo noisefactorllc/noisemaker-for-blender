@@ -49,6 +49,7 @@ import re
 from .registry import get_effect
 from .lang_data import STD_ENUMS
 from .palette_expansion import expand_palette
+from .shaders_pragma import is_legacy_1x_edition
 
 # /^(?:o|vol|geo|xyz|vel|rgba)[0-7]$/
 _SURFACE_REF_PATTERN = re.compile(r"^(?:o|vol|geo|xyz|vel|rgba)[0-7]$")
@@ -74,6 +75,165 @@ _CONTROL_FLOW_KEYWORDS = {
     "Continue": "continue",
     "Return": "return",
 }
+
+_GROUP_OWNER_ROLES = frozenset(["owner", "writer", "host-filled"])
+
+# Built-in cooperating-group fallback for pre-2.x normalized catalog JSONs that
+# do not yet carry an explicit `cooperatingGroups` array. Private state names
+# such as `global_ca_state` and `global_rd_state` are deliberately excluded so
+# unrelated effects never share state by name match alone.
+_BUILTIN_COOPERATING_GROUPS = {
+    "render.loopBegin": [{"group": "loopAccum", "role": "owner", "resources": {"global_accum": "rw"}}],
+    "render.loopEnd": [{"group": "loopAccum", "role": "consumer", "resources": {"global_accum": "rw"}}],
+    "render.meshLoader": [{
+        "group": "mesh0",
+        "role": "host-filled",
+        "resources": {
+            "global_mesh0_positions": "write",
+            "global_mesh0_normals": "write",
+            "global_mesh0_uvs": "write",
+        },
+    }],
+    "render.meshRender": [{
+        "group": "mesh0",
+        "role": "consumer",
+        "resources": {
+            "global_mesh0_positions": "read",
+            "global_mesh0_normals": "read",
+            "global_mesh0_uvs": "read",
+        },
+    }],
+    "render.pointsEmit": [{
+        "group": "particles",
+        "role": "owner",
+        "resources": {
+            "global_xyz": "rw",
+            "global_vel": "rw",
+            "global_rgba": "rw",
+            "global_points_trail": "rw",
+            "global_life_data": "rw",
+        },
+    }],
+    "render.pointsRender": [{
+        "group": "particles",
+        "role": "consumer",
+        "resources": {
+            "global_xyz": "read",
+            "global_vel": "read",
+            "global_rgba": "read",
+            "global_points_trail": "rw",
+        },
+    }],
+    "render.pointsBillboardRender": [{
+        "group": "particles",
+        "role": "consumer",
+        "resources": {
+            "global_xyz": "read",
+            "global_vel": "read",
+            "global_rgba": "read",
+            "global_points_trail": "rw",
+        },
+    }],
+}
+
+
+def element_state_key(element_id: str, op: str) -> str:
+    """State key for an element with ``_id:``: ``id_<identity>@<op>``."""
+    return "id_%s@%s" % (element_id, op)
+
+
+def element_identity(step: dict) -> str | None:
+    """Instance identity of a step with ``_id:`` (or None when absent/duplicate)."""
+    if not isinstance(step, dict) or step.get("idDuplicate"):
+        return None
+    args = step.get("args")
+    if not isinstance(args, dict):
+        return None
+    raw_id = args.get("_id")
+    if not isinstance(raw_id, str) or not raw_id:
+        return None
+    scope = step.get("idScope")
+    if isinstance(scope, str) and scope:
+        return "%s/%s" % (scope, raw_id)
+    return raw_id
+
+
+def _effective_cooperating_groups(effect_def: dict, op_name: str):
+    groups = effect_def.get("cooperatingGroups")
+    if isinstance(groups, list):
+        return groups
+    if isinstance(op_name, str):
+        if op_name in _BUILTIN_COOPERATING_GROUPS:
+            return _BUILTIN_COOPERATING_GROUPS[op_name]
+        if op_name.startswith("points."):
+            return [{
+                "group": "particles",
+                "role": "modifier",
+                "resources": {
+                    "global_xyz": "rw",
+                    "global_vel": "rw",
+                    "global_rgba": "rw",
+                    "global_points_trail": "rw",
+                    "global_life_data": "rw",
+                },
+            }]
+    return None
+
+
+def _find_cooperating_group_resource(effect_def: dict, tex_name: str, op_name: str):
+    groups = _effective_cooperating_groups(effect_def, op_name)
+    if not isinstance(groups, list):
+        return None
+    for entry in groups:
+        if not isinstance(entry, dict):
+            continue
+        resources = entry.get("resources")
+        if isinstance(resources, dict) and tex_name in resources:
+            return {
+                "group": entry.get("group"),
+                "role": entry.get("role"),
+                "resourceRole": resources[tex_name],
+            }
+    return None
+
+
+def _collect_chain_cooperating_groups(chain, chain_scope_id):
+    groups = {}
+    for step in (chain or []):
+        if step.get("builtin") or (isinstance(step.get("args"), dict) and step["args"].get("_skip") is True):
+            continue
+        op_name = step.get("op")
+        effect_def = get_effect(op_name) if op_name else None
+        if not effect_def:
+            continue
+        declared = _effective_cooperating_groups(effect_def, op_name)
+        if not declared:
+            continue
+        identity = element_identity(step)
+        state_key = element_state_key(identity, op_name) if identity is not None else None
+        for entry in declared:
+            if not isinstance(entry, dict) or entry.get("group") == "particles":
+                continue
+            gname = entry.get("group")
+            is_owner = entry.get("role") in _GROUP_OWNER_ROLES
+            existing = groups.get(gname)
+            if existing is None:
+                groups[gname] = {
+                    "group": gname,
+                    "scopeId": state_key if (is_owner and state_key) else chain_scope_id,
+                    "ownerStep": step.get("temp") if is_owner else None,
+                    "ownerOp": op_name if is_owner else None,
+                    "ownerIdentity": identity if is_owner else None,
+                    "ownerKey": state_key if is_owner else None,
+                }
+            elif is_owner and existing["ownerStep"] is None:
+                if state_key:
+                    existing["scopeId"] = state_key
+                existing["ownerStep"] = step.get("temp")
+                existing["ownerOp"] = op_name
+                existing["ownerIdentity"] = identity
+                existing["ownerKey"] = state_key
+    return groups
 
 
 def _is_texture_arg(arg):
@@ -252,10 +412,14 @@ def expand(compilation_result, options=None):
     if options is None:
         options = {}
     shader_overrides = options.get("shaderOverrides") or {}
+    legacy_1x = is_legacy_1x_edition(compilation_result)
     passes = []
     errors = []
     programs = {}
     texture_specs = {}      # nodeId_texName -> {width, height, format, is3D?, depth?}
+    element_keys = {}       # id -> {op, key, state}
+    step_state_keys = {}    # step.temp -> {op, state, shared?}
+    cooperating_bindings = []
     texture_map = {}        # logical_id -> virtual_texture_id
     written_volumes = {}    # exported volume -> source sizing uniform
     read_volumes = {}       # reader sizing scope -> volume and preceding writer
@@ -286,13 +450,17 @@ def expand(compilation_result, options=None):
         # textures (declares global_xyz), it becomes the scope owner; all global_
         # particle textures get suffixed with this id for isolation.
         current_particle_pipeline_id = None
+        current_particle_owner = None
 
         # Pipeline uniforms accumulate from upstream effects for downstream use.
         pipeline_uniforms = {}
         chain_scope_id = "chain_%d" % plans.index(plan)
         volume_size_param = "volumeSize_%s" % chain_scope_id
-        global_texture_users = _collect_global_texture_users(plan.get("chain"))
+        current_volume_size_param = volume_size_param
+        global_texture_users = _collect_global_texture_users(plan.get("chain")) if legacy_1x else {}
+        chain_cooperating_groups = {} if legacy_1x else _collect_chain_cooperating_groups(plan.get("chain"), chain_scope_id)
         seen_effects = set()
+        seen_private_globals = {}
         size_param_owners = {}  # chain-scoped sizing param -> first node that sizes from it
 
         chain = plan.get("chain") or []
@@ -380,7 +548,7 @@ def expand(compilation_result, options=None):
                     if texture_specs.get(current_input3d) is not None:
                         texture_specs[target_vol] = dict(texture_specs[current_input3d])
                     if pipeline_uniforms.get("volumeSize", _UNDEFINED) is not _UNDEFINED:
-                        written_volumes[target_vol] = {"param": volume_size_param,
+                        written_volumes[target_vol] = {"param": current_volume_size_param,
                                                        "value": pipeline_uniforms["volumeSize"]}
                     if current_input3d != target_vol:
                         blit_pass = {
@@ -462,23 +630,95 @@ def expand(compilation_result, options=None):
                     conditional_uniforms.add(condition.get("uniform"))
 
             node_id = "node_%s" % step_temp
-            # Preserve legacy IDs for the first instance. Repeated private state
-            # gets a node suffix; cooperating effects retain the shared chain scope.
-            instance_scope_id = ("%s_%s" % (chain_scope_id, node_id)
-                                 if id(effect_def) in seen_effects else chain_scope_id)
-            seen_effects.add(id(effect_def))
-            owned_textures = set((effect_textures or {}).keys())
-            owned_textures.update((effect_textures3d or {}).keys())
-            for pass_def in effect_passes:
-                owned_textures.update((pass_def.get("outputs") or {}).values())
+            identity = element_identity(step)
+            state_key = element_state_key(identity, effect_name) if identity is not None else None
+            state_id = state_key if state_key is not None else node_id
+            element_state = None
+            if state_key is not None:
+                element_keys[identity] = {"op": effect_name, "key": state_key, "state": {}}
+                element_state = element_keys[identity]["state"]
+            step_record = {"op": effect_name, "state": {}}
+            step_state_keys[step_temp] = step_record
+            own_state = step_record["state"]
 
-            # Read-only globals can be external uploads, whose bindings retain chain IDs.
+            def record_state(name, keyed, own):
+                if own:
+                    own_state[name] = keyed
+                if element_state is not None and state_key in keyed:
+                    element_state[name] = keyed
+
+            def record_shared_binding(tex_name, group_meta, virtual_tex_id):
+                shared = step_record.setdefault("shared", {})
+                if tex_name not in shared:
+                    entry = {
+                        "step": step_temp,
+                        "op": effect_name,
+                        "identity": identity,
+                        "group": group_meta.get("group"),
+                        "role": group_meta.get("role"),
+                        "resource": tex_name,
+                        "resourceRole": group_meta.get("resourceRole"),
+                        "ownerStep": group_meta.get("ownerStep"),
+                        "ownerOp": group_meta.get("ownerOp"),
+                        "ownerIdentity": group_meta.get("ownerIdentity"),
+                        "ownerKey": group_meta.get("ownerKey"),
+                        "key": virtual_tex_id,
+                    }
+                    shared[tex_name] = entry
+                    cooperating_bindings.append(entry)
+
+            # Does this effect CREATE particle textures (declares global_xyz in
+            # textures)? Only the creator starts a new pipeline scope.
+            creates_particle_textures = bool(effect_textures and effect_textures.get("global_xyz"))
+            if creates_particle_textures:
+                current_particle_pipeline_id = state_id
+                current_particle_owner = {
+                    "ownerStep": step_temp,
+                    "ownerOp": effect_name,
+                    "ownerIdentity": identity,
+                    "ownerKey": state_key,
+                }
+                current_input_xyz = None
+                current_input_vel = None
+                current_input_rgba = None
+
+            node_private_scopes = {}
+
+            def private_global_scope(tex_name):
+                if state_key is not None:
+                    return state_key
+                if tex_name in node_private_scopes:
+                    return node_private_scopes[tex_name]
+                claimant = seen_private_globals.get(tex_name)
+                if claimant is None or claimant == node_id:
+                    seen_private_globals[tex_name] = node_id
+                    scope = chain_scope_id
+                else:
+                    scope = "%s_%s" % (chain_scope_id, node_id)
+                node_private_scopes[tex_name] = scope
+                return scope
+
+            # Legacy 1.x instance scope & ownership (used only under `shaders 1*`).
+            if legacy_1x:
+                legacy_instance_scope_id = (
+                    state_key if state_key is not None
+                    else ("%s_%s" % (chain_scope_id, node_id)
+                          if id(effect_def) in seen_effects else chain_scope_id)
+                )
+                seen_effects.add(id(effect_def))
+                owned_textures = set((effect_textures or {}).keys())
+                owned_textures.update((effect_textures3d or {}).keys())
+                for pass_def in effect_passes:
+                    owned_textures.update((pass_def.get("outputs") or {}).values())
+            else:
+                legacy_instance_scope_id = None
+                owned_textures = set()
+
             def is_private_global(tex_name):
-                return (tex_name in owned_textures and
-                        len(global_texture_users.get(tex_name, ())) == 1)
-
-            def global_scope(tex_name):
-                return instance_scope_id if is_private_global(tex_name) else chain_scope_id
+                if legacy_1x:
+                    return (tex_name in owned_textures and
+                            len(global_texture_users.get(tex_name, ())) == 1)
+                return _find_cooperating_group_resource(effect_def, tex_name, effect_name) is None
 
             # The first node to size private state from a param keeps the legacy
             # chain-scoped name; any other node, of the same or another effect, gets its own.
@@ -490,35 +730,71 @@ def expand(compilation_result, options=None):
                     return "%s_%s" % (scoped_param, node_id)
                 return scoped_param
 
-            # Helper to scope particle textures to current pipeline.
-            def scope_particle_tex(tex_name):
-                if not current_particle_pipeline_id:
-                    return tex_name
-                if _PARTICLE_TEX_PATTERN.match(tex_name):
-                    return "%s_%s" % (tex_name, current_particle_pipeline_id)
+            def resolve_global_tex(tex_name):
+                if legacy_1x:
+                    if current_particle_pipeline_id and _PARTICLE_TEX_PATTERN.match(tex_name):
+                        return "%s_%s" % (tex_name, current_particle_pipeline_id)
+                    scope = legacy_instance_scope_id if is_private_global(tex_name) else chain_scope_id
+                    return "%s_%s" % (tex_name, scope)
+                group_decl = _find_cooperating_group_resource(effect_def, tex_name, effect_name)
+                if group_decl is not None:
+                    if group_decl["group"] == "particles":
+                        scope_id = current_particle_pipeline_id or private_global_scope(tex_name)
+                        virtual_tex_id = "%s_%s" % (tex_name, scope_id)
+                        is_owner = (
+                            group_decl["role"] == "owner"
+                            or creates_particle_textures
+                            or not current_particle_pipeline_id
+                        )
+                        record_state(tex_name, virtual_tex_id, is_owner)
+                        if not is_owner and current_particle_owner is not None:
+                            merged = dict(group_decl)
+                            merged.update(current_particle_owner)
+                            record_shared_binding(tex_name, merged, virtual_tex_id)
+                        return virtual_tex_id
+                    group_info = chain_cooperating_groups.get(group_decl["group"])
+                    scope_id = group_info["scopeId"] if group_info else chain_scope_id
+                    virtual_tex_id = "%s_%s" % (tex_name, scope_id)
+                    is_owner = group_decl["role"] in _GROUP_OWNER_ROLES
+                    record_state(tex_name, virtual_tex_id, is_owner)
+                    if not is_owner:
+                        merged = dict(group_decl)
+                        if group_info:
+                            merged["ownerStep"] = group_info["ownerStep"]
+                            merged["ownerOp"] = group_info["ownerOp"]
+                            merged["ownerIdentity"] = group_info["ownerIdentity"]
+                            merged["ownerKey"] = group_info["ownerKey"]
+                        record_shared_binding(tex_name, merged, virtual_tex_id)
+                    return virtual_tex_id
+                virtual_tex_id = "%s_%s" % (tex_name, private_global_scope(tex_name))
+                record_state(tex_name, virtual_tex_id, True)
+                return virtual_tex_id
+
+            def scope_chain_tex(tex_name):
+                if tex_name.startswith("global_"):
+                    return resolve_global_tex(tex_name)
                 return tex_name
 
-            # Particle scoping takes priority over private state and shared chain state.
-            def scope_chain_tex(tex_name):
-                particle_result = scope_particle_tex(tex_name)
-                if particle_result != tex_name:
-                    return particle_result
-                if tex_name.startswith("global_"):
-                    return "%s_%s" % (tex_name, global_scope(tex_name))
-                return tex_name
+            # Determine whether this step owns its own volumeSize scope.
+            declares_volume_size = bool(isinstance(effect_globals, dict) and effect_globals.get("volumeSize"))
+            inherits_upstream_volume_size = bool(
+                declares_volume_size
+                and current_input3d
+                and not step.get("inlineStarter")
+                and pipeline_uniforms.get("volumeSize", _UNDEFINED) is not _UNDEFINED
+            )
+            owns_volume_size = bool(declares_volume_size and not inherits_upstream_volume_size)
+            step_volume_size_param = current_volume_size_param
+            if owns_volume_size:
+                if state_key is not None:
+                    step_volume_size_param = "volumeSize_%s" % state_key
+                else:
+                    step_volume_size_param = claim_size_param(volume_size_param, True)
+                current_volume_size_param = step_volume_size_param
 
             # Track scoped params for this node's particle/chain textures, in
             # insertion order (mirrors JS Map). orig -> scoped.
             scoped_param_map = {}
-
-            # Does this effect CREATE particle textures (declares global_xyz in
-            # textures)? Only the creator starts a new pipeline scope.
-            creates_particle_textures = bool(effect_textures and effect_textures.get("global_xyz"))
-            if creates_particle_textures:
-                current_particle_pipeline_id = node_id
-                current_input_xyz = None
-                current_input_vel = None
-                current_input_rgba = None
 
             # Compile-time defines: globals with ``define: 'MACRO'`` become
             # #defines baked into the shader; their value feeds the program cache
@@ -573,14 +849,27 @@ def expand(compilation_result, options=None):
             # --- Collect 2D texture specs -----------------------------------
             if _truthy(effect_textures):
                 for tex_name, spec in effect_textures.items():
-                    is_particle_tex = bool(_PARTICLE_TEX_PATTERN.match(tex_name))
+                    group_decl = (
+                        _find_cooperating_group_resource(effect_def, tex_name, effect_name)
+                        if (not legacy_1x and tex_name.startswith("global_")) else None
+                    )
+                    is_particle_tex = (
+                        bool(_PARTICLE_TEX_PATTERN.match(tex_name))
+                        if legacy_1x else bool(group_decl and group_decl["group"] == "particles")
+                    )
                     should_scope_as_particle = is_particle_tex and current_particle_pipeline_id
                     should_scope_as_chain = tex_name.startswith("global_") and not is_particle_tex
 
                     if tex_name.startswith("global_"):
                         virtual_tex_id = scope_chain_tex(tex_name)
+                        if legacy_1x:
+                            record_state(
+                                tex_name, virtual_tex_id,
+                                creates_particle_textures if should_scope_as_particle else is_private_global(tex_name),
+                            )
                     else:
-                        virtual_tex_id = "%s_%s" % (node_id, tex_name)
+                        virtual_tex_id = "%s_%s" % (state_id, tex_name)
+                        record_state(tex_name, virtual_tex_id, True)
 
                     def dim_references_param(dim):
                         return (isinstance(dim, dict) and dim is not None and
@@ -607,33 +896,50 @@ def expand(compilation_result, options=None):
                         def scope_dim_spec(dim_spec):
                             if isinstance(dim_spec, dict) and "param" in dim_spec:
                                 original_param = dim_spec["param"]
-                                # A per-effect-local texture's own `stateSize` (pointsBillboardRender's
-                                # depthOrderA/B, spriteMean(Tiles), defocus, reference 0ed489ec) scopes
-                                # to the PARTICLE PIPELINE id, not the chain id `scope_suffix` would
-                                # otherwise give it (this branch is only reached for a non-`global_`
-                                # texture already, per `should_scope_params` above, so plain particle
-                                # surfaces stay on their existing `should_scope_as_particle` scoping) --
-                                # matching `pointsEmit`'s own `stateSize_<pipelineId>` uniform so both
-                                # sides read the same agent-count texture size.
-                                scoped_param = (volume_size_param if original_param == "volumeSize"
-                                                else ("%s_%s" % (original_param, current_particle_pipeline_id)
-                                                      if (original_param == "stateSize" and
-                                                          current_particle_pipeline_id and
-                                                          not tex_name.startswith("global_"))
-                                                      else chain_size_param(
-                                                          "%s_%s" % (original_param, scope_suffix),
-                                                          dim_spec.get("inherit"))))
-                                # An inherited dimension reads the scope's value and never
-                                # writes this effect's own value over it.
-                                if not dim_spec.get("inherit"):
+                                inherit_flag = bool(dim_spec.get("inherit"))
+                                inherits_emitter_state_size = bool(
+                                    original_param == "stateSize"
+                                    and current_particle_pipeline_id
+                                    and not creates_particle_textures
+                                    and (
+                                        (not tex_name.startswith("global_"))
+                                        if legacy_1x
+                                        else (inherit_flag or not tex_name.startswith("global_") or tex_name == "global_life_data")
+                                    )
+                                )
+                                if original_param == "volumeSize":
+                                    scoped_param = step_volume_size_param
+                                elif inherits_emitter_state_size:
+                                    scoped_param = "%s_%s" % (original_param, current_particle_pipeline_id)
+                                elif state_key is not None and is_private_tex and not inherit_flag and not should_scope_as_particle:
+                                    scoped_param = "%s_%s" % (original_param, state_key)
+                                else:
+                                    scoped_param = chain_size_param(
+                                        "%s_%s" % (original_param, scope_suffix),
+                                        inherit_flag,
+                                    )
+                                particle_scoped = should_scope_as_particle or inherits_emitter_state_size
+                                owns_this = (
+                                    owns_volume_size if original_param == "volumeSize"
+                                    else (not inherit_flag and (creates_particle_textures if particle_scoped else is_private_tex))
+                                )
+                                record_state(original_param, scoped_param, owns_this)
+                                if not inherit_flag:
                                     scoped_param_map[original_param] = scoped_param
                                 new_dim = dict(dim_spec)
                                 new_dim["param"] = scoped_param
                                 return new_dim
                             if isinstance(dim_spec, dict) and "screenDivide" in dim_spec:
                                 original_param = dim_spec["screenDivide"]
-                                scoped_param = chain_size_param(
-                                    "%s_%s" % (original_param, scope_suffix), False)
+                                if state_key is not None and is_private_tex and not should_scope_as_particle:
+                                    scoped_param = "%s_%s" % (original_param, state_key)
+                                else:
+                                    scoped_param = chain_size_param(
+                                        "%s_%s" % (original_param, scope_suffix), False)
+                                record_state(
+                                    original_param, scoped_param,
+                                    creates_particle_textures if should_scope_as_particle else is_private_tex,
+                                )
                                 scoped_param_map[original_param] = scoped_param
                                 new_dim = dict(dim_spec)
                                 new_dim["screenDivide"] = scoped_param
@@ -649,8 +955,11 @@ def expand(compilation_result, options=None):
                 for tex_name, spec in effect_textures3d.items():
                     if tex_name.startswith("global_"):
                         virtual_tex_id = scope_chain_tex(tex_name)
+                        if legacy_1x:
+                            record_state(tex_name, virtual_tex_id, is_private_global(tex_name))
                     else:
-                        virtual_tex_id = "%s_%s" % (node_id, tex_name)
+                        virtual_tex_id = "%s_%s" % (state_id, tex_name)
+                        record_state(tex_name, virtual_tex_id, True)
                     new_spec = dict(spec) if isinstance(spec, dict) else {}
                     new_spec["is3D"] = True
                     texture_specs[virtual_tex_id] = new_spec
@@ -698,6 +1007,8 @@ def expand(compilation_result, options=None):
             # SECOND PASS: non-surface args
             if isinstance(step_args, dict):
                 for arg_name, arg in step_args.items():
+                    if arg_name in ("_id", "_seed"):
+                        continue
                     is_object_arg = _is_object_arg(arg)
                     if _is_texture_arg(arg):
                         continue
@@ -777,6 +1088,8 @@ def expand(compilation_result, options=None):
                 pass_obj["effectFunc"] = effect_def.get("func") or effect_name
                 pass_obj["effectNamespace"] = effect_def.get("namespace") if effect_def.get("namespace") is not None else None
                 pass_obj["nodeId"] = node_id
+                if state_key is not None:
+                    pass_obj["stateId"] = state_key
                 pass_obj["stepIndex"] = step_temp
 
                 if current_input3d and pipeline_uniforms.get("volumeSize", _UNDEFINED) is not _UNDEFINED:
@@ -824,6 +1137,8 @@ def expand(compilation_result, options=None):
                 # Map Uniforms from step.args.
                 if isinstance(step_args, dict):
                     for arg_name, arg in step_args.items():
+                        if arg_name in ("_id", "_seed"):
+                            continue
                         is_object_arg = _is_object_arg(arg)
                         if _is_texture_arg(arg):
                             continue
@@ -941,7 +1256,13 @@ def expand(compilation_result, options=None):
                             else:
                                 pass_obj["inputs"][uniform_name] = current_input or "global_inputTex"
                         elif effect_def.get("externalTexture") and tex_ref == effect_def.get("externalTexture"):
-                            pass_obj["inputs"][uniform_name] = "%s_step_%s" % (tex_ref, step_temp)
+                            ext_id = (
+                                "%s_%s" % (state_key, tex_ref)
+                                if state_key is not None
+                                else "%s_step_%s" % (tex_ref, step_temp)
+                            )
+                            record_state(tex_ref, ext_id, True)
+                            pass_obj["inputs"][uniform_name] = ext_id
                         elif isinstance(step_args, dict) and _has_own(step_args, tex_ref):
                             arg = step_args[tex_ref]
                             if arg is None:
@@ -971,7 +1292,7 @@ def expand(compilation_result, options=None):
                         elif tex_ref == "outputTex":
                             pass_obj["inputs"][uniform_name] = "%s_out" % node_id
                         else:
-                            pass_obj["inputs"][uniform_name] = "%s_%s" % (node_id, tex_ref)
+                            pass_obj["inputs"][uniform_name] = "%s_%s" % (state_id, tex_ref)
 
                 # Map Outputs.
                 pass_def_outputs = pass_def.get("outputs")
@@ -1018,7 +1339,7 @@ def expand(compilation_result, options=None):
                         elif tex_ref.startswith("feedback_"):
                             virtual_tex = tex_ref
                         else:
-                            virtual_tex = "%s_%s" % (node_id, tex_ref)
+                            virtual_tex = "%s_%s" % (state_id, tex_ref)
                         pass_obj["outputs"][attachment] = virtual_tex
 
                 # Propagate scoped param uniforms for texture sizing.
@@ -1052,7 +1373,7 @@ def expand(compilation_result, options=None):
                 else:
                     virtual_tex_id = (scope_chain_tex(internal_tex_name)
                                       if internal_tex_name.startswith("global_")
-                                      else "%s_%s" % (node_id, internal_tex_name))
+                                      else "%s_%s" % (state_id, internal_tex_name))
                     texture_map["%s_out" % node_id] = virtual_tex_id
                     current_input = virtual_tex_id
 
@@ -1079,7 +1400,7 @@ def expand(compilation_result, options=None):
                 else:
                     virtual_tex_id = (scope_chain_tex(internal_tex_name)
                                       if internal_tex_name.startswith("global_")
-                                      else "%s_%s" % (node_id, internal_tex_name))
+                                      else "%s_%s" % (state_id, internal_tex_name))
                     texture_map["%s_out3d" % node_id] = virtual_tex_id
                     current_input3d = virtual_tex_id
 
@@ -1090,7 +1411,7 @@ def expand(compilation_result, options=None):
                     if current_input_geo:
                         texture_map["%s_outGeo" % node_id] = current_input_geo
                 else:
-                    virtual_geo_id = "%s_%s" % (node_id, geo_tex_name)
+                    virtual_geo_id = "%s_%s" % (state_id, geo_tex_name)
                     texture_map["%s_outGeo" % node_id] = virtual_geo_id
                     current_input_geo = virtual_geo_id
 
@@ -1103,7 +1424,7 @@ def expand(compilation_result, options=None):
                         texture_map["%s_outXyz" % node_id] = current_input_xyz
                 else:
                     virtual_id = (scope_chain_tex(tex_name) if tex_name.startswith("global_")
-                                  else "%s_%s" % (node_id, tex_name))
+                                  else "%s_%s" % (state_id, tex_name))
                     texture_map["%s_outXyz" % node_id] = virtual_id
                     current_input_xyz = virtual_id
             if effect_def.get("outputVel") and not out_vel:
@@ -1113,7 +1434,7 @@ def expand(compilation_result, options=None):
                         texture_map["%s_outVel" % node_id] = current_input_vel
                 else:
                     virtual_id = (scope_chain_tex(tex_name) if tex_name.startswith("global_")
-                                  else "%s_%s" % (node_id, tex_name))
+                                  else "%s_%s" % (state_id, tex_name))
                     texture_map["%s_outVel" % node_id] = virtual_id
                     current_input_vel = virtual_id
             if effect_def.get("outputRgba") and not out_rgba:
@@ -1123,7 +1444,7 @@ def expand(compilation_result, options=None):
                         texture_map["%s_outRgba" % node_id] = current_input_rgba
                 else:
                     virtual_id = (scope_chain_tex(tex_name) if tex_name.startswith("global_")
-                                  else "%s_%s" % (node_id, tex_name))
+                                  else "%s_%s" % (state_id, tex_name))
                     texture_map["%s_outRgba" % node_id] = virtual_id
                     current_input_rgba = virtual_id
 
@@ -1227,13 +1548,17 @@ def expand(compilation_result, options=None):
         errors.append({"message": "No render surface specified and no write() found - add render(oN) or write(oN)"})
         render_surface = None
 
-    return {
+    result = {
         "passes": passes,
         "errors": errors,
         "programs": programs,
         "textureSpecs": texture_specs,
         "renderSurface": render_surface,
+        "elementKeys": element_keys,
+        "stepStateKeys": step_state_keys,
+        "cooperatingBindings": cooperating_bindings,
     }
+    return result
 
 
 def _is_int_str(s):

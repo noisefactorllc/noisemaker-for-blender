@@ -88,7 +88,7 @@ def _warn_uniform_once(name, ctype, value, detail="not set — value kept its sh
           % (name, ctype, detail, value))
 
 
-_STATE_NODE_RE = re.compile(r"^(xyz|vel|rgba|points_trail)_node_\d+$")
+_STATE_NODE_RE = re.compile(r"^(xyz|vel|rgba|points_trail)_(?:node_\d+|id_[^@]+@.+)$")
 
 
 def _is_state_surface(name):

@@ -328,7 +328,8 @@ class RenderSession:
                 ref = value.get("screenDivide")
             return (isinstance(ref, str) and
                     (ref == uniform or ref.startswith(uniform + "_node_")
-                     or ref.startswith(uniform + "_chain_")))
+                     or ref.startswith(uniform + "_chain_")
+                     or ref.startswith(uniform + "_id_")))
 
         def mentions(value):
             if isinstance(value, dict):
