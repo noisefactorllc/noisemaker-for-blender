@@ -6,7 +6,7 @@ compile-check harness and the executor share one code path. See PORTING-GUIDE.md
 import gpu
 from gpu.types import GPUShaderCreateInfo, GPUStageInterfaceInfo
 
-from . import std140
+from . import includes, std140
 
 # Fullscreen-triangle vertex shader shared by every effect (body uses gl_FragCoord).
 VERT_SRC = "void main(){ gl_Position = vec4(pos, 0.0, 1.0); }"
@@ -100,6 +100,7 @@ def _body(src, is_ubo, descriptor, defines=None):
       - for UBO effects, qualify bare uniform refs into the std140 block (scope-aware);
       - for an explicit `layout(std140)` block (remap), qualify its member refs -> <instance>.<member>.
     See backend/std140.py + docs/BLENDER-PLATFORM-NOTES.md."""
+    src, _ = includes.expand_glsl_includes(src)
     src = std140.strip_descriptor_declared(src, descriptor)
     src = std140.remove_redundant_prototypes(src, keep_prototypes=not _is_metal_backend())
     src = std140.const_array_params(src)

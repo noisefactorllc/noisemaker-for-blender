@@ -62,6 +62,53 @@ const SCALAR_VEC_MAT = Object.keys(TYPE_MAP).join('|')
 const MSL_RESERVED = [
   'constant', 'kernel', 'buffer', 'sample', 'device', 'thread', 'threadgroup', 'fragment', 'vertex',
 ]
+const ALLOWED_GLSL_INCLUDES = new Set(["shared/hash.glsl"])
+
+function expandGlslIncludes (src, stageLabel) {
+  if (!src.includes("#include")) return src
+  const refSharedDir = join(REFERENCE_ROOT, "shaders", "src", "shared")
+  const localSharedDir = resolve(__dirname, "..", "blender", "noisemaker_blender", "shaders", "shared")
+  const seen = new Set()
+  const out = []
+  let inBlock = false
+  const lines = src.split(/\r?\n/)
+  for (let idx = 0; idx < lines.length; idx++) {
+    const rawLine = lines[idx]
+    let code = ""
+    for (let i = 0; i < rawLine.length; ) {
+      if (inBlock) {
+        const end = rawLine.indexOf("*/", i)
+        if (end === -1) { i = rawLine.length; break }
+        i = end + 2
+        inBlock = false
+        continue
+      }
+      if (rawLine.startsWith("//", i)) break
+      if (rawLine.startsWith("/*", i)) { inBlock = true; i += 2; continue }
+      code += rawLine[i++]
+    }
+    const m = code.match(/^[ \t]*#include\b(.*)$/)
+    if (!m) { out.push(rawLine); continue }
+    const qm = m[1].match(/^[ \t]*"([^"\r\n]+)"[ \t]*(?:\/\/.*)?$/)
+    if (!qm) throw new Error(`${stageLabel}:${idx + 1}: invalid #include syntax`)
+    const incPath = qm[1]
+    if (incPath.startsWith("/") || incPath.includes("\\") || incPath.split("/").includes("..") || !ALLOWED_GLSL_INCLUDES.has(incPath)) {
+      throw new Error(`${stageLabel}:${idx + 1}: unsupported #include "${incPath}"`)
+    }
+    if (seen.has(incPath)) continue
+    seen.add(incPath)
+    const rel = incPath.slice("shared/".length)
+    const candidate = existsSync(join(refSharedDir, rel)) ? join(refSharedDir, rel) : join(localSharedDir, rel)
+    if (!existsSync(candidate)) throw new Error(`${stageLabel}:${idx + 1}: missing include "${incPath}"`)
+    const incBody = readFileSync(candidate, "utf8")
+    if (/^[ \t]*#(?:include|version)\b/m.test(incBody)) {
+      throw new Error(`${incPath}: nested #include or #version directive is not allowed`)
+    }
+    out.push(incBody.replace(/\r?\n$/, ""))
+  }
+  return out.join("\n") + (src.endsWith("\n") ? "\n" : "")
+}
+
 function renameReserved (src) {
   let out = src
   for (const w of MSL_RESERVED) out = out.replace(new RegExp(`\\b${w}\\b`, 'g'), `nm_${w}`)
@@ -563,8 +610,11 @@ function main () {
     let res
     try {
       res = kind === 'vertfrag'
-        ? transpileVertFrag(readFileSync(prog.vertPath, 'utf8'), readFileSync(prog.fragPath, 'utf8'))
-        : transpile(adaptHostInputSource(readFileSync(prog.path, 'utf8'),
+        ? transpileVertFrag(
+            expandGlslIncludes(readFileSync(prog.vertPath, 'utf8'), `${ns}/${name}/${program}.vert`),
+            expandGlslIncludes(readFileSync(prog.fragPath, 'utf8'), `${ns}/${name}/${program}.frag`))
+        : transpile(adaptHostInputSource(
+            expandGlslIncludes(readFileSync(prog.path, 'utf8'), `${ns}/${name}/${program}.glsl`),
             `${ns}/${name}/${program}`), ns, name)
     } catch (err) {
       flagged++; flags.push(`${ns}/${name}/${program}: THREW ${err?.message || err}`); continue
