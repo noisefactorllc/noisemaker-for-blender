@@ -21,11 +21,11 @@ from noisemaker_blender.compiler import compile, compile_graph  # noqa: E402
 
 
 def agent_pass(effect, params=""):
-    prefix = "solid(color: #ff0000).write(o1)\n" if params else ""
+    prefix = "noise(seed: 1).write(o1)\n" if params else ""
     if effect == "pointsEmit":
-        body = f"solid(color: #00ff00).pointsEmit({params}).write(o0)"
+        body = f"noise(seed: 2).pointsEmit({params}).write(o0)"
     else:
-        body = f"solid(color: #00ff00).pointsEmit().{effect}({params}).write(o0)"
+        body = f"noise(seed: 2).pointsEmit().{effect}({params}).write(o0)"
     dsl = "search synth, render, points\n" + prefix + body + "\nrender(o0)"
     graph = compile_graph(dsl)
     program = "_agentField" if effect == "lenia" else "_agent"
@@ -106,7 +106,8 @@ class ParticleInputTextureTests(unittest.TestCase):
             with self.subTest(effect=effect):
                 aliased = compile(
                     f"search synth, render, points\n"
-                    f"solid(color: #00ff00).pointsEmit().{effect}(fieldTex: read(o1)).write(o0)\n"
+                    f"noise(seed: 1).write(o1)\n"
+                    f"noise(seed: 2).pointsEmit().{effect}(fieldTex: read(o1)).write(o0)\n"
                     f"render(o0)"
                 )
                 self.assertTrue(
@@ -117,7 +118,8 @@ class ParticleInputTextureTests(unittest.TestCase):
                 self.assertFalse(any(d.get("code") == "S007" for d in aliased["diagnostics"]))
                 canonical = compile(
                     f"search synth, render, points\n"
-                    f"solid(color: #00ff00).pointsEmit().{effect}(heightTex: read(o1)).write(o0)\n"
+                    f"noise(seed: 1).write(o1)\n"
+                    f"noise(seed: 2).pointsEmit().{effect}(heightTex: read(o1)).write(o0)\n"
                     f"render(o0)"
                 )
                 self.assertFalse(
@@ -126,7 +128,8 @@ class ParticleInputTextureTests(unittest.TestCase):
                 )
                 aliased_graph = compile_graph(
                     f"search synth, render, points\n"
-                    f"solid(color: #00ff00).pointsEmit().{effect}(heightTex: read(o1)).write(o0)\n"
+                    f"noise(seed: 1).write(o1)\n"
+                    f"noise(seed: 2).pointsEmit().{effect}(heightTex: read(o1)).write(o0)\n"
                     f"render(o0)"
                 )
                 agents = [p for p in aliased_graph["passes"]
@@ -198,16 +201,17 @@ class ParticleInputTextureTests(unittest.TestCase):
         # catalog JSONs without cooperatingGroups keep particle-pipeline scope.
         import json
         defn = json.load(open(ROOT / "blender/noisemaker_blender/effects/points/flow.json"))
-        expected_scope = "chain_0" if "cooperatingGroups" in defn else "node_1"
+        expected_scope = "chain_1" if "cooperatingGroups" in defn else "node_3"
         graph = compile_graph(
             "search synth, render, points\n"
-            "solid(color: #00ff00).pointsEmit().flow(heightTex: read(o1)).write(o0)\n"
+            "noise(seed: 1).write(o1)\n"
+            "noise(seed: 2).pointsEmit().flow(heightTex: read(o1)).write(o0)\n"
             "render(o0)"
         )
         passes = [p for p in graph["passes"] if p["program"].endswith("_agent")]
         self.assertEqual(passes[0]["outputs"]["outBaseColor"], f"global_flow_base_color_{expected_scope}")
         self.assertEqual(passes[0]["inputs"]["baseColorTex"], passes[0]["outputs"]["outBaseColor"])
-        self.assertEqual(graph["textures"][f"global_flow_base_color_{expected_scope}"]["width"]["param"], "stateSize_node_1")
+        self.assertEqual(graph["textures"][f"global_flow_base_color_{expected_scope}"]["width"]["param"], "stateSize_node_3")
 
     def test_base_color_memory_sizes_like_pointsEmit_when_stateSize_is_a_function(self):
         # Upstream 12751c78..32d8d3e6: the runtime does not evaluate a
