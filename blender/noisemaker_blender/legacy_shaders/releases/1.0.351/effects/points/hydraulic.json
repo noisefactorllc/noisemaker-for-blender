@@ -1,0 +1,100 @@
+{
+  "name": "Hydraulic",
+  "namespace": "points",
+  "func": "hydraulic",
+  "tags": [
+    "sim"
+  ],
+  "globals": {
+    "heightTex": {
+      "type": "surface",
+      "default": "none",
+      "colorModeUniform": "fieldActive"
+    },
+    "diffuseTex": {
+      "type": "surface",
+      "default": "none",
+      "colorModeUniform": "diffuseActive"
+    },
+    "stride": {
+      "type": "float",
+      "default": 10,
+      "uniform": "stride",
+      "min": 1,
+      "max": 1000
+    },
+    "quantize": {
+      "type": "boolean",
+      "default": false,
+      "uniform": "quantize"
+    },
+    "inverse": {
+      "type": "boolean",
+      "default": false,
+      "uniform": "inverse"
+    },
+    "inputWeight": {
+      "type": "float",
+      "default": 100,
+      "uniform": "inputWeight",
+      "min": 0,
+      "max": 100
+    }
+  },
+  "passes": [
+    {
+      "name": "agent",
+      "program": "agent",
+      "inputs": {
+        "xyzTex": "global_xyz",
+        "velTex": "global_vel",
+        "rgbaTex": "global_rgba",
+        "inputTex": "inputTex",
+        "heightTex": "heightTex",
+        "diffuseTex": "diffuseTex",
+        "baseColorTex": "global_hydraulic_base_color"
+      },
+      "outputs": {
+        "outXYZ": "global_xyz",
+        "outVel": "global_vel",
+        "outRGBA": "global_rgba",
+        "outBaseColor": "global_hydraulic_base_color"
+      },
+      "uniforms": {
+        "diffuseActive": "diffuseActive",
+        "fieldActive": "fieldActive",
+        "stride": "stride",
+        "quantize": "quantize",
+        "inverse": "inverse",
+        "inputWeight": "inputWeight"
+      },
+      "drawBuffers": 4
+    },
+    {
+      "name": "passthrough",
+      "program": "passthrough",
+      "inputs": {
+        "inputTex": "inputTex"
+      },
+      "outputs": {
+        "fragColor": "outputTex"
+      },
+      "uniforms": {}
+    }
+  ],
+  "textures": {
+    "global_hydraulic_base_color": {
+      "width": {
+        "param": "stateSize",
+        "inherit": true,
+        "default": 256
+      },
+      "height": {
+        "param": "stateSize",
+        "inherit": true,
+        "default": 256
+      },
+      "format": "rgba8"
+    }
+  }
+}

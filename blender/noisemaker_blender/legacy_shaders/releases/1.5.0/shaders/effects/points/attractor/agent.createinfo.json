@@ -1,0 +1,83 @@
+{
+  "pushConstants": [
+    [
+      "FLOAT",
+      "time"
+    ],
+    [
+      "VEC2",
+      "resolution"
+    ],
+    [
+      "INT",
+      "seed"
+    ],
+    [
+      "INT",
+      "attractor"
+    ],
+    [
+      "FLOAT",
+      "speed"
+    ],
+    [
+      "FLOAT",
+      "diffuseActive"
+    ]
+  ],
+  "samplers": [
+    [
+      0,
+      "FLOAT_2D",
+      "xyzTex"
+    ],
+    [
+      1,
+      "FLOAT_2D",
+      "velTex"
+    ],
+    [
+      2,
+      "FLOAT_2D",
+      "rgbaTex"
+    ],
+    [
+      3,
+      "FLOAT_2D",
+      "diffuseTex"
+    ],
+    [
+      4,
+      "FLOAT_2D",
+      "baseColorTex"
+    ]
+  ],
+  "fragmentOut": [
+    [
+      0,
+      "VEC4",
+      "outXYZ"
+    ],
+    [
+      1,
+      "VEC4",
+      "outVel"
+    ],
+    [
+      2,
+      "VEC4",
+      "outRGBA"
+    ],
+    [
+      3,
+      "VEC4",
+      "outBaseColor"
+    ]
+  ],
+  "uniformAliases": {},
+  "std140Bytes": 32,
+  "ubo": false,
+  "notes": [
+    "MRT (3) \u2014 staged"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "releases": {
+    "1.0.351": {
+      "version": "1.0.351",
+      "noisemakerRevision": "b631fc2c37d75f4cedbdc5e760486f7ecd3a2ca8",
+      "path": "releases/1.0.351"
+    },
+    "1.5.0": {
+      "version": "1.5.0",
+      "noisemakerRevision": "084176b716a1bc779f24de79069f3e76b86277c1",
+      "path": "releases/1.5.0"
+    }
+  },
+  "lines": {
+    "1": "1.5.0",
+    "1.5": "1.5.0",
+    "1.0": "1.0.351"
+  }
+}

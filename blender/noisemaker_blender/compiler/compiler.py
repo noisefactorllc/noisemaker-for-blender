@@ -287,14 +287,15 @@ def compile_graph(source, options=None):
         with with_legacy_edition(edition):
             compilation_result = validate(ast)
             normalized = _assemble(compilation_result)
-        if not edition.get("builtinFallback"):
-            normalized["legacyEdition"] = {
-                "version": edition["version"],
-                "precision": edition["precision"],
-                "versionPath": edition["versionPath"],
-                "shadersRoot": edition["shadersRoot"],
-                "effectsDir": edition["effectsDir"],
-            }
+        normalized["legacyEdition"] = {
+            "version": edition["version"],
+            "resolvedVersion": edition.get("resolvedVersion") or edition["version"],
+            "noisemakerRevision": edition.get("noisemakerRevision"),
+            "precision": edition["precision"],
+            "versionPath": edition["versionPath"],
+            "shadersRoot": edition["shadersRoot"],
+            "effectsDir": edition["effectsDir"],
+        }
         return normalized
 
     compilation_result = validate(ast)

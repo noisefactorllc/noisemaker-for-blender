@@ -1,0 +1,70 @@
+{
+  "pushConstants": [
+    [
+      "VEC2",
+      "resolution"
+    ],
+    [
+      "VEC2",
+      "tileOffset"
+    ],
+    [
+      "VEC2",
+      "fullResolution"
+    ],
+    [
+      "FLOAT",
+      "frequency"
+    ],
+    [
+      "FLOAT",
+      "cyanAngle"
+    ],
+    [
+      "FLOAT",
+      "magentaAngle"
+    ],
+    [
+      "FLOAT",
+      "yellowAngle"
+    ],
+    [
+      "FLOAT",
+      "blackAngle"
+    ],
+    [
+      "FLOAT",
+      "monoAngle"
+    ],
+    [
+      "FLOAT",
+      "sharpness"
+    ],
+    [
+      "VEC3",
+      "inkColor"
+    ],
+    [
+      "VEC3",
+      "paperColor"
+    ]
+  ],
+  "samplers": [
+    [
+      0,
+      "FLOAT_2D",
+      "inputTex"
+    ]
+  ],
+  "fragmentOut": [
+    [
+      0,
+      "VEC4",
+      "fragColor"
+    ]
+  ],
+  "uniformAliases": {},
+  "std140Bytes": 96,
+  "ubo": false,
+  "notes": []
+}

@@ -1,0 +1,23 @@
+{
+  "name": "Normal Map",
+  "namespace": "filter",
+  "func": "normalMap",
+  "tags": [
+    "color"
+  ],
+  "globals": {},
+  "passes": [
+    {
+      "name": "main",
+      "program": "normalMap",
+      "inputs": {
+        "inputTex": "inputTex"
+      },
+      "outputs": {
+        "fragColor": "outputTex"
+      },
+      "uniforms": {}
+    }
+  ],
+  "textures": {}
+}

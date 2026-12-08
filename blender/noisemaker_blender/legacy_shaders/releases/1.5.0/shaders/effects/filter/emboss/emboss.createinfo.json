@@ -1,0 +1,50 @@
+{
+  "pushConstants": [
+    [
+      "VEC2",
+      "tileOffset"
+    ],
+    [
+      "VEC2",
+      "fullResolution"
+    ],
+    [
+      "FLOAT",
+      "amount"
+    ],
+    [
+      "FLOAT",
+      "angle"
+    ],
+    [
+      "FLOAT",
+      "height"
+    ],
+    [
+      "FLOAT",
+      "colorAmount"
+    ],
+    [
+      "FLOAT",
+      "renderScale"
+    ]
+  ],
+  "samplers": [
+    [
+      0,
+      "FLOAT_2D",
+      "inputTex"
+    ]
+  ],
+  "fragmentOut": [
+    [
+      0,
+      "VEC4",
+      "fragColor"
+    ]
+  ],
+  "uniformAliases": {},
+  "std140Bytes": 48,
+  "ubo": false,
+  "notes": []
+}

@@ -1,0 +1,46 @@
+{
+  "pushConstants": [
+    [
+      "INT",
+      "volumeSize"
+    ],
+    [
+      "FLOAT",
+      "heightScale"
+    ],
+    [
+      "FLOAT",
+      "baseHeight"
+    ]
+  ],
+  "samplers": [
+    [
+      0,
+      "FLOAT_2D",
+      "heightTex"
+    ],
+    [
+      1,
+      "FLOAT_2D",
+      "tex"
+    ]
+  ],
+  "fragmentOut": [
+    [
+      0,
+      "VEC4",
+      "fragColor"
+    ],
+    [
+      1,
+      "VEC4",
+      "geoOut"
+    ]
+  ],
+  "uniformAliases": {},
+  "std140Bytes": 16,
+  "ubo": false,
+  "notes": [
+    "MRT (2) — staged"
+  ]
+}

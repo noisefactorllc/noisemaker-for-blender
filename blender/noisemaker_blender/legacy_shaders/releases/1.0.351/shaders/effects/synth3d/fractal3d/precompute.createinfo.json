@@ -1,0 +1,59 @@
+{
+  "pushConstants": [
+    [
+      "INT",
+      "volumeSize"
+    ],
+    [
+      "INT",
+      "noiseType"
+    ],
+    [
+      "FLOAT",
+      "power"
+    ],
+    [
+      "INT",
+      "iterations"
+    ],
+    [
+      "FLOAT",
+      "bailout"
+    ],
+    [
+      "FLOAT",
+      "juliaX"
+    ],
+    [
+      "FLOAT",
+      "juliaY"
+    ],
+    [
+      "FLOAT",
+      "juliaZ"
+    ],
+    [
+      "INT",
+      "colorMode"
+    ]
+  ],
+  "samplers": [],
+  "fragmentOut": [
+    [
+      0,
+      "VEC4",
+      "fragColor"
+    ],
+    [
+      1,
+      "VEC4",
+      "geoOut"
+    ]
+  ],
+  "uniformAliases": {},
+  "std140Bytes": 48,
+  "ubo": false,
+  "notes": [
+    "MRT (2) — staged"
+  ]
+}

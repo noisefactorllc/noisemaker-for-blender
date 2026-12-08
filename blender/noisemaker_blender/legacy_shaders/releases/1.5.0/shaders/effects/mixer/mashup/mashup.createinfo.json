@@ -1,0 +1,106 @@
+{
+  "pushConstants": [
+    [
+      "VEC2",
+      "resolution"
+    ],
+    [
+      "INT",
+      "layers"
+    ],
+    [
+      "FLOAT",
+      "smoothness"
+    ],
+    [
+      "INT",
+      "layer0_active"
+    ],
+    [
+      "INT",
+      "layer1_active"
+    ],
+    [
+      "INT",
+      "layer2_active"
+    ],
+    [
+      "INT",
+      "layer3_active"
+    ],
+    [
+      "INT",
+      "layer4_active"
+    ],
+    [
+      "INT",
+      "layer5_active"
+    ],
+    [
+      "INT",
+      "layer6_active"
+    ],
+    [
+      "INT",
+      "layer7_active"
+    ]
+  ],
+  "samplers": [
+    [
+      0,
+      "FLOAT_2D",
+      "source"
+    ],
+    [
+      1,
+      "FLOAT_2D",
+      "layer0_tex"
+    ],
+    [
+      2,
+      "FLOAT_2D",
+      "layer1_tex"
+    ],
+    [
+      3,
+      "FLOAT_2D",
+      "layer2_tex"
+    ],
+    [
+      4,
+      "FLOAT_2D",
+      "layer3_tex"
+    ],
+    [
+      5,
+      "FLOAT_2D",
+      "layer4_tex"
+    ],
+    [
+      6,
+      "FLOAT_2D",
+      "layer5_tex"
+    ],
+    [
+      7,
+      "FLOAT_2D",
+      "layer6_tex"
+    ],
+    [
+      8,
+      "FLOAT_2D",
+      "layer7_tex"
+    ]
+  ],
+  "fragmentOut": [
+    [
+      0,
+      "VEC4",
+      "fragColor"
+    ]
+  ],
+  "uniformAliases": {},
+  "std140Bytes": 48,
+  "ubo": false,
+  "notes": []
+}

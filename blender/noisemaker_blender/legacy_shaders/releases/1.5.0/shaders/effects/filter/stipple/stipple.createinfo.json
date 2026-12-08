@@ -1,0 +1,50 @@
+{
+  "pushConstants": [
+    [
+      "VEC2",
+      "resolution"
+    ],
+    [
+      "VEC2",
+      "tileOffset"
+    ],
+    [
+      "FLOAT",
+      "cellSize"
+    ],
+    [
+      "FLOAT",
+      "grainSize"
+    ],
+    [
+      "FLOAT",
+      "density"
+    ],
+    [
+      "VEC3",
+      "paperColor"
+    ],
+    [
+      "INT",
+      "seed"
+    ]
+  ],
+  "samplers": [
+    [
+      0,
+      "FLOAT_2D",
+      "inputTex"
+    ]
+  ],
+  "fragmentOut": [
+    [
+      0,
+      "VEC4",
+      "fragColor"
+    ]
+  ],
+  "uniformAliases": {},
+  "std140Bytes": 48,
+  "ubo": false,
+  "notes": []
+}

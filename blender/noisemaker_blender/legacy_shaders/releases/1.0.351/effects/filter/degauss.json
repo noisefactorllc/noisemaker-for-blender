@@ -1,0 +1,92 @@
+{
+  "name": "Degauss",
+  "namespace": "filter",
+  "func": "degauss",
+  "tags": [
+    "distort"
+  ],
+  "defaultProgram": "search filter, synth\n\ntestPattern()\n.degauss()\n.write(o0)",
+  "uniformLayout": {
+    "resolution": {
+      "slot": 0,
+      "components": "xy"
+    },
+    "displacement": {
+      "slot": 0,
+      "components": "z"
+    },
+    "time": {
+      "slot": 0,
+      "components": "w"
+    },
+    "speed": {
+      "slot": 1,
+      "components": "x"
+    },
+    "seed": {
+      "slot": 1,
+      "components": "y"
+    },
+    "direction": {
+      "slot": 1,
+      "components": "z"
+    },
+    "tileOffset": {
+      "slot": 2,
+      "components": "xy"
+    },
+    "fullResolution": {
+      "slot": 2,
+      "components": "zw"
+    }
+  },
+  "globals": {
+    "displacement": {
+      "type": "float",
+      "default": 0.0625,
+      "uniform": "displacement",
+      "min": 0,
+      "max": 0.25
+    },
+    "direction": {
+      "type": "float",
+      "default": 0,
+      "uniform": "direction",
+      "min": -180,
+      "max": 180
+    },
+    "seed": {
+      "type": "int",
+      "default": 1,
+      "uniform": "seed",
+      "min": 1,
+      "max": 100
+    },
+    "speed": {
+      "type": "float",
+      "default": 1,
+      "uniform": "speed",
+      "min": 0,
+      "max": 2
+    }
+  },
+  "passes": [
+    {
+      "name": "main",
+      "program": "degauss",
+      "inputs": {
+        "inputTex": "inputTex"
+      },
+      "outputs": {
+        "fragColor": "outputTex"
+      },
+      "uniforms": {
+        "displacement": "displacement",
+        "speed": "speed",
+        "seed": "seed",
+        "direction": "direction"
+      }
+    }
+  ],
+  "textures": {}
+}
