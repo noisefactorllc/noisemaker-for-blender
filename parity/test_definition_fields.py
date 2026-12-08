@@ -121,6 +121,98 @@ class DefinitionFieldsTests(unittest.TestCase):
                     register_portable_effect(raw)
                 self.assertIsNone(registry.get_effect("user.%s" % raw["func"]))
 
+    def test_authoritative_sampling_radius_and_tiling_contradictions(self):
+        good_cases = [
+            make_v2_def("goodRadiusPx", {"samplingRadius": {"px": 8, "renderScale": True}}),
+            make_v2_def("goodRadiusParam", {
+                "samplingRadius": {"param": "radius", "scale": 2.0, "add": 1.0, "min": 0, "max": 32, "abs": True, "renderScale": False},
+            }),
+            make_v2_def("goodRadiusCombine", {
+                "samplingRadius": {"max": [{"px": 4}, {"sum": [{"param": "radius"}, {"prod": [{"px": 2}, 3]}]}]},
+            }),
+            make_v2_def("goodTilingNoneState", {
+                "tiling": "none",
+                "tilingReason": "persistent simulation state",
+                "textures": {"stateTex": {"width": "screen", "height": "screen", "persistent": True}},
+            }),
+        ]
+        del good_cases[-1]["samplingRadius"]
+        for raw in good_cases:
+            with self.subTest(func=raw["func"]):
+                registered = register_portable_effect(raw)
+                self.assertEqual(registered["func"], raw["func"])
+
+        nested_too_deep = {"px": 1}
+        for _ in range(9):
+            nested_too_deep = {"max": [nested_too_deep]}
+
+        bad_cases = [
+            make_v2_def("badExactBoolRadius", {"tiling": "exact", "samplingRadius": False}),
+            make_v2_def("badRadiusMixedForm", {"samplingRadius": {"px": 2, "param": "radius"}}),
+            make_v2_def("badRadiusUnknownPxKey", {"samplingRadius": {"px": 2, "extra": 1}}),
+            make_v2_def("badRadiusUnknownParam", {"samplingRadius": {"param": "missingParam"}}),
+            make_v2_def("badRadiusMinGtMax", {"samplingRadius": {"param": "radius", "min": 10, "max": 5}}),
+            make_v2_def("badRadiusNegMin", {"samplingRadius": {"param": "radius", "min": -1}}),
+            make_v2_def("badRadiusCombineExtraKey", {"samplingRadius": {"max": [{"px": 1}], "scale": 2}}),
+            make_v2_def("badRadiusCombineEmpty", {"samplingRadius": {"sum": []}}),
+            make_v2_def("badRadiusTooDeep", {"samplingRadius": nested_too_deep}),
+            make_v2_def("badTilingPersistent", {
+                "tiling": "exact",
+                "samplingRadius": 0,
+                "textures": {"stateTex": {"width": "screen", "height": "screen", "persistent": True}},
+            }),
+            make_v2_def("badTilingGlobalRef", {
+                "tiling": "exact",
+                "samplingRadius": 0,
+                "textures": {"global_state": {"width": "screen", "height": "screen"}},
+            }),
+            make_v2_def("badTilingFeedback", {
+                "tiling": "exact",
+                "samplingRadius": 0,
+                "passes": {
+                    "main": {
+                        "program": "main",
+                        "inputs": {"prevTex": "feedback"},
+                        "outputs": {"fragColor": "outputTex"},
+                    }
+                },
+            }),
+            make_v2_def("badTilingDrawMode", {
+                "tiling": "exact",
+                "samplingRadius": 0,
+                "passes": {
+                    "main": {
+                        "program": "main",
+                        "drawMode": "points",
+                        "inputs": {},
+                        "outputs": {"fragColor": "outputTex"},
+                    }
+                },
+            }),
+            make_v2_def("badTilingFrameHistory", {
+                "tiling": "exact",
+                "samplingRadius": 0,
+                "textures": {"buf": {"width": "screen", "height": "screen"}},
+                "passes": {
+                    "step": {
+                        "program": "main",
+                        "inputs": {"prev": "buf"},
+                        "outputs": {"fragColor": "buf"},
+                    },
+                    "out": {
+                        "program": "main",
+                        "inputs": {"src": "buf"},
+                        "outputs": {"fragColor": "outputTex"},
+                    },
+                },
+            }),
+        ]
+        for raw in bad_cases:
+            with self.subTest(func=raw["func"]):
+                with self.assertRaises(PortableEffectError):
+                    register_portable_effect(raw)
+                self.assertIsNone(registry.get_effect("user.%s" % raw["func"]))
+
 
 if __name__ == "__main__":
     unittest.main()

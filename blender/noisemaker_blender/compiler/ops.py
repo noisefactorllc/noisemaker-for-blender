@@ -474,7 +474,238 @@ def _is_finite_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _validate_tiling_fields(definition: dict) -> None:
+_RADIUS_PX_KEYS = frozenset(["px", "renderScale"])
+_RADIUS_PARAM_KEYS = frozenset(["param", "scale", "add", "min", "max", "abs", "renderScale"])
+_RADIUS_COMBINE_KEYS = ("max", "sum", "prod")
+
+
+def _validate_sampling_radius(spec, globals_, base_path: str = "samplingRadius", depth: int = 0) -> None:
+    if depth > 8:
+        _fail("%s exceeds maximum nesting depth" % base_path)
+    if _is_finite_number(spec):
+        if spec < 0:
+            _fail("%s must be a non-negative finite number" % base_path)
+        return
+    if not _is_record(spec):
+        _fail("%s must be a non-negative number or a radius expression object" % base_path)
+    keys = list(spec.keys())
+    if not keys:
+        _fail("%s must not be empty" % base_path)
+
+    has_px = "px" in spec
+    has_param = "param" in spec
+    combine_key = None
+    if not has_px and not has_param:
+        for k in keys:
+            if k in _RADIUS_COMBINE_KEYS:
+                combine_key = k
+                break
+    form_count = (1 if has_px else 0) + (1 if has_param else 0) + (1 if combine_key is not None else 0)
+    if form_count != 1:
+        _fail("%s must specify exactly one of px, param, max, sum, or prod" % base_path)
+
+    if has_px:
+        for key in keys:
+            if key not in _RADIUS_PX_KEYS:
+                _fail("%s.%s is not a recognized pixel-radius field" % (base_path, key))
+        if not _is_finite_number(spec["px"]) or spec["px"] < 0:
+            _fail("%s.px must be a non-negative finite number" % base_path)
+        if "renderScale" in spec and not isinstance(spec["renderScale"], bool):
+            _fail("%s.renderScale must be a boolean" % base_path)
+        return
+
+    if has_param:
+        for key in keys:
+            if key not in _RADIUS_PARAM_KEYS:
+                _fail("%s.%s is not a recognized parameter-radius field" % (base_path, key))
+        param_name = spec["param"]
+        if not isinstance(param_name, str) or not param_name:
+            _fail("%s.param must be a non-empty parameter name" % base_path)
+        if _is_record(globals_) and param_name not in globals_:
+            _fail("%s.param names %r, which is not declared in globals" % (base_path, param_name))
+        for num_key in ("scale", "add", "min", "max"):
+            if num_key in spec and not _is_finite_number(spec[num_key]):
+                _fail("%s.%s must be a finite number" % (base_path, num_key))
+        if "min" in spec and spec["min"] < 0:
+            _fail("%s.min must be non-negative" % base_path)
+        if "max" in spec and spec["max"] < 0:
+            _fail("%s.max must be non-negative" % base_path)
+        if "min" in spec and "max" in spec and spec["min"] > spec["max"]:
+            _fail("%s.min (%s) must not exceed max (%s)" % (base_path, spec["min"], spec["max"]))
+        for bool_key in ("abs", "renderScale"):
+            if bool_key in spec and not isinstance(spec[bool_key], bool):
+                _fail("%s.%s must be a boolean" % (base_path, bool_key))
+        return
+
+    for key in keys:
+        if key != combine_key:
+            _fail("%s.%s is not allowed alongside %r" % (base_path, key, combine_key))
+    items = spec[combine_key]
+    if not isinstance(items, list) or not items:
+        _fail("%s.%s must be a non-empty array of radius expressions" % (base_path, combine_key))
+    for i, item in enumerate(items):
+        _validate_sampling_radius(item, globals_, "%s.%s.%d" % (base_path, combine_key, i), depth + 1)
+
+
+def _dim_specs_equal(a, b) -> bool:
+    if a == b and type(a) is type(b):
+        return True
+    norm = lambda v: "screen" if v in ("full", "100%") else v
+    na, nb = norm(a), norm(b)
+    if na == nb and type(na) is type(nb):
+        return True
+    if not _is_record(a) or not _is_record(b):
+        return False
+    ka = sorted(k for k, v in a.items() if v is not None)
+    kb = sorted(k for k, v in b.items() if v is not None)
+    if ka != kb:
+        return False
+    return all(_dim_specs_equal(a[k], b[k]) for k in ka)
+
+
+def _viewport_covers_outputs(pass_: dict, textures: dict) -> bool:
+    viewport = pass_.get("viewport")
+    if not viewport:
+        return True
+    if isinstance(viewport, str):
+        return viewport in ("screen", "full", "100%")
+    if not _is_record(viewport):
+        return False
+    if (viewport.get("x") or 0) != 0 or (viewport.get("y") or 0) != 0:
+        return False
+    width_spec = viewport.get("width", viewport.get("w"))
+    height_spec = viewport.get("height", viewport.get("h"))
+    if width_spec is None or height_spec is None:
+        return False
+    outputs_map = pass_.get("outputs") or pass_.get("storageTextures") or {}
+    if not _is_record(outputs_map) or not outputs_map:
+        return False
+    for out_id in outputs_map.values():
+        if not isinstance(out_id, str):
+            return False
+        spec = textures.get(out_id)
+        if not _is_record(spec):
+            if not (_dim_specs_equal(width_spec, "screen") and _dim_specs_equal(height_spec, "screen")):
+                return False
+        else:
+            if not (_dim_specs_equal(spec.get("width"), width_spec) and _dim_specs_equal(spec.get("height"), height_spec)):
+                return False
+    return True
+
+
+def _infer_effect_tiling_restrictions(definition: dict, passes: list) -> list[str]:
+    reasons: list[str] = []
+    textures = definition.get("textures") if _is_record(definition.get("textures")) else {}
+    textures3d = definition.get("textures3d") if _is_record(definition.get("textures3d")) else {}
+    all_textures = {**textures, **textures3d}
+
+    for tex_name, spec in all_textures.items():
+        if _is_record(spec) and spec.get("persistent") is True:
+            reasons.append("declares persistent texture '%s'" % tex_name)
+
+    ext_mesh = definition.get("externalMesh")
+    if isinstance(ext_mesh, str) and ext_mesh:
+        reasons.append("reads host-filled mesh geometry ('%s')" % ext_mesh)
+
+    global_refs: set[str] = set()
+    for tex_name in all_textures:
+        if isinstance(tex_name, str) and tex_name.startswith("global_"):
+            global_refs.add(tex_name)
+    for pass_ in passes:
+        if not _is_record(pass_):
+            continue
+        for field in ("inputs", "outputs", "storageTextures"):
+            mapping = pass_.get(field)
+            if _is_record(mapping):
+                for ref in mapping.values():
+                    if isinstance(ref, str) and ref.startswith("global_"):
+                        global_refs.add(ref)
+    if global_refs:
+        reasons.append("uses shared global state (%s)" % ", ".join(sorted(global_refs)))
+
+    feedback_inputs: set[str] = set()
+    scatter_draw_modes: set[str] = set()
+    for pass_ in passes:
+        if not _is_record(pass_):
+            continue
+        draw_mode = pass_.get("drawMode")
+        if isinstance(draw_mode, str) and draw_mode and draw_mode != "quad":
+            scatter_draw_modes.add(draw_mode)
+        inputs = pass_.get("inputs")
+        if _is_record(inputs):
+            for ref in inputs.values():
+                if ref in ("feedback", "selfTex"):
+                    feedback_inputs.add(ref)
+        outputs = pass_.get("outputs")
+        if _is_record(outputs):
+            for ref in outputs.values():
+                if isinstance(ref, str) and ref.startswith("feedback_"):
+                    feedback_inputs.add(ref)
+    if feedback_inputs:
+        reasons.append("reads previous-frame feedback (%s)" % ", ".join(sorted(feedback_inputs)))
+    if scatter_draw_modes:
+        reasons.append("uses full-frame geometry draw mode (%s)" % ", ".join(sorted(scatter_draw_modes)))
+
+    reads: list[set[str]] = []
+    writes: list[list[str]] = []
+    definite: list[bool] = []
+    for pass_ in passes:
+        if not _is_record(pass_):
+            reads.append(set())
+            writes.append([])
+            definite.append(True)
+            continue
+        pass_outputs: list[str] = []
+        seen_out: set[str] = set()
+        for field in ("outputs", "storageTextures"):
+            mapping = pass_.get(field)
+            if _is_record(mapping):
+                for ref in mapping.values():
+                    if isinstance(ref, str) and ref not in seen_out:
+                        seen_out.add(ref)
+                        pass_outputs.append(ref)
+        pass_inputs: set[str] = set()
+        inputs = pass_.get("inputs")
+        if _is_record(inputs):
+            for ref in inputs.values():
+                if isinstance(ref, str):
+                    pass_inputs.add(ref)
+        partial_viewport = bool(
+            pass_.get("viewport")
+            and not pass_.get("clear")
+            and not _viewport_covers_outputs(pass_, all_textures)
+        )
+        draw_mode = pass_.get("drawMode")
+        partial = bool((draw_mode and draw_mode != "quad") or pass_.get("blend") or partial_viewport)
+        if partial:
+            for key in pass_outputs:
+                pass_inputs.add(key)
+        reads.append(pass_inputs)
+        writes.append(pass_outputs)
+        definite.append(not pass_.get("conditions") and not partial)
+
+    definitely_written: set[str] = set()
+    written: set[str] = set()
+    read_before_write: set[str] = set()
+    for i in range(len(passes)):
+        for key in reads[i]:
+            if key not in definitely_written:
+                read_before_write.add(key)
+        for key in writes[i]:
+            written.add(key)
+            if definite[i]:
+                definitely_written.add(key)
+
+    frame_history_keys = sorted(
+        key for key in read_before_write
+        if key in written and not key.startswith("global_") and key != "outputTex"
+    )
+    if frame_history_keys:
+        reasons.append("reads previous-frame internal state (%s)" % ", ".join(frame_history_keys))
+    return reasons
+
+
+def _validate_tiling_fields(definition: dict, passes: list | None = None) -> None:
     has_tiling = "tiling" in definition
     has_reason = "tilingReason" in definition
     has_radius = "samplingRadius" in definition
@@ -490,25 +721,25 @@ def _validate_tiling_fields(definition: dict) -> None:
     if tiling == "exact":
         if has_reason:
             _fail('tilingReason is only allowed when tiling is "none"')
-        if has_radius and definition["samplingRadius"] != 0:
+        if has_radius and (not _is_finite_number(definition["samplingRadius"]) or definition["samplingRadius"] != 0):
             _fail('samplingRadius must be 0 or omitted when tiling is "exact"')
     elif tiling == "overlap":
         if has_reason:
             _fail('tilingReason is only allowed when tiling is "none"')
         if not has_radius:
             _fail('samplingRadius is required when tiling is "overlap"')
-        radius = definition["samplingRadius"]
-        if isinstance(radius, (int, float)) and not isinstance(radius, bool):
-            if not math.isfinite(radius) or radius < 0:
-                _fail("samplingRadius must be a non-negative finite number")
-        elif not _is_record(radius) or not radius:
-            _fail("samplingRadius must be a non-negative number or a radius expression object")
+        globals_ = definition.get("globals")
+        _validate_sampling_radius(definition["samplingRadius"], globals_ if _is_record(globals_) else None)
     elif tiling == "none":
         reason = definition.get("tilingReason")
         if not isinstance(reason, str) or not reason.strip():
             _fail('tilingReason must be a non-empty string when tiling is "none"')
         if has_radius:
             _fail('samplingRadius must be omitted when tiling is "none"')
+    if tiling in ("exact", "overlap") and passes is not None:
+        contradictions = _infer_effect_tiling_restrictions(definition, passes)
+        if contradictions:
+            _fail('tiling "%s" contradicts effect state/history: %s' % (tiling, "; ".join(contradictions)))
 
 
 def _validate_cooperating_groups(groups) -> None:
@@ -606,7 +837,6 @@ def _validate_portable(definition) -> tuple[str, list]:
     if "loopLevel" in definition:
         if not isinstance(definition["loopLevel"], str) or definition["loopLevel"] not in LOOP_LEVELS:
             _fail("loopLevel must be 'noise' or 'exact'")
-    _validate_tiling_fields(definition)
     if "cooperatingGroups" in definition:
         _validate_cooperating_groups(definition["cooperatingGroups"])
     if "includes" in definition:
@@ -616,6 +846,7 @@ def _validate_portable(definition) -> tuple[str, list]:
         except IncludeError as exc:
             _fail(str(exc))
     passes = _normalize_portable_passes(definition)
+    _validate_tiling_fields(definition, passes)
     shaders = definition.get("shaders")
     if not _is_record(shaders):
         _fail("loaded shaders are required")
