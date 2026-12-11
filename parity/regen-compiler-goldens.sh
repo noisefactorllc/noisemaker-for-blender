@@ -16,9 +16,6 @@ set -u
 cd "$(dirname "$0")/.." || exit 1                       # repo root
 ROOT="${NM_REFERENCE_ROOT:-../noisemaker}"
 export NM_REFERENCE_ROOT="$ROOT"
-# Optional stage arguments (tokens ast compile expanded graph): when given,
-# regenerate only those stages' goldens — a shard runs only the gates it owns.
-# With no arguments every stage regenerates exactly as before.
 STAGES=("$@")
 want_stage() {
   local s

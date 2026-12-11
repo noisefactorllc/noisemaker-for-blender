@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for non-finite and None components at the render boundary."""
+"""Regression tests for packing JSON-cloned None components at the render boundary."""
 
 import json
 import math

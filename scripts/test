@@ -156,8 +156,8 @@ if [[ -n "${NM_CHANGED_FILES:-}" && -n "${NM_CHANGED_FILES//[[:space:]]/}" ]]; t
 fi
 
 # --- changed-path sharding (NM_SHARD_INDEX / NM_SHARD_COUNT) --------------------
-# When one invocation cannot run its tests inside the supervisor's time limit,
-# the supervisor runs one invocation per shard. .nm-test-shards at the repo root
+# When one invocation cannot run its tests inside the runner time limit,
+# the harness runs one invocation per shard. .nm-test-shards at the repo root
 # holds the shard count. Shard 0 runs the unittest suites and the PNG decoder;
 # the remaining shards own the compiler gates round-robin and regenerate only
 # the golden stages those gates read. Together the shards run every test of the

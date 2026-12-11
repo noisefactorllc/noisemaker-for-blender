@@ -1760,8 +1760,6 @@ class NonFiniteNumericTests(unittest.TestCase):
         )
 
     def test_let_non_finite_scalars_clamp_like_the_reference(self):
-        # Reference 70f83c893: let values keep their sign and non-finiteness,
-        # so clamping sees Infinity/NaN where the JSON clone produced null.
         cases = {
             "1 / 0": {
                 "scaleX": 100,
@@ -1856,7 +1854,6 @@ class NonFiniteNumericTests(unittest.TestCase):
         self.assertLess(math.copysign(1.0, vec[1]), 0)
         self.assertEqual(vec_let["diagnostics"], [])
 
-        # Control: let-bound non-finite on boolean (Infinity !== 0 -> True) and color (S002)
         bool_let = compile("search synth\nlet x = 1 / 0\nnoise(ridges: x).write(o0)\nrender(o0)")
         self.assertIs(self._step_arg(bool_let, "synth.noise", "ridges"), True)
         self.assertEqual(bool_let["diagnostics"], [])
