@@ -231,6 +231,8 @@ else:raise AssertionError(a)
                 log = repo / "calls.jsonl"
                 env = dict(os.environ, PATH=str(repo / "bin") + ":/usr/bin:/bin", NM_TEST_PYTHON=str(repo / "bin/python3"), CALL_LOG=str(log))
                 env.pop("NM_CHANGED_FILES", None)
+                env.pop("NM_SHARD_COUNT", None)
+                env.pop("NM_SHARD_INDEX", None)
                 if selected:
                     env["NM_CHANGED_FILES"] = "parity/test_probe.py\nparity/test_probe.py\n"
                 run = subprocess.run(["/bin/bash", str(repo / "scripts/test")], env=env, capture_output=True, text=True, timeout=30)

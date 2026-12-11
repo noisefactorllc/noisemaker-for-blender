@@ -155,6 +155,48 @@ if [[ -n "${NM_CHANGED_FILES:-}" && -n "${NM_CHANGED_FILES//[[:space:]]/}" ]]; t
   fi
 fi
 
+# --- changed-path sharding (NM_SHARD_INDEX / NM_SHARD_COUNT) --------------------
+# When one invocation cannot run its tests inside the supervisor's time limit,
+# the supervisor runs one invocation per shard. .nm-test-shards at the repo root
+# holds the shard count. Shard 0 runs the unittest suites and the PNG decoder;
+# the remaining shards own the compiler gates round-robin and regenerate only
+# the golden stages those gates read. Together the shards run every test of the
+# suite (whole-suite mode) or of the changed-path selection. Without the shard
+# variables the suite runs exactly as before.
+shard_total=""
+shard_no=""
+if [[ -n "${NM_SHARD_COUNT:-}" && -n "${NM_SHARD_INDEX:-}" ]]; then
+  [[ "$NM_SHARD_COUNT" =~ ^[2-8]$ ]] || fail "NM_SHARD_COUNT must be 2..8"
+  [[ "$NM_SHARD_INDEX" =~ ^[0-9]+$ ]] || fail "NM_SHARD_INDEX must be an integer"
+  declared="$(tr -d '[:space:]' < .nm-test-shards 2>/dev/null || true)"
+  [[ "$declared" == "$NM_SHARD_COUNT" ]] || fail ".nm-test-shards holds '$declared', not NM_SHARD_COUNT=$NM_SHARD_COUNT"
+  (( NM_SHARD_INDEX < NM_SHARD_COUNT )) || fail "NM_SHARD_INDEX=$NM_SHARD_INDEX is out of range for $NM_SHARD_COUNT shards"
+  shard_total="$NM_SHARD_COUNT"
+  shard_no="$NM_SHARD_INDEX"
+fi
+
+# Gates owned by this shard: the selected gates in changed-path mode, the full
+# gate list in whole-suite mode. Shard 0 owns none: it runs the unit suites.
+selected_gates=("${gate_selection[@]}")
+if (( run_all )); then
+  selected_gates=(lex parse compile expanded graph)
+fi
+my_gates=("${selected_gates[@]}")
+if [[ -n "$shard_total" ]]; then
+  my_gates=()
+  j=0
+  for g in "${selected_gates[@]}"; do
+    if (( 1 + j % (shard_total - 1) == shard_no )); then
+      my_gates+=("$g")
+    fi
+    j=$(( j + 1 ))
+  done
+fi
+run_units_now=1
+if [[ -n "$shard_total" && "$shard_no" != "0" ]]; then
+  run_units_now=0
+fi
+
 # --- 1. unittest suites --------------------------------------------------------
 # Every suite runs even after an earlier one fails; the exit status reflects all.
 failed=()
@@ -162,6 +204,7 @@ summary=()
 
 step "parity/test_*.py (unittest)"
 if (( run_all )); then
+if (( run_units_now )); then
 if ! "$vpy" - "$repo/parity" "$work/unit.summary" <<'PY'
 import collections
 import pathlib
@@ -214,10 +257,15 @@ PY
 then
   failed+=("parity/test_*.py")
 fi
+else
+  summary+=("unit: owned by shard 0 (this is shard $shard_no)")
+fi
 summary+=("$(cat "$work/unit.summary" 2>/dev/null || echo 'unit: no result')")
 else
   if (( ${#unit_selection[@]} )); then
-    if ! "$vpy" - "$repo" "$work/unit.summary" "${unit_selection[@]}" <<'PY'
+    if [[ -n "$shard_total" && "$shard_no" != "0" ]]; then
+      summary+=("unit: owned by shard 0 (this is shard $shard_no)")
+    elif ! "$vpy" - "$repo" "$work/unit.summary" "${unit_selection[@]}" <<'PY'
 import pathlib
 import sys
 import unittest
@@ -257,7 +305,7 @@ PY
 fi
 
 # --- 2. stdlib PNG decoder ---------------------------------------------------
-if (( run_all || run_pngread )); then
+if (( run_all || run_pngread )) && (( run_units_now )); then
 step "blender/harness/test_pngread.py"
 status=0
 out="$("$vpy" blender/harness/test_pngread.py 2>&1)" || status=$?
@@ -269,7 +317,7 @@ summary+=("test_pngread: $(grep -c '^  OK ' <<<"$out" || true) OK, $(grep -c '^ 
 fi
 
 # --- 3. DSL compiler parity gates --------------------------------------------
-if (( run_all )) || (( ${#gate_selection[@]} > 0 )); then
+if (( run_all )) || (( ${#my_gates[@]} > 0 )); then
 step "parity/compiler/check_*.py against the reference compiler"
 pin="$(tr -d '[:space:]' < parity/reference-revision)"
 [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || fail "parity/reference-revision does not hold a full commit SHA"
@@ -289,10 +337,28 @@ cp -R blender/noisemaker_blender "$gates/blender/"
 cp -R tools "$gates/"
 cp -R parity/compiler parity/corpus parity/regen-compiler-goldens.sh "$gates/parity/"
 "$vpy" tools/test_bootstrap.py check-tree "$gates"
-NM_REFERENCE_ROOT="$ref" bash "$gates/parity/regen-compiler-goldens.sh" | tail -n 1
+# A shard regenerates only the golden stages its gates read; with no shard
+# variables every stage regenerates exactly as before.
+regen_stages=()
+if [[ -n "$shard_total" ]]; then
+  for gate in "${my_gates[@]}"; do
+    case "$gate" in
+      lex) regen_stages+=(tokens) ;;
+      parse) regen_stages+=(ast) ;;
+      *) regen_stages+=("$gate") ;;
+    esac
+  done
+fi
+NM_REFERENCE_ROOT="$ref" bash "$gates/parity/regen-compiler-goldens.sh" "${regen_stages[@]}" | tail -n 1
 
-gate_list=(lex parse compile expanded graph)
-(( run_all )) || gate_list=("${gate_selection[@]}")
+gate_list=()
+if [[ -n "$shard_total" ]]; then
+  gate_list=("${my_gates[@]}")
+elif (( run_all )); then
+  gate_list=(lex parse compile expanded graph)
+else
+  gate_list=("${my_gates[@]}")
+fi
 for gate in "${gate_list[@]}"; do
   status=0
   out="$("$vpy" "$gates/parity/compiler/check_$gate.py" 2>&1)" || status=$?

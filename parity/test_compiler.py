@@ -1689,9 +1689,9 @@ class CompilerTests(unittest.TestCase):
 
 
 class NonFiniteNumericTests(unittest.TestCase):
-    """GAP-016: direct and let-bound non-finite numeric arguments match pinned
-    noisemaker@084176b716a1bc779f24de79069f3e76b86277c1 (JSON clone, clamp,
-    JS number strings in S002, and falsy NaN/None identifier extraction)."""
+    """GAP-016: direct and let-bound non-finite numeric arguments match the
+    reference compiler at 70f83c893 (structural clone, clamp, JS number
+    strings in S002, and falsy NaN identifier extraction)."""
 
     def _step_arg(self, result, op, name):
         for plan in result["plans"]:
@@ -1759,95 +1759,139 @@ class NonFiniteNumericTests(unittest.TestCase):
             ],
         )
 
-    def test_let_non_finite_scalars_json_clone_to_null_before_clamping(self):
-        for expr in ("1 / 0", "-1 / 0", "0 / 0"):
+    def test_let_non_finite_scalars_clamp_like_the_reference(self):
+        # Reference 70f83c893: let values keep their sign and non-finiteness,
+        # so clamping sees Infinity/NaN where the JSON clone produced null.
+        cases = {
+            "1 / 0": {
+                "scaleX": 100,
+                "speed": 100,
+                "brightness": 10,
+                "loopOffset": float("inf"),
+            },
+            "-1 / 0": {
+                "scaleX": 1,
+                "speed": -100,
+                "brightness": 0,
+                "loopOffset": float("-inf"),
+            },
+            "0 / 0": {
+                "scaleX": "NaN",
+                "speed": "NaN",
+                "brightness": "NaN",
+                "loopOffset": "NaN",
+            },
+        }
+        messages = {
+            "1 / 0": "got Infinity, clamped to",
+            "-1 / 0": "got -Infinity, clamped to",
+            "0 / 0": "got NaN, clamped to",
+        }
+        identifiers = {"1 / 0": "Infinity", "-1 / 0": "-Infinity", "0 / 0": "[Number]"}
+        for expr, expected in cases.items():
             with self.subTest(expr=expr):
-                # Positive min (scaleX: [1, 100]): null < 1 -> clamped to 1 with S002
                 pos = compile(f"search synth\nlet x = {expr}\nnoise(scaleX: x).write(o0)\nrender(o0)")
-                self.assertEqual(self._step_arg(pos, "synth.noise", "scaleX"), {"_varRef": "x", "value": 1})
+                self._assert_let_value(self._step_arg(pos, "synth.noise", "scaleX"), expected["scaleX"])
                 self.assertEqual(
                     self._diag_tuples(pos),
                     [
                         (
                             "S002",
                             "warning",
-                            "Argument out of range for 'scaleX' in noise() (got null, clamped to 1)",
-                            "[Number]",
+                            "Argument out of range for 'scaleX' in noise() "
+                            f"({messages[expr]} {expected['scaleX']})",
+                            identifiers[expr],
                         )
                     ],
                 )
 
-                # Negative min (speed: [-100, 100]): null stays None with zero warnings
-                neg = compile(f"search synth\nlet x = {expr}\nnoise(speed: x).write(o0)\nrender(o0)")
-                self.assertEqual(self._step_arg(neg, "synth.noise", "speed"), {"_varRef": "x", "value": None})
-                self.assertEqual(neg["diagnostics"], [])
+                speed = compile(f"search synth\nlet x = {expr}\nnoise(speed: x).write(o0)\nrender(o0)")
+                self._assert_let_value(self._step_arg(speed, "synth.noise", "speed"), expected["speed"])
+                self.assertEqual(len(speed["diagnostics"]), 1)
 
-                # Zero min (adjust.brightness: [0, 10]): null stays None with zero warnings
-                zero = compile(f"search synth, filter\nlet x = {expr}\nnoise().adjust(brightness: x).write(o0)\nrender(o0)")
-                self.assertEqual(self._step_arg(zero, "filter.adjust", "brightness"), {"_varRef": "x", "value": None})
-                self.assertEqual(zero["diagnostics"], [])
+                zero = compile(
+                    f"search synth, filter\nlet x = {expr}\nnoise().adjust(brightness: x).write(o0)\nrender(o0)"
+                )
+                self._assert_let_value(self._step_arg(zero, "filter.adjust", "brightness"), expected["brightness"])
+                self.assertEqual(len(zero["diagnostics"]), 1)
 
-                # Unbounded (loopOffset): null stays None with zero warnings
                 unbounded = compile(f"search synth\nlet x = {expr}\nnoise(loopOffset: x).write(o0)\nrender(o0)")
-                self.assertEqual(self._step_arg(unbounded, "synth.noise", "loopOffset"), {"_varRef": "x", "value": None})
-                self.assertEqual(unbounded["diagnostics"], [])
+                self._assert_let_value(self._step_arg(unbounded, "synth.noise", "loopOffset"), expected["loopOffset"])
+                if expected["loopOffset"] == "NaN":
+                    self.assertEqual(len(unbounded["diagnostics"]), 1)
+                else:
+                    self.assertEqual(unbounded["diagnostics"], [])
 
-    def test_let_chained_neg_zero_array_and_vec_json_cloning(self):
+    def _assert_let_value(self, actual, expected):
+        self.assertEqual(actual["_varRef"], "x")
+        if expected == "NaN":
+            self.assertTrue(isinstance(actual["value"], float) and math.isnan(actual["value"]))
+        else:
+            self.assertEqual(actual["value"], expected)
+
+    def test_let_chained_neg_zero_array_and_vec_values_survive(self):
         chained = compile("search synth\nlet a = 1 / 0\nlet b = a\nnoise(scaleX: b).write(o0)\nrender(o0)")
-        self.assertEqual(self._step_arg(chained, "synth.noise", "scaleX"), {"_varRef": "b", "value": 1})
+        self.assertEqual(self._step_arg(chained, "synth.noise", "scaleX"), {"_varRef": "b", "value": 100})
         self.assertEqual(
             chained["diagnostics"][0]["message"],
-            "Argument out of range for 'scaleX' in noise() (got null, clamped to 1)",
+            "Argument out of range for 'scaleX' in noise() (got Infinity, clamped to 100)",
         )
-        self.assertEqual(chained["diagnostics"][0]["identifier"], "[Number]")
+        self.assertEqual(chained["diagnostics"][0]["identifier"], "Infinity")
 
         neg_zero_let = compile("search synth\nlet z = -0\nnoise(speed: z).write(o0)\nrender(o0)")
         val = self._step_arg(neg_zero_let, "synth.noise", "speed")
         self.assertEqual(val, {"_varRef": "z", "value": 0})
-        self.assertGreater(math.copysign(1.0, val["value"]), 0)
+        self.assertLess(math.copysign(1.0, val["value"]), 0)
         self.assertEqual(neg_zero_let["diagnostics"], [])
 
         arr_let = compile("search synth\nlet a = [1 / 0, -0]\nnoise(scaleX: a).write(o0)\nrender(o0)")
         arr = self._step_arg(arr_let, "synth.noise", "scaleX")
-        self.assertEqual(arr, [None, 0])
-        self.assertGreater(math.copysign(1.0, arr[1]), 0)
+        self.assertEqual(arr, [float("inf"), 0])
+        self.assertLess(math.copysign(1.0, arr[1]), 0)
         self.assertEqual(arr_let["diagnostics"], [])
 
         vec_let = compile("search synth\nlet v = vec2(1 / 0, -0)\nmedia(imageSize: v).write(o0)\nrender(o0)")
         vec = self._step_arg(vec_let, "synth.media", "imageSize")
-        self.assertEqual(vec, [None, 0])
-        self.assertGreater(math.copysign(1.0, vec[1]), 0)
+        self.assertEqual(vec, [float("inf"), 0])
+        self.assertLess(math.copysign(1.0, vec[1]), 0)
         self.assertEqual(vec_let["diagnostics"], [])
 
-        # Control: let-bound non-finite on boolean (null !== 0 -> True) and color (S002 [Number])
+        # Control: let-bound non-finite on boolean (Infinity !== 0 -> True) and color (S002)
         bool_let = compile("search synth\nlet x = 1 / 0\nnoise(ridges: x).write(o0)\nrender(o0)")
         self.assertIs(self._step_arg(bool_let, "synth.noise", "ridges"), True)
         self.assertEqual(bool_let["diagnostics"], [])
 
         color_let = compile("search synth\nlet x = 1 / 0\nsolid(color: x).write(o0)\nrender(o0)")
         self.assertEqual(color_let["diagnostics"][0]["code"], "S002")
-        self.assertEqual(color_let["diagnostics"][0]["identifier"], "[Number]")
+        self.assertEqual(color_let["diagnostics"][0]["identifier"], "Infinity")
 
-    def test_let_non_finite_define_promotion_normalizes_null_to_zero(self):
+    def test_let_non_finite_define_promotion_normalizes_to_json_null(self):
         import json
         from noisemaker_blender.compiler import compile_graph
 
         huge = "1" + "0" * 400
+        tokens = {
+            "1 / 0": "Infinity",
+            "-1 / 0": "-Infinity",
+            "0 / 0": "NaN",
+            huge: "Infinity",
+            f"{huge} - {huge}": "NaN",
+        }
         cases = (
             ("noise", "loopOffset", "LOOP_OFFSET"),
             ("noise", "type", "NOISE_TYPE"),
             ("shape", "loopAOffset", "LOOP_A_OFFSET"),
         )
         for effect, param, define_name in cases:
-            for expr in ("1 / 0", "-1 / 0", "0 / 0", huge, f"{huge} - {huge}"):
+            for expr, token in tokens.items():
                 with self.subTest(effect=effect, param=param, expr=expr):
                     graph = compile_graph(
                         f"search synth\nlet v = {expr}\n{effect}({param}: v).write(o0)\nrender(o0)\n"
                     )
                     render_pass = graph["passes"][0]
-                    self.assertEqual(render_pass["defines"][define_name], 0)
+                    self.assertIn(f"__{define_name}_{token}", render_pass["program"])
+                    self.assertIsNone(render_pass["defines"][define_name])
                     self.assertNotIn(param, render_pass["uniforms"])
-                    self.assertNotIn(f"__{define_name}_", render_pass["program"])
                     self.assertEqual(json.loads(json.dumps(graph, allow_nan=False)), graph)
 
             with self.subTest(effect=effect, param=param, expr="42"):
@@ -1858,7 +1902,3 @@ class NonFiniteNumericTests(unittest.TestCase):
                 self.assertEqual(render_pass["defines"][define_name], 42)
                 self.assertNotIn(param, render_pass["uniforms"])
                 self.assertIn(f"__{define_name}_42", render_pass["program"])
-
-
-if __name__ == "__main__":
-    unittest.main()

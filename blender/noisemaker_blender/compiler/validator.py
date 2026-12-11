@@ -250,18 +250,10 @@ def validate(ast):
         return cur
 
     def clone(node):
-        if isinstance(node, bool) or node is None:
-            return node
-        if isinstance(node, float):
-            if math.isnan(node) or math.isinf(node):
-                return None
-            if node == 0.0 and math.copysign(1.0, node) < 0:
-                return 0
-            return node
         if isinstance(node, list):
-            return [None if item is _UNDEF else clone(item) for item in node]
+            return [clone(item) for item in node]
         if isinstance(node, dict):
-            return {k: clone(v) for k, v in node.items() if v is not _UNDEF}
+            return {k: clone(v) for k, v in node.items()}
         return node
 
     def can_resolve_op_name(name):
