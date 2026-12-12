@@ -88,6 +88,23 @@ def _warn_uniform_once(name, ctype, value, detail="not set — value kept its sh
           % (name, ctype, detail, value))
 
 
+_SCALAR_UNIFORM_TYPES = ("FLOAT", "INT", "BOOL")
+
+
+def _unresolved_uniform_value(ctype, value):
+    """True for a value no uniform setter can take: a mapping/set (the structural stand-in
+    for a state reference or a function argument the validator could not reduce to a
+    number), or a sequence where the declaration is scalar.
+
+    The reference keeps those as live closures that nothing in the engine calls, so the
+    value is not a number there either. Converting it would raise TypeError and abort the
+    frame; both bind paths instead skip the field and keep the shader default, with the
+    one-time warning above."""
+    if isinstance(value, (dict, set)):
+        return True
+    return ctype in _SCALAR_UNIFORM_TYPES and isinstance(value, (list, tuple))
+
+
 _STATE_NODE_RE = re.compile(r"^(xyz|vel|rgba|points_trail)_node_\d+$")
 
 
@@ -440,6 +457,10 @@ class GpuBackend:
     def _set_uniform(shader, ctype, name, value):
         if value is None:
             return
+        if _unresolved_uniform_value(ctype, value):
+            _warn_uniform_once(name, ctype, value,
+                               "unsupported value — value kept its shader default")
+            return
         try:
             if ctype == "FLOAT":
                 shader.uniform_float(name, float(value))
@@ -498,7 +519,14 @@ class GpuBackend:
             # Over-128B block -> std140 UBO instead of push constants. Pack every field from
             # the merged engine+pass uniforms and bind one buffer. Hold a ref on self so the
             # GPUUniformBuf stays alive through the draw that follows this call.
-            values = {name: merged.get(rev.get(name, name)) for _, name in fields}
+            values = {}
+            for ctype, name in fields:
+                value = merged.get(rev.get(name, name))
+                if _unresolved_uniform_value(ctype, value):
+                    _warn_uniform_once(name, ctype, value,
+                                       "unsupported value — value kept its shader default")
+                    continue
+                values[name] = value
             packed = std140.pack(fields, values)
             self._live_ubo = self._update_ubo(shader, std140.INSTANCE, packed)
             shader.uniform_block(std140.INSTANCE, self._live_ubo)

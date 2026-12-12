@@ -44,9 +44,17 @@ class MockShader:
 
     def __init__(self):
         self.floats = {}
+        self.ints = {}
+        self.bools = {}
 
     def uniform_float(self, name, value):
         self.floats[name] = tuple(value)
+
+    def uniform_int(self, name, value):
+        self.ints[name] = value
+
+    def uniform_bool(self, name, value):
+        self.bools[name] = value
 
 
 class StrictShader(MockShader):
@@ -108,6 +116,29 @@ assert ("wide3", "VEC3", "truncated") in _gb._WARNED_UNIFORMS
 
 print("BACKEND CONTRACT PASS — vecN uniform values are normalized to the declared width;"
       " failed assignments warn once instead of staying silent")
+
+# A compiled parameter can hold a structural stand-in for a state reference or a function
+# argument ({"fn": ...}). The reference keeps those as live closures that nothing in the
+# engine evaluates, so no numeric value exists; int()/float() on the mapping raised
+# TypeError and aborted the whole render (noise(seed: seed)). Every bind path must skip
+# such a field with the one-time warning and keep the shader default instead.
+_gb._WARNED_UNIFORMS.clear()
+unresolved = {"fn": {"_state": "seed"}, "min": 1, "max": 100}
+backend._set_uniform(shader, "INT", "seed", unresolved)
+backend._set_uniform(shader, "FLOAT", "scale", unresolved)
+backend._set_uniform(shader, "BOOL", "wrap", unresolved)
+backend._set_uniform(shader, "VEC3", "color", unresolved)
+backend._set_uniform(shader, "INT", "octaves", [2, 3])
+assert "seed" not in shader.ints and "octaves" not in shader.ints, shader.ints
+assert "scale" not in shader.floats and "color" not in shader.floats, shader.floats
+assert "wrap" not in shader.bools, shader.bools
+for name, ctype in (("seed", "INT"), ("scale", "FLOAT"), ("wrap", "BOOL"), ("color", "VEC3")):
+    assert (name, ctype, "unsupported value") in _gb._WARNED_UNIFORMS, (name, _gb._WARNED_UNIFORMS)
+assert ("octaves", "INT", "unsupported value") in _gb._WARNED_UNIFORMS, _gb._WARNED_UNIFORMS
+backend._set_uniform(shader, "INT", "seed", unresolved)  # second failure: quiet
+assert len([key for key in _gb._WARNED_UNIFORMS if key[0] == "seed"]) == 1
+print("BACKEND CONTRACT PASS — an unresolved parameter descriptor is skipped with a one-time"
+      " warning instead of aborting the render")
 
 # Upstream f83a427e audit (STATUS 2026-09-26 sync): the reference's structured
 # ShaderDiagnostic union (GLSL info logs, WebGPU compilation info, bind-group
