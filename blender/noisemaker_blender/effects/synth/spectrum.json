@@ -5,6 +5,8 @@
   "tags": [
     "audio"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "color": {
       "type": "color",
@@ -13,21 +15,30 @@
         1,
         0
       ],
-      "uniform": "lineColor"
+      "uniform": "lineColor",
+      "ui": {
+        "control": "color"
+      }
     },
     "thickness": {
       "type": "float",
       "default": 2,
       "uniform": "lineThickness",
       "min": 0.5,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "control": "slider"
+      }
     },
     "gain": {
       "type": "float",
       "default": 1,
       "uniform": "gain",
       "min": 0.1,
-      "max": 5
+      "max": 5,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

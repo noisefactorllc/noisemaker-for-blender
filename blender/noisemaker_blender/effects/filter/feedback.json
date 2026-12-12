@@ -5,6 +5,8 @@
   "tags": [
     "sim"
   ],
+  "tiling": "none",
+  "tilingReason": "reads previous-frame feedback state (_selfTex)",
   "globals": {
     "blendMode": {
       "type": "int",
@@ -30,6 +32,30 @@
         "screen": 16,
         "softLight": 17,
         "subtract": 18
+      },
+      "displayOrder": [
+        "add",
+        "cloak",
+        "colorBurn",
+        "colorDodge",
+        "darken",
+        "difference",
+        "exclusion",
+        "glow",
+        "hardLight",
+        "lighten",
+        "mix",
+        "multiply",
+        "negation",
+        "overlay",
+        "phoenix",
+        "reflect",
+        "screen",
+        "softLight",
+        "subtract"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "mix": {
@@ -37,82 +63,128 @@
       "default": 0,
       "uniform": "mixAmt",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "scaleAmt": {
       "type": "float",
       "default": 100,
       "uniform": "scaleAmt",
       "min": 75,
-      "max": 200
+      "max": 200,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "float",
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "refractAAmt": {
       "type": "float",
       "default": 0,
       "uniform": "refractAAmt",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "refract",
+        "control": "slider"
+      }
     },
     "refractBAmt": {
       "type": "float",
       "default": 0,
       "uniform": "refractBAmt",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "refract",
+        "control": "slider"
+      }
     },
     "refractADir": {
       "type": "float",
       "default": 0,
       "uniform": "refractADir",
       "min": 0,
-      "max": 360
+      "max": 360,
+      "ui": {
+        "category": "refract",
+        "control": "slider"
+      }
     },
     "refractBDir": {
       "type": "float",
       "default": 0,
       "uniform": "refractBDir",
       "min": 0,
-      "max": 360
+      "max": 360,
+      "ui": {
+        "category": "refract",
+        "control": "slider"
+      }
     },
     "hueRotation": {
       "type": "float",
       "default": 0,
       "uniform": "hueRotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     },
     "intensity": {
       "type": "float",
       "default": 0,
       "uniform": "intensity",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     },
     "aberration": {
       "type": "float",
       "default": 0,
       "uniform": "aberration",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "lens",
+        "control": "slider"
+      }
     },
     "distortion": {
       "type": "float",
       "default": 0,
       "uniform": "distortion",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "lens",
+        "control": "slider"
+      }
     },
     "resetState": {
       "type": "boolean",
       "default": false,
-      "uniform": "resetState"
+      "uniform": "resetState",
+      "ui": {
+        "control": "button"
+      }
     }
   },
   "passes": [

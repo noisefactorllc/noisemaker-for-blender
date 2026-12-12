@@ -5,6 +5,8 @@
   "tags": [
     "geometric"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "uniformLayout": {
     "resolution": {
       "slot": 0,
@@ -132,26 +134,40 @@
         "julia": 0,
         "mandelbrot": 2,
         "newton": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "symmetry": {
       "type": "int",
       "default": 0,
-      "uniform": "symmetry"
+      "uniform": "symmetry",
+      "ui": {
+        "control": "slider"
+      }
     },
     "zoomAmt": {
       "type": "float",
       "default": 0,
       "uniform": "zoomAmt",
       "min": 0,
-      "max": 130
+      "max": 130,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "float",
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "float",
@@ -159,35 +175,54 @@
       "uniform": "speed",
       "min": 0,
       "max": 100,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "offsetX": {
       "type": "float",
       "default": 70,
       "uniform": "offsetX",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "offsetY": {
       "type": "float",
       "default": 50,
       "uniform": "offsetY",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "centerX": {
       "type": "float",
       "default": 0,
       "uniform": "centerX",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "centerY": {
       "type": "float",
       "default": 0,
       "uniform": "centerY",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "mode": {
       "type": "int",
@@ -196,6 +231,10 @@
       "choices": {
         "iter": 0,
         "z": 1
+      },
+      "ui": {
+        "category": "rendering",
+        "control": "dropdown"
       }
     },
     "iterations": {
@@ -203,7 +242,11 @@
       "default": 50,
       "uniform": "iterations",
       "min": 1,
-      "max": 50
+      "max": 50,
+      "ui": {
+        "category": "rendering",
+        "control": "slider"
+      }
     },
     "colorMode": {
       "type": "int",
@@ -213,6 +256,10 @@
         "mono": 0,
         "palette": 4,
         "hsv": 6
+      },
+      "ui": {
+        "category": "color",
+        "control": "dropdown"
       }
     },
     "palette": {
@@ -276,12 +323,19 @@
         "vibrant": 53,
         "vintage": 54,
         "vintagePhoto": 55
+      },
+      "ui": {
+        "category": "palette",
+        "control": "dropdown"
       }
     },
     "paletteMode": {
       "type": "int",
       "default": 0,
-      "uniform": "paletteMode"
+      "uniform": "paletteMode",
+      "ui": {
+        "control": false
+      }
     },
     "paletteOffset": {
       "type": "vec3",
@@ -290,7 +344,10 @@
         0.5,
         0.5
       ],
-      "uniform": "paletteOffset"
+      "uniform": "paletteOffset",
+      "ui": {
+        "control": "slider"
+      }
     },
     "paletteAmp": {
       "type": "vec3",
@@ -299,7 +356,10 @@
         0.5,
         0.5
       ],
-      "uniform": "paletteAmp"
+      "uniform": "paletteAmp",
+      "ui": {
+        "control": "slider"
+      }
     },
     "paletteFreq": {
       "type": "vec3",
@@ -308,7 +368,10 @@
         1,
         1
       ],
-      "uniform": "paletteFreq"
+      "uniform": "paletteFreq",
+      "ui": {
+        "control": "slider"
+      }
     },
     "palettePhase": {
       "type": "vec3",
@@ -317,7 +380,10 @@
         0,
         0
       ],
-      "uniform": "palettePhase"
+      "uniform": "palettePhase",
+      "ui": {
+        "control": "slider"
+      }
     },
     "cyclePalette": {
       "type": "int",
@@ -327,6 +393,10 @@
         "off": 0,
         "forward": 1,
         "backward": -1
+      },
+      "ui": {
+        "category": "palette",
+        "control": "dropdown"
       }
     },
     "rotatePalette": {
@@ -334,28 +404,44 @@
       "default": 0,
       "uniform": "rotatePalette",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "palette",
+        "control": "slider"
+      }
     },
     "repeatPalette": {
       "type": "int",
       "default": 1,
       "uniform": "repeatPalette",
       "min": 1,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "palette",
+        "control": "slider"
+      }
     },
     "hueRange": {
       "type": "float",
       "default": 100,
       "uniform": "hueRange",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     },
     "levels": {
       "type": "int",
       "default": 0,
       "uniform": "levels",
       "min": 0,
-      "max": 32
+      "max": 32,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     },
     "bgColor": {
       "type": "color",
@@ -364,21 +450,33 @@
         0,
         0
       ],
-      "uniform": "bgColor"
+      "uniform": "bgColor",
+      "ui": {
+        "category": "background",
+        "control": "color"
+      }
     },
     "bgAlpha": {
       "type": "float",
       "default": 100,
       "uniform": "bgAlpha",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "background",
+        "control": "slider"
+      }
     },
     "cutoff": {
       "type": "float",
       "default": 0,
       "uniform": "cutoff",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "background",
+        "control": "slider"
+      }
     }
   },
   "passes": [

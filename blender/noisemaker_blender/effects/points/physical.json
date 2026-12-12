@@ -5,58 +5,106 @@
   "tags": [
     "sim"
   ],
+  "tiling": "none",
+  "tilingReason": "reads and writes shared particle state buffers",
+  "cooperatingGroups": [
+    {
+      "group": "particles",
+      "role": "reader-writer",
+      "resources": {
+        "global_xyz": "read-write",
+        "global_vel": "read-write",
+        "global_rgba": "read-write"
+      }
+    }
+  ],
+  "outputXyz": "global_xyz",
+  "outputVel": "global_vel",
+  "outputRgba": "global_rgba",
   "globals": {
     "diffuseTex": {
       "type": "surface",
       "default": "none",
-      "colorModeUniform": "diffuseActive"
+      "colorModeUniform": "diffuseActive",
+      "unset": "own",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "stateSize": {
       "type": "int",
       "default": 256,
-      "uniform": "stateSize"
+      "uniform": "stateSize",
+      "ui": {
+        "control": false
+      }
     },
     "gravity": {
       "type": "float",
       "default": 0.05,
       "uniform": "gravity",
       "min": -2,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "category": "physics",
+        "control": "slider"
+      }
     },
     "wind": {
       "type": "float",
       "default": 0,
       "uniform": "wind",
       "min": -2,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "category": "physics",
+        "control": "slider"
+      }
     },
     "energy": {
       "type": "float",
       "default": 0.5,
       "uniform": "energy",
       "min": 0,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "category": "physics",
+        "control": "slider"
+      }
     },
     "drag": {
       "type": "float",
       "default": 0.15,
       "uniform": "drag",
       "min": 0,
-      "max": 0.2
+      "max": 0.2,
+      "ui": {
+        "category": "physics",
+        "control": "slider"
+      }
     },
     "deviation": {
       "type": "float",
       "default": 0.75,
       "uniform": "deviation",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "physics",
+        "control": "slider"
+      }
     },
     "wander": {
       "type": "float",
       "default": 0.25,
       "uniform": "wander",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "physics",
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -104,12 +152,10 @@
     "global_physical_base_color": {
       "width": {
         "param": "stateSize",
-        "inherit": true,
         "default": 256
       },
       "height": {
         "param": "stateSize",
-        "inherit": true,
         "default": 256
       },
       "format": "rgba8"

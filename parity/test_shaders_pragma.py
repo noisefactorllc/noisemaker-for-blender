@@ -105,6 +105,7 @@ class ShadersPragmaTests(unittest.TestCase):
 
     def test_default_bundled_pinned_releases_select_distinct_real_definitions_and_shaders(self):
         baseline_count = registry_mod.effect_count()
+        from noisemaker_blender.runtime.graph_loader import Graph
         baseline_ops = set(ops_mod.ops().keys())
 
         # Real pinned Noisemaker 1.0.351 (b631fc2c) vs 1.5.0 (084176b7):
@@ -140,7 +141,7 @@ class ShadersPragmaTests(unittest.TestCase):
             render3d_pass = next(p for p in graph["passes"] if p.get("func") == "render3d")
             self.assertEqual("analyticalGeo" in render3d_pass["inputs"], expect_analytical_geo, ver)
 
-            frag_path = os.path.join(le["shadersRoot"], "effects", "render", "render3d", "render3d.frag")
+            frag_path = os.path.join(Graph(graph).shader_effects(_BUILTIN_SHADERS_DIR), "render", "render3d", "render3d.frag")
             self.assertEqual(_sha256_file(frag_path), expected_sha, ver)
 
             # 2.x globals must never be mutated by compiling a 1.x edition.
@@ -154,6 +155,7 @@ class ShadersPragmaTests(unittest.TestCase):
         g2 = compile_graph("search synth\nnoise().write(o0)\nrender(o0)\n")
         self.assertNotIn("shaders", g2)
         self.assertNotIn("legacyEdition", g2)
+        self.assertEqual(Graph(g2).shader_effects(_BUILTIN_SHADERS_DIR), _BUILTIN_SHADERS_DIR)
         self.assertEqual(g2["passes"][0]["func"], "noise")
 
     def test_unavailable_exact_releases_and_incomplete_providers_fail_closed(self):

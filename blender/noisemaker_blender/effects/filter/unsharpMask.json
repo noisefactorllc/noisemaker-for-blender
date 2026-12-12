@@ -7,6 +7,12 @@
     "artist"
   ],
   "defaultProgram": "search filter, synth\n\nnoise(scaleX: 20, scaleY: 20, octaves: 4)\n  .unsharpMask()\n  .write(o0)",
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "radius",
+    "max": 32
+  },
+  "loopLevel": "exact",
   "globals": {
     "amount": {
       "type": "float",
@@ -14,21 +20,30 @@
       "uniform": "amount",
       "min": 0,
       "max": 500,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "radius": {
       "type": "float",
       "default": 4,
       "uniform": "radius",
       "min": 0.5,
-      "max": 50
+      "max": 50,
+      "ui": {
+        "control": "slider"
+      }
     },
     "threshold": {
       "type": "float",
       "default": 0,
       "uniform": "threshold",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

@@ -7,6 +7,9 @@
     "edges",
     "transform"
   ],
+  "tiling": "none",
+  "tilingReason": "supports whole-frame rotation, scale, offset, flip, and radial zoom blur resamples",
+  "loopLevel": "exact",
   "globals": {
     "effect": {
       "type": "int",
@@ -32,6 +35,9 @@
         "sobel": 8,
         "subpixel": 210,
         "zoomBlur": 230
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "effectAmt": {
@@ -39,35 +45,54 @@
       "default": 1,
       "uniform": "effectAmt",
       "min": 0,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "control": "slider"
+      }
     },
     "scaleAmt": {
       "type": "float",
       "default": 100,
       "uniform": "scaleAmt",
       "min": 25,
-      "max": 400
+      "max": 400,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "float",
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "offsetX": {
       "type": "float",
       "default": 0,
       "uniform": "offsetX",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "offsetY": {
       "type": "float",
       "default": 0,
       "uniform": "offsetY",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "flip": {
       "type": "int",
@@ -88,6 +113,10 @@
         "lrDu": 16,
         "rlUd": 17,
         "rlDu": 18
+      },
+      "ui": {
+        "category": "transform",
+        "control": "dropdown"
       }
     },
     "intensity": {
@@ -95,14 +124,22 @@
       "default": 0,
       "uniform": "intensity",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "adjustments",
+        "control": "slider"
+      }
     },
     "saturation": {
       "type": "float",
       "default": 0,
       "uniform": "saturation",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "adjustments",
+        "control": "slider"
+      }
     }
   },
   "passes": [

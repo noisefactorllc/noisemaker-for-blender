@@ -5,6 +5,8 @@
   "tags": [
     "noise"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "uniformLayout": {
     "resolution": {
       "slot": 0,
@@ -50,9 +52,13 @@
       "slot": 3,
       "components": "y"
     },
-    "colorMode": {
+    "hueRotation": {
       "slot": 3,
       "components": "z"
+    },
+    "hueRange": {
+      "slot": 3,
+      "components": "w"
     },
     "tileOffset": {
       "slot": 4,
@@ -78,6 +84,20 @@
         "bSpline4x4": 6,
         "simplex": 10,
         "sine": 11
+      },
+      "displayOrder": [
+        "constant",
+        "linear",
+        "hermite",
+        "catmullRom3x3",
+        "catmullRom4x4",
+        "bSpline3x3",
+        "bSpline4x4",
+        "simplex",
+        "sine"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "octaves": {
@@ -85,38 +105,58 @@
       "default": 2,
       "uniform": "octaves",
       "min": 1,
-      "max": 8
+      "max": 8,
+      "ui": {
+        "control": "slider"
+      }
     },
     "scaleX": {
       "type": "float",
       "default": 75,
       "uniform": "scaleX",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "scaleY": {
       "type": "float",
       "default": 75,
       "uniform": "scaleY",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "transform",
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "wrap": {
       "type": "boolean",
       "default": true,
-      "uniform": "wrap"
+      "uniform": "wrap",
+      "ui": {
+        "control": "checkbox"
+      }
     },
     "ridges": {
       "type": "boolean",
       "default": false,
-      "uniform": "ridges"
+      "uniform": "ridges",
+      "ui": {
+        "control": "checkbox"
+      }
     },
     "loopOffset": {
       "type": "int",
@@ -143,6 +183,32 @@
         "noise": 300,
         "rings": 400,
         "sine": 410
+      },
+      "displayOrder": [
+        "Shapes:",
+        "circle",
+        "triangle",
+        "diamond",
+        "square",
+        "pentagon",
+        "hexagon",
+        "heptagon",
+        "octagon",
+        "nonagon",
+        "decagon",
+        "hendecagon",
+        "dodecagon",
+        "Directional:",
+        "horizontalScan",
+        "verticalScan",
+        "Misc:",
+        "noise",
+        "rings",
+        "sine"
+      ],
+      "ui": {
+        "category": "animation",
+        "control": "dropdown"
       }
     },
     "loopScale": {
@@ -150,7 +216,11 @@
       "default": 75,
       "uniform": "loopScale",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -158,15 +228,45 @@
       "uniform": "speed",
       "min": -100,
       "max": 100,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     },
     "colorMode": {
       "type": "int",
       "default": 1,
-      "uniform": "colorMode",
+      "define": "COLOR_MODE",
       "choices": {
         "mono": 0,
-        "rgb": 1
+        "rgb": 1,
+        "srgb": 2,
+        "oklab": 3,
+        "hsv": 4
+      },
+      "ui": {
+        "control": "dropdown"
+      }
+    },
+    "hueRotation": {
+      "type": "float",
+      "default": 179,
+      "uniform": "hueRotation",
+      "min": 0,
+      "max": 360,
+      "ui": {
+        "control": "slider"
+      }
+    },
+    "hueRange": {
+      "type": "float",
+      "default": 25,
+      "uniform": "hueRange",
+      "min": 0,
+      "max": 100,
+      "ui": {
+        "control": "slider"
       }
     }
   },

@@ -19,7 +19,7 @@ id lands in is parity-critical (the C#/Unity, three.js, etc. ports must agree on
   * outputs are *defined* (allocated) at their pass index, reusing the first free
     slot whose last user finished in a *strictly earlier* pass (``availableAfter
     < i``), else minting a fresh ``phys_<count++>``;
-  * inputs are *released* at the pass index that is the END of their lifetime,
+  * inputs and outputs are *released* at the pass index that is the END of their lifetime,
     becoming available *after* that pass.
 
 ``freeList`` is a plain list used as the reference's array of
@@ -39,21 +39,33 @@ import re
 _NODE_OUTPUT = re.compile(r"node_[0-9]+_out")
 
 
+def _textures(pass_, *fields):
+    if not isinstance(pass_, dict):
+        return
+    for key in fields:
+        bindings = pass_.get(key)
+        if isinstance(bindings, dict):
+            yield from (t for t in bindings.values() if isinstance(t, str) and t)
+
+
+def _outputs(pass_):
+    return _textures(pass_, "outputs", "storageTextures")
+
+
 def _build_input_aliases(passes):
-    written = {tex for pass_ in passes for tex in (pass_.get("outputs") or {}).values()
-               if isinstance(tex, str)}
+    written = {tex for pass_ in passes for tex in _outputs(pass_)}
     aliases = {}
     for index, pass_ in enumerate(passes):
-        node = pass_.get("nodeId")
+        node = pass_.get("nodeId") if isinstance(pass_, dict) else None
         if not node:
             continue
         names = (f"{node}_inputTex", f"{node}_inputColor")
-        for tex in (pass_.get("inputs") or {}).values():
+        for tex in _textures(pass_, "inputs"):
             if tex not in names or tex in written or tex in aliases:
                 continue
             # The unresolved color input reads the nearest earlier node output.
             for previous in range(index - 1, -1, -1):
-                output = next((out for out in (passes[previous].get("outputs") or {}).values()
+                output = next((out for out in _outputs(passes[previous])
                                if isinstance(out, str) and out != f"{node}_out" and _NODE_OUTPUT.fullmatch(out)), None)
                 if output is not None:
                     aliases[tex] = output
@@ -90,16 +102,10 @@ def analyze_liveness(passes, *, _aliases=None):
             entry["end"] = max(entry["end"], index)
 
     for index, pass_ in enumerate(passes):
-        # Inputs are read at this index.
-        inputs = pass_.get("inputs")
-        if inputs:
-            for tex in inputs.values():
-                touch(aliases.get(tex, tex), index)
-        # Outputs are written at this index.
-        outputs = pass_.get("outputs")
-        if outputs:
-            for tex in outputs.values():
-                touch(tex, index)
+        for tex in _textures(pass_, "inputs"):
+            touch(aliases.get(tex, tex), index)
+        for tex in _outputs(pass_):
+            touch(tex, index)
 
     return lifetime
 
@@ -127,47 +133,37 @@ def allocate_resources(passes):
     # Simulate the timeline pass by pass.
     for i, pass_ in enumerate(passes):
         # 1. Allocate Outputs (Definitions).
-        outputs = pass_.get("outputs")
-        if outputs:
-            for tex_id in outputs.values():
-                if tex_id.startswith("global_"):
-                    continue  # Globals are pre-allocated.
-                if tex_id in allocations:
-                    continue
+        outputs = list(_outputs(pass_))
+        for tex_id in outputs:
+            if tex_id.startswith("global_"):
+                continue  # Globals are pre-allocated.
+            if tex_id in allocations:
+                continue
 
-                # Find the first free slot released in a strictly earlier pass.
-                # We are currently AT step i, so anything that finished BEFORE i
-                # (availableAfter < i) may be reused.
-                free_idx = -1
-                for idx, item in enumerate(free_list):
-                    if item["availableAfter"] < i:
-                        free_idx = idx
-                        break
+            # Find the first free slot released in a strictly earlier pass.
+            # We are currently AT step i, so anything that finished BEFORE i
+            # (availableAfter < i) may be reused.
+            free_idx = -1
+            for idx, item in enumerate(free_list):
+                if item["availableAfter"] < i:
+                    free_idx = idx
+                    break
 
-                if free_idx != -1:
-                    # Reuse.
-                    item = free_list.pop(free_idx)
-                    allocations[tex_id] = item["id"]
-                else:
-                    # Allocate new.
-                    phys_id = "phys_%d" % physical_count
-                    physical_count += 1
-                    allocations[tex_id] = phys_id
+            if free_idx != -1:
+                # Reuse.
+                item = free_list.pop(free_idx)
+                allocations[tex_id] = item["id"]
+            else:
+                # Allocate new.
+                phys_id = "phys_%d" % physical_count
+                physical_count += 1
+                allocations[tex_id] = phys_id
 
-        # 2. Release Inputs (Last Uses). A pass may read one texture under
-        # several names (lighting's inputTex and heightMap); release it once,
-        # or its slot is handed to two textures that are live together.
-        inputs = pass_.get("inputs")
-        if inputs:
-            for tex_id in dict.fromkeys(aliases.get(tex, tex) for tex in inputs.values()):
-                if tex_id.startswith("global_"):
-                    continue
-                entry = lifetime.get(tex_id)
-                # If this pass is the END of the texture's life, release it.
-                if entry and entry["end"] == i:
-                    phys_id = allocations.get(tex_id)
-                    if phys_id:
-                        # Becomes available AFTER this pass is done.
-                        free_list.append({"id": phys_id, "availableAfter": i})
+        # Release every final use once, including outputs with no later reader.
+        touched = dict.fromkeys(aliases.get(t, t) for t in _textures(pass_, "inputs"))
+        touched.update(dict.fromkeys(outputs))
+        for tex_id in touched:
+            if tex_id in allocations and lifetime[tex_id]["end"] == i:
+                free_list.append({"id": allocations[tex_id], "availableAfter": i})
 
     return allocations

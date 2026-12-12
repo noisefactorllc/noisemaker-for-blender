@@ -6,6 +6,8 @@
     "color",
     "util"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "channel": {
       "type": "member",

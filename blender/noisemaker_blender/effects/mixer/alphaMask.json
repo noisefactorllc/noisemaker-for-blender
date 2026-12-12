@@ -5,27 +5,48 @@
   "tags": [
     "blend"
   ],
-  "defaultProgram": "search mixer, synth\n\npolygon(smooth: 0, bgAlpha: 0)\n  .write(o0)\n\n noise(scaleX: 100, scaleY: 100)\n  .alphaMask(tex: read(o0))\n  .write(o1)\n",
+  "paramAliases": {
+    "tex": "blendTex"
+  },
+  "defaultProgram": "search mixer, synth\n\npolygon(smooth: 0, bgAlpha: 0)\n  .write(o0)\n\n noise(scaleX: 100, scaleY: 100)\n  .alphaMask(blendTex: read(o0))\n  .write(o1)\n",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "blendTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "baseTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "mix": {
       "type": "float",
       "default": 0,
       "uniform": "mixAmt",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "maskMode": {
       "type": "boolean",
       "default": false,
-      "uniform": "maskMode"
+      "uniform": "maskMode",
+      "ui": {
+        "control": "checkbox"
+      }
     }
   },
   "passes": [
@@ -34,7 +55,7 @@
       "program": "alphaMask",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex",
+        "tex": "blendTex",
         "baseTex": "baseTex"
       },
       "outputs": {

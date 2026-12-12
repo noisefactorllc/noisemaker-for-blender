@@ -7,16 +7,40 @@
     "sim"
   ],
   "defaultProgram": "search points, synth, render\n\nperlin()\n  .pointsEmit(stateSize: 512)\n  .buddhabrot()\n  .pointsRender(intensity: 99)\n  .write(o0)\n\nrender(o0)",
+  "tiling": "none",
+  "tilingReason": "reads and writes shared particle state buffers",
+  "cooperatingGroups": [
+    {
+      "group": "particles",
+      "role": "reader-writer",
+      "resources": {
+        "global_xyz": "read-write",
+        "global_vel": "read-write",
+        "global_rgba": "read-write"
+      }
+    }
+  ],
+  "outputXyz": "global_xyz",
+  "outputVel": "global_vel",
+  "outputRgba": "global_rgba",
   "globals": {
     "diffuseTex": {
       "type": "surface",
       "default": "none",
-      "colorModeUniform": "diffuseActive"
+      "colorModeUniform": "diffuseActive",
+      "unset": "own",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "stateSize": {
       "type": "int",
-      "default": 512,
-      "uniform": "stateSize"
+      "default": 256,
+      "uniform": "stateSize",
+      "ui": {
+        "control": false
+      }
     },
     "mode": {
       "type": "int",
@@ -25,6 +49,10 @@
       "choices": {
         "anti": 1,
         "standard": 0
+      },
+      "ui": {
+        "category": "fractal",
+        "control": "dropdown"
       }
     },
     "maxIter": {
@@ -32,35 +60,55 @@
       "default": 200,
       "uniform": "maxIter",
       "min": 20,
-      "max": 2000
+      "max": 2000,
+      "ui": {
+        "category": "fractal",
+        "control": "slider"
+      }
     },
     "minIter": {
       "type": "int",
       "default": 1,
       "uniform": "minIter",
       "min": 1,
-      "max": 1000
+      "max": 1000,
+      "ui": {
+        "category": "fractal",
+        "control": "slider"
+      }
     },
     "centerX": {
       "type": "float",
       "default": -0.5,
       "uniform": "centerX",
       "min": -3,
-      "max": 3
+      "max": 3,
+      "ui": {
+        "category": "navigation",
+        "control": "slider"
+      }
     },
     "centerY": {
       "type": "float",
       "default": 0,
       "uniform": "centerY",
       "min": -3,
-      "max": 3
+      "max": 3,
+      "ui": {
+        "category": "navigation",
+        "control": "slider"
+      }
     },
     "zoom": {
       "type": "float",
       "default": 1,
       "uniform": "zoom",
       "min": 0.1,
-      "max": 5
+      "max": 5,
+      "ui": {
+        "category": "navigation",
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -116,29 +164,27 @@
     }
   ],
   "textures": {
-    "global_zState": {
-      "width": {
-        "param": "stateSize",
-        "paramDefault": 512
-      },
-      "height": {
-        "param": "stateSize",
-        "paramDefault": 512
-      },
-      "format": "rgba32float"
-    },
     "global_buddhabrot_base_color": {
       "width": {
         "param": "stateSize",
-        "inherit": true,
         "default": 256
       },
       "height": {
         "param": "stateSize",
-        "inherit": true,
         "default": 256
       },
       "format": "rgba8"
+    },
+    "global_zState": {
+      "width": {
+        "param": "stateSize",
+        "default": 256
+      },
+      "height": {
+        "param": "stateSize",
+        "default": 256
+      },
+      "format": "rgba32float"
     }
   }
 }

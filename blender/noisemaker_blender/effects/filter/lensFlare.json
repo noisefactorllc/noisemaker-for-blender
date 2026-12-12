@@ -6,27 +6,38 @@
     "lens",
     "artist"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "brightness": {
       "type": "float",
       "default": 100,
       "uniform": "brightness",
       "min": 10,
-      "max": 300
+      "max": 300,
+      "ui": {
+        "control": "slider"
+      }
     },
     "centerX": {
       "type": "float",
       "default": 0.35,
       "uniform": "centerX",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "centerY": {
       "type": "float",
       "default": 0.35,
       "uniform": "centerY",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "lensType": {
       "type": "int",
@@ -37,6 +48,9 @@
         "prime35": 1,
         "prime105": 2,
         "moviePrime": 3
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "tint": {
@@ -46,7 +60,10 @@
         0.95,
         0.85
       ],
-      "uniform": "tint"
+      "uniform": "tint",
+      "ui": {
+        "control": "color"
+      }
     }
   },
   "passes": [

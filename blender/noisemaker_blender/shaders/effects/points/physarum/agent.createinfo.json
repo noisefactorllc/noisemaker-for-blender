@@ -61,12 +61,12 @@
     [
       4,
       "FLOAT_2D",
-      "inputTex"
+      "heightTex"
     ],
     [
       5,
       "FLOAT_2D",
-      "heightTex"
+      "inputTex"
     ],
     [
       6,
@@ -102,9 +102,9 @@
     ]
   ],
   "uniformAliases": {},
-  "std140Bytes": 32,
+  "std140Bytes": 48,
   "ubo": false,
   "notes": [
-    "MRT (3) \u2014 staged"
+    "MRT (4) — staged"
   ]
 }

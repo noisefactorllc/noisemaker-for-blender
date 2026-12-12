@@ -61,7 +61,7 @@
     ]
   ],
   "uniformAliases": {},
-  "std140Bytes": 52,
+  "std140Bytes": 48,
   "ubo": false,
   "notes": []
 }

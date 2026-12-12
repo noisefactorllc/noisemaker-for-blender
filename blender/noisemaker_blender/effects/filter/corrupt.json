@@ -6,6 +6,8 @@
     "distort",
     "glitch"
   ],
+  "tiling": "none",
+  "tilingReason": "shifts and sorts horizontal byte-stream bands by resolution-proportional UV offsets",
   "uniformLayout": {
     "time": {
       "slot": 0,
@@ -70,56 +72,80 @@
       "default": 50,
       "uniform": "intensity",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "bandHeight": {
       "type": "float",
       "default": 10,
       "uniform": "bandHeight",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "sort": {
       "type": "float",
       "default": 50,
       "uniform": "sort",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "shift": {
       "type": "float",
       "default": 50,
       "uniform": "shift",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "channelShift": {
       "type": "float",
       "default": 0,
       "uniform": "channelShift",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "melt": {
       "type": "float",
       "default": 0,
       "uniform": "melt",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "scatter": {
       "type": "float",
       "default": 0,
       "uniform": "scatter",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "bits": {
       "type": "float",
       "default": 0,
       "uniform": "bits",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -127,14 +153,20 @@
       "uniform": "speed",
       "min": 0,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

@@ -1,18 +1,24 @@
 {
   "name": "Kaleido",
-  "namespace": "classicNoisedeck",
+  "namespace": "filter",
   "func": "kaleido",
   "tags": [
     "geometric",
     "transform"
   ],
+  "tiling": "none",
+  "tilingReason": "folds input coordinates radially across the full frame",
+  "loopLevel": "exact",
   "globals": {
     "sides": {
       "type": "int",
       "default": 8,
       "uniform": "kaleido",
       "min": 2,
-      "max": 32
+      "max": 32,
+      "ui": {
+        "control": "slider"
+      }
     },
     "metric": {
       "type": "int",
@@ -25,6 +31,9 @@
         "octagon": 3,
         "square": 4,
         "triangle": 5
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "loopOffset": {
@@ -61,6 +70,41 @@
         "Misc:": null,
         "rings": 400,
         "sine": 410
+      },
+      "displayOrder": [
+        "Shapes:",
+        "circle",
+        "triangle",
+        "diamond",
+        "square",
+        "pentagon",
+        "hexagon",
+        "heptagon",
+        "octagon",
+        "nonagon",
+        "decagon",
+        "hendecagon",
+        "dodecagon",
+        "Directional:",
+        "horizontalScan",
+        "verticalScan",
+        "Noise:",
+        "noiseConstant",
+        "noiseLinear",
+        "noiseHermite",
+        "noiseCatmullRom3x3",
+        "noiseCatmullRom4x4",
+        "noiseBSpline3x3",
+        "noiseBSpline4x4",
+        "noiseSimplex",
+        "noiseSine",
+        "Misc:",
+        "rings",
+        "sine"
+      ],
+      "ui": {
+        "category": "animation",
+        "control": "dropdown"
       }
     },
     "loopScale": {
@@ -68,7 +112,11 @@
       "default": 1,
       "uniform": "loopScale",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "float",
@@ -76,19 +124,31 @@
       "uniform": "speed",
       "min": -100,
       "max": 100,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     },
     "wrap": {
       "type": "boolean",
       "default": true,
-      "uniform": "wrap"
+      "uniform": "wrap",
+      "ui": {
+        "category": "animation",
+        "control": "checkbox"
+      }
     },
     "direction": {
       "type": "int",
@@ -98,6 +158,10 @@
         "clockwise": 1,
         "counterclock": 0,
         "none": 2
+      },
+      "ui": {
+        "category": "animation",
+        "control": "dropdown"
       }
     },
     "kernel": {
@@ -117,6 +181,24 @@
         "shadow": 6,
         "sharpen": 7,
         "sobel": 8
+      },
+      "displayOrder": [
+        "none",
+        "blur",
+        "derivatives",
+        "derivDivide",
+        "edge",
+        "emboss",
+        "outline",
+        "pixels",
+        "posterize",
+        "shadow",
+        "sharpen",
+        "sobel"
+      ],
+      "ui": {
+        "category": "effect",
+        "control": "dropdown"
       }
     },
     "effectWidth": {
@@ -124,7 +206,11 @@
       "default": 0,
       "uniform": "effectWidth",
       "min": 0,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "effect",
+        "control": "slider"
+      }
     }
   },
   "passes": [

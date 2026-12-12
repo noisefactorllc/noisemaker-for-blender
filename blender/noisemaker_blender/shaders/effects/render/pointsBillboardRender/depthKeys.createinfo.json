@@ -1,16 +1,16 @@
 {
   "pushConstants": [
     [
-      "FLOAT",
-      "rotateX"
+      "VEC3",
+      "rotation"
     ],
     [
-      "FLOAT",
-      "rotateY"
+      "VEC3",
+      "translation"
     ],
     [
-      "FLOAT",
-      "posZ"
+      "MAT4",
+      "viewMatrix"
     ]
   ],
   "samplers": [
@@ -28,7 +28,7 @@
     ]
   ],
   "uniformAliases": {},
-  "std140Bytes": 16,
+  "std140Bytes": 96,
   "ubo": false,
   "notes": []
 }

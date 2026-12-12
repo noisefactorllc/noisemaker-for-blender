@@ -6,7 +6,13 @@
     "3d",
     "sim"
   ],
+  "paramAliases": {
+    "source": "seedVol",
+    "geoSource": "seedGeo"
+  },
   "defaultProgram": "search synth3d, filter3d, render\n\ncellularAutomata3d(ruleIndex: diamoeba)\n.render3d()\n.write(o0)",
+  "tiling": "none",
+  "tilingReason": "reads previous-frame 3D cellular automata state (global_ca_state)",
   "outputTex3d": "global_ca_state",
   "outputGeo": "geoBuffer",
   "globals": {
@@ -19,6 +25,9 @@
         "x32": 32,
         "x64": 64,
         "x128": 128
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "seed": {
@@ -26,7 +35,10 @@
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": false
+      }
     },
     "ruleIndex": {
       "type": "int",
@@ -44,6 +56,23 @@
         "pyroclastic": 8,
         "slowDecay": 9,
         "spikeyGrowth": 10
+      },
+      "displayOrder": [
+        "amoeba",
+        "builder1",
+        "builder2",
+        "clouds",
+        "crystalGrowth",
+        "diamoeba",
+        "pyroclastic",
+        "rule445M",
+        "rule678",
+        "slowDecay",
+        "spikeyGrowth"
+      ],
+      "ui": {
+        "category": "rules",
+        "control": "dropdown"
       }
     },
     "neighborMode": {
@@ -53,6 +82,10 @@
       "choices": {
         "moore": 0,
         "vonNeumann": 1
+      },
+      "ui": {
+        "category": "rules",
+        "control": "dropdown"
       }
     },
     "speed": {
@@ -61,14 +94,20 @@
       "uniform": "speed",
       "min": 0,
       "max": 10,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "density": {
       "type": "float",
       "default": 50,
       "uniform": "density",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "colorMode": {
       "type": "int",
@@ -77,27 +116,47 @@
       "choices": {
         "mono": 0,
         "age": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "resetState": {
       "type": "boolean",
       "default": false,
-      "uniform": "resetState"
+      "uniform": "resetState",
+      "ui": {
+        "control": "button"
+      }
     },
-    "source": {
+    "seedVol": {
       "type": "volume",
-      "default": "vol0"
+      "default": "vol0",
+      "unset": "named",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
-    "geoSource": {
+    "seedGeo": {
       "type": "geometry",
-      "default": "geo0"
+      "default": "geo0",
+      "unset": "named",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "weight": {
       "type": "float",
       "default": 0,
       "uniform": "weight",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "input",
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -106,7 +165,7 @@
       "program": "simulate",
       "inputs": {
         "stateTex": "global_ca_state",
-        "seedTex": "source"
+        "seedTex": "seedVol"
       },
       "outputs": {
         "color": "global_ca_state"

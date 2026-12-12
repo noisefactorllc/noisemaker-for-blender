@@ -6,6 +6,11 @@
     "color",
     "pixel"
   ],
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "matrixScale",
+    "renderScale": true
+  },
   "globals": {
     "type": {
       "type": "int",
@@ -20,6 +25,9 @@
         "crosshatch": 5,
         "noise": 6,
         "errorDiffusion": 7
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "matrixScale": {
@@ -27,14 +35,20 @@
       "default": 2,
       "uniform": "matrixScale",
       "min": 1,
-      "max": 8
+      "max": 8,
+      "ui": {
+        "control": "slider"
+      }
     },
     "threshold": {
       "type": "float",
       "default": 0,
       "uniform": "threshold",
       "min": -0.5,
-      "max": 0.5
+      "max": 0.5,
+      "ui": {
+        "control": "slider"
+      }
     },
     "palette": {
       "type": "int",
@@ -51,6 +65,21 @@
         "zxSpectrum": 7,
         "appleII": 8,
         "ega": 9
+      },
+      "displayOrder": [
+        "input",
+        "amberMonitor",
+        "appleII",
+        "cgaPalette1",
+        "commodore64",
+        "dotMatrixGreen",
+        "ega",
+        "monochrome",
+        "pico8",
+        "zxSpectrum"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "levels": {
@@ -58,14 +87,20 @@
       "default": 4,
       "uniform": "levels",
       "min": 2,
-      "max": 16
+      "max": 16,
+      "ui": {
+        "control": "slider"
+      }
     },
     "mix": {
       "type": "float",
       "default": 1,
       "uniform": "mixAmount",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

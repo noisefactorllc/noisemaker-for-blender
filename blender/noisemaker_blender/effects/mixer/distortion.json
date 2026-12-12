@@ -6,11 +6,22 @@
     "blend",
     "distort"
   ],
-  "defaultProgram": "search mixer, synth\n\ncell()\n.write(o0)\n\nnoise(ridges: true)\n.distortion(tex: read(o0))\n.write(o1)",
+  "paramAliases": {
+    "tex": "displacementTex"
+  },
+  "defaultProgram": "search mixer, synth\n\ncell()\n.write(o0)\n\nnoise(ridges: true)\n.distortion(displacementTex: read(o0))\n.write(o1)",
+  "tiling": "none",
+  "tilingReason": "default refract mode displaces UV coordinates by normal.xy * intensity * 0.0125 (up to 0.625 of the full frame) and wraps across full-frame edges (distortion.glsl:127-128)",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "displacementTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "mapSource": {
       "type": "int",
@@ -19,6 +30,9 @@
       "choices": {
         "sourceA": 0,
         "sourceB": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "mode": {
@@ -29,6 +43,9 @@
         "displace": 0,
         "refract": 1,
         "reflect": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "intensity": {
@@ -36,7 +53,10 @@
       "default": 50,
       "uniform": "intensity",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "wrap": {
       "type": "int",
@@ -46,6 +66,9 @@
         "clamp": 2,
         "mirror": 0,
         "repeat": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "smoothing": {
@@ -53,19 +76,28 @@
       "default": 1,
       "uniform": "smoothing",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "aberration": {
       "type": "float",
       "default": 0,
       "uniform": "aberration",
       "min": 0,
-      "max": 25
+      "max": 25,
+      "ui": {
+        "control": "slider"
+      }
     },
     "antialias": {
       "type": "boolean",
       "default": false,
-      "uniform": "antialias"
+      "uniform": "antialias",
+      "ui": {
+        "control": "checkbox"
+      }
     }
   },
   "passes": [
@@ -74,7 +106,7 @@
       "program": "distortion",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "displacementTex"
       },
       "outputs": {
         "fragColor": "outputTex"

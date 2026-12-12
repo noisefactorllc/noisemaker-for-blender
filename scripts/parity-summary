@@ -54,6 +54,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "blender"))
 sys.path.insert(0, str(ROOT / "blender" / "harness"))
 import pngread  # noqa: E402
 import fixture_inputs  # noqa: E402
@@ -307,6 +308,8 @@ def golden_state(gold, gold_dir, pin, protocol, dsl_path, declared=None):
         return "stale"
     if not is_authority_renderer(entry.get("renderer"), declared or declared_renderer()):
         return "wrong-renderer"
+    if entry.get("harness_sha256") != sha256(ROOT / "parity/golden-cdp.mjs"):
+        return "stale"
     if entry.get("protocol") != protocol:
         return "stale"
     try:
@@ -326,14 +329,92 @@ def recorded_renderer(gold, gold_dir):
     return (pv.get("files", {}).get(gold.name[:-len(".golden.png")]) or {}).get("renderer")
 
 
-def render_candidate(name, dsl, out_png, protocol, timeout):
+LEGACY_REVISION = "084176b716a1bc779f24de79069f3e76b86277c1"
+LEGACY_SHA256 = "4c78b5c787156406a27bb57efb6409a7ea4a5a4eef2c779747722d1603f56a2d"
+
+
+def route_inputs(directory):
+    """Derive port and reference programs from the same pinned migration."""
+    root = os.environ["NM_REFERENCE_ROOT"]
+    revision = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
+    if revision != pinned_revision():
+        raise ValueError("reference revision does not match parity/reference-revision")
+    subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD", "--", "shaders", "share/meshes", "demo"],
+                   check=True)
+    subprocess.run(["node", str(ROOT / "tools/fixture-routing.mjs"), "native",
+                    str(ROOT / "parity/programs"), str(directory)], check=True, timeout=120)
+    routes = json.loads((directory / "routes.json").read_text())
+    coverage = json.loads((directory / "coverage.json").read_text())
+    if set(routes) != set(manifest_cases()) or set(routes) & set(coverage):
+        raise ValueError("fixture routes differ from the manifest")
+    for name, fixture in coverage.items():
+        if fixture["bindings"]:
+            fixture_inputs.validate_bindings(fixture["bindings"])
+        routes[name] = {**fixture, "lane": "coverage"}
+    for name, record in routes.items():
+        if sha256(directory / (name + ".dsl")) != record["inputSha256"]:
+            raise ValueError("routed DSL mismatch for " + name)
+        if record["lane"] == "legacy":
+            record.update(version="1.5.0", revision=LEGACY_REVISION, archiveSha256=LEGACY_SHA256)
+        else:
+            record["revision"] = revision
+    return routes
+
+
+def extract_legacy(directory):
+    """Verify the published v1.5.0 source archive and bundled edition before rendering."""
+    import tarfile
+    archive = os.environ.get("NM_LEGACY_ARCHIVE")
+    if not archive:
+        archive = directory / "v1.5.0.tar.gz"
+        url = "https://codeload.github.com/noisefactorllc/noisemaker/tar.gz/refs/tags/v1.5.0"
+        subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location", "--max-time", "90",
+                        "--output", str(archive), url], check=True, timeout=100)
+    if sha256(Path(archive)) != LEGACY_SHA256:
+        raise ValueError("NM_LEGACY_ARCHIVE must be the pinned v1.5.0 source tarball")
+    manifest = json.loads((ROOT / "blender/noisemaker_blender/legacy_shaders/manifest.json").read_text())
+    if (manifest["lines"]["1"] != "1.5.0" or
+            manifest["releases"]["1.5.0"]["noisemakerRevision"] != LEGACY_REVISION):
+        raise ValueError("legacy shader edition differs from the reference")
+    with tarfile.open(archive, "r:gz") as tar:
+        if tar.pax_headers.get("comment") != LEGACY_REVISION:
+            raise ValueError("legacy release archive revision mismatch")
+        if any(not (item.isfile() or item.isdir()) for item in tar):
+            raise ValueError("invalid entry in legacy release")
+        tar.extractall(directory, filter="data")
+    return directory / "noisemaker-1.5.0"
+
+
+def informative(path):
+    pixels, _ = load_rgba(path)
+    return (any(pixels[3::4]) and
+            any(pixels[i:i + 3] != pixels[:3] for i in range(4, len(pixels), 4)))
+
+
+def effect_ids(dsl):
+    from noisemaker_blender.compiler import compile as compile_dsl
+
+    def walk(value):
+        if isinstance(value, list):
+            for item in value:
+                yield from walk(item)
+        elif isinstance(value, dict):
+            if isinstance(value.get("op"), str) and "." in value["op"]:
+                yield value["op"].replace(".", "/")
+            for item in value.values():
+                yield from walk(item)
+
+    program = compile_dsl(dsl.read_text())
+    return sorted(set(walk(program["plans"])))
+
+
+def render_candidate(name, dsl, out_png, protocol, timeout, bindings):
     jobs = json.dumps([{"dsl": str(dsl), "out": str(out_png)}])
     width, height = protocol_dimensions(protocol)
     env = dict(os.environ, NM_JOBS=jobs, NM_SIZE=str(width), NM_WIDTH=str(width), NM_HEIGHT=str(height),
                NM_TIME=str(protocol["time"]), NM_FRAMES=str(protocol["frames"]),
                NM_TIMESTEP=str(protocol["timestep"]),
-               NM_INPUT_BINDINGS=json.dumps(fixture_inputs.load(INPUT_FIXTURES)[name]
-                                            if "inputs_sha256" in protocol else {}))
+               NM_INPUT_BINDINGS=json.dumps(bindings))
     blender = os.environ.get("NM_BLENDER", "blender")
     try:
         proc = subprocess.run([blender, "--factory-startup", "--python", str(ROOT / "blender" / "harness" / "render_all.py")],
@@ -393,26 +474,21 @@ def work_profile_dir():
     return Path(tempfile.gettempdir()) / "nm-parity-summary-chrome"
 
 
-def generate_goldens(missing, gold_dir, ref_root, timeout, protocol):
+def generate_goldens(missing, gold_dir, ref_root, timeout, protocol, inputs, legacy):
     node = shutil.which("node")
     chrome = os.environ.get("NM_CHROME", "chromium")
     serve_port = os.environ.get("NM_SERVE_PORT", "8777")
     cdp_port = os.environ.get("NM_CDP_PORT", "9222")
     if not node or not shutil.which(chrome):
         return "node or chromium not available"
-    pairs = [f"{n}={ROOT / 'parity' / 'programs' / f'{n}.dsl'}" for n in missing]
-    try:
-        ref_rev = subprocess.run(["git", "-C", str(ref_root), "rev-parse", "HEAD"],
-                                 capture_output=True, text=True, timeout=30).stdout.strip() or None
-    except Exception:
-        ref_rev = None
-    pin = pinned_revision()
-    if ref_rev != pin:
-        return "NM_REFERENCE_ROOT is at %s, not the pinned revision %s" % (ref_rev, pin)
+    directory = ROOT / "parity/programs" if legacy else inputs
+    pairs = [f"{n}={directory / f'{n}.dsl'}" for n in missing]
+    ref_rev = LEGACY_REVISION if legacy else pinned_revision()
     procs = ensure_golden_infra(ref_root, serve_port, cdp_port, chrome)
     try:
         width, height = protocol_dimensions(protocol)
         env = dict(os.environ, NM_GOLDEN_OUT=str(gold_dir), NM_CDP_PORT=str(cdp_port),
+                   NM_REFERENCE_ROOT=str(ref_root), NM_COVERAGE_PATH=str(inputs / "coverage.json"),
                    NM_SERVE_PORT=serve_port, NM_GOLDEN_REF_REV=ref_rev or "",
                    NM_GOLDEN_SIZE=str(width), NM_GOLDEN_WIDTH=str(width), NM_GOLDEN_HEIGHT=str(height),
                    NM_GOLDEN_TIME=str(protocol["time"]), NM_GOLDEN_FRAMES=str(protocol["frames"]),
@@ -428,6 +504,7 @@ def generate_goldens(missing, gold_dir, ref_root, timeout, protocol):
     finally:
         for p in procs:
             p.terminate()
+            p.wait(timeout=15)
     return None
 
 
@@ -447,9 +524,24 @@ def main():
     cand_dir.mkdir(parents=True, exist_ok=True)
     skip = {s.strip() for s in os.environ.get("NM_SKIP", "").split(",") if s.strip()}
 
-    expected = manifest_cases()
+    inputs = work / "inputs"
+    routes = route_inputs(inputs)
+    expected = list(routes)
     protocols = capture_protocols(expected, size, time, frames, timestep)
-    selected = [c for c in expected if not argv or c in set(argv)]
+    bindings = fixture_inputs.load(INPUT_FIXTURES)
+    for name, record in routes.items():
+        if record.get("bindings"):
+            bindings[name] = record["bindings"]
+            protocols[name]["inputs_sha256"] = record["bindingsSha256"]
+    requested = [c for c in expected if not argv or c in set(argv)]
+    excluded = [n for n in requested if routes[n]["lane"] == "excluded-experimental"]
+    selected = [n for n in requested if n not in excluded]
+    print("EXCLUDED-EXPERIMENTAL " + json.dumps(excluded))
+
+    def authority_dsl(name):
+        directory = ROOT / "parity/programs" if routes[name]["lane"] == "legacy" else inputs
+        return directory / (name + ".dsl")
+
     policies = load_policies()
 
     counts = {"expected": len(selected), "executed": 0, "exact": 0, "strict": 0,
@@ -464,7 +556,7 @@ def main():
     candidate_hashes = {}
     for name in selected:
         protocol = protocols[name]
-        dsl = ROOT / "parity" / "programs" / f"{name}.dsl"
+        dsl = inputs / f"{name}.dsl"
         if name in skip:
             counts["skip"] += 1
             print(f"[ skip] {name}: skipped via NM_SKIP")
@@ -477,7 +569,7 @@ def main():
         if cand.exists() and (not reuse or candidate_state(cand, cand_dir, protocol, source) != "ok"):
             cand.unlink()
         if not cand.exists():
-            err = render_candidate(name, dsl, cand, protocol, timeout)
+            err = render_candidate(name, dsl, cand, protocol, timeout, bindings.get(name, {}))
             if err:
                 counts["fail"] += 1
                 print(f"[  fail] {name}: {err['reason'][:200]}")
@@ -490,22 +582,28 @@ def main():
     # entry matching the file's sha256 (written by parity/golden-cdp.mjs), so a
     # stale or foreign golden in a reused work directory cannot be graded.
     auto = os.environ.get("NM_GOLDEN_AUTO") and os.environ.get("NM_REFERENCE_ROOT")
-    pin = pinned_revision()
     declared = declared_renderer()
 
     if auto:
-        need = [n for n in ready if golden_state(gold_dir / f"{n}.golden.png", gold_dir, pin, protocols[n],
-                                                 ROOT / "parity" / "programs" / f"{n}.dsl", declared) != "ok"]
+        need = [n for n in ready if golden_state(gold_dir / f"{n}.golden.png", gold_dir, routes[n]["revision"],
+                                                 protocols[n], authority_dsl(n), declared) != "ok"]
         groups = {}
         for name in need:
-            key = json.dumps(protocols[name], sort_keys=True)
+            key = (routes[name]["lane"] == "legacy", json.dumps(protocols[name], sort_keys=True))
             groups.setdefault(key, []).append(name)
-        for group in groups.values():
-            err = generate_goldens(group, gold_dir, Path(os.environ["NM_REFERENCE_ROOT"]),
-                                   120 * max(1, len(group)), protocols[group[0]])
-            if err:
-                print(f"[golden] generation unavailable: {err}")
+        with tempfile.TemporaryDirectory() as archive_dir:
+            legacy_root = None
+            for (legacy, _), group in groups.items():
+                if legacy and not legacy_root:
+                    legacy_root = extract_legacy(Path(archive_dir))
+                reference = legacy_root if legacy else Path(os.environ["NM_REFERENCE_ROOT"])
+                err = generate_goldens(group, gold_dir, reference,
+                                       120 * len(group), protocols[group[0]], inputs, legacy)
+                if err:
+                    print(f"[golden] generation unavailable: {err}")
 
+    covered = set()
+    tally = {}
     # Pass 3 — grade every case that has a verified golden and a candidate.
     with tempfile.TemporaryDirectory(prefix="nm-parity-grade-") as scratch:
         snapshots = Path(scratch)
@@ -519,8 +617,8 @@ def main():
             cand_snapshot = snapshots / "cand" / cand.name
             try:
                 shutil.copyfile(gold, gold_snapshot)
-                state = golden_state(gold_snapshot, gold_dir, pin, protocol,
-                                     ROOT / "parity" / "programs" / f"{name}.dsl", declared)
+                state = golden_state(gold_snapshot, gold_dir, routes[name]["revision"],
+                                     protocol, authority_dsl(name), declared)
             except FileNotFoundError:
                 state = "missing"
             if state != "ok":
@@ -550,13 +648,36 @@ def main():
             rec = compare(gold_snapshot, cand_snapshot,
                           policy_for_protocol(policies.get(name), protocol))
             cls = rec.pop("cls")
+            record = routes[name]
+            lane = record["lane"]
+            record["referenceSha256"] = sha256(gold_snapshot)
+            record["candidateSha256"] = sha256(cand_snapshot)
+            record["informative"] = informative(gold_snapshot) and informative(cand_snapshot)
+            if lane == "coverage" and not record["informative"]:
+                cls = "fail"
+                rec["reason"] = "uniform or blank supplemental capture"
+            record["result"] = cls
+            record["metrics"] = rec
+            record["protocol"] = protocol
+            tally.setdefault(lane, {}).setdefault(cls, 0)
+            tally[lane][cls] += 1
+            if lane != "legacy" and cls in ("exact", "strict", "near") and record["informative"]:
+                record["effects"] = effect_ids(inputs / (name + ".dsl"))
+                covered.update(record["effects"])
             counts[cls] += 1
             counts["executed"] += 1
             extra = " ".join(f"{k}={v}" for k, v in rec.items() if k != "policy")
             print(f"[{cls:>5}] {name}: {extra}")
 
+    (work / "manifest.json").write_text(json.dumps(routes, sort_keys=True) + "\n")
+    effects = json.loads((Path(os.environ["NM_REFERENCE_ROOT"]) / "shaders/effects/manifest.json").read_text())
+    uncovered = sorted(set(effects) - covered)
+    print("PARITY-LANES " + json.dumps(tally, sort_keys=True))
+    print("UNINFORMATIVE " + json.dumps([name for name in selected if routes[name].get("informative") is False]))
+    print("UNCOVERED-EFFECTS " + json.dumps(uncovered))
     print("PARITY-SUMMARY " + json.dumps(counts, separators=(",", ":")))
-    return 0 if counts["fail"] == 0 and counts["missing"] == 0 else 1
+    return 0 if (not unknown_names and not any(counts[k] for k in ("fail", "missing", "skip", "defer"))
+                 and (argv or not uncovered) and selected) else 1
 
 
 if __name__ == "__main__":

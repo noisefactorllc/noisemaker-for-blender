@@ -7,6 +7,12 @@
     "geometric",
     "artist"
   ],
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "size",
+    "scale": 7
+  },
+  "loopLevel": "exact",
   "globals": {
     "type": {
       "type": "int",
@@ -15,6 +21,9 @@
       "choices": {
         "blocks": 0,
         "pyramids": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "size": {
@@ -22,7 +31,10 @@
       "default": 24,
       "uniform": "size",
       "min": 4,
-      "max": 128
+      "max": 128,
+      "ui": {
+        "control": "slider"
+      }
     },
     "depth": {
       "type": "float",
@@ -30,7 +42,10 @@
       "uniform": "depth",
       "min": 0,
       "max": 100,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "depthSource": {
       "type": "int",
@@ -39,12 +54,18 @@
       "choices": {
         "luminance": 0,
         "random": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "solidFront": {
       "type": "boolean",
       "default": true,
-      "uniform": "solidFront"
+      "uniform": "solidFront",
+      "ui": {
+        "control": "checkbox"
+      }
     }
   },
   "passes": [

@@ -6,6 +6,8 @@
     "color"
   ],
   "defaultProgram": "search filter, synth\n\nnoise(ridges: true, colorMode: mono)\n.tint(color: #ff0000, alpha: 0.5, mode: overlay)\n.write(o0)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "color": {
       "type": "color",
@@ -14,14 +16,20 @@
         1,
         1
       ],
-      "uniform": "color"
+      "uniform": "color",
+      "ui": {
+        "control": "color"
+      }
     },
     "alpha": {
       "type": "float",
       "default": 0.5,
       "uniform": "alpha",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "mode": {
       "type": "int",
@@ -31,6 +39,9 @@
         "overlay": 0,
         "multiply": 1,
         "recolor": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     }
   },

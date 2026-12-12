@@ -5,6 +5,22 @@
   "tags": [
     "agents"
   ],
+  "tiling": "none",
+  "tilingReason": "writes shared particle state buffers (global_xyz, global_vel, global_rgba)",
+  "cooperatingGroups": [
+    {
+      "group": "particles",
+      "role": "owner",
+      "resources": {
+        "global_xyz": "read-write",
+        "global_vel": "read-write",
+        "global_rgba": "read-write"
+      }
+    }
+  ],
+  "outputXyz": "global_xyz",
+  "outputVel": "global_vel",
+  "outputRgba": "global_rgba",
   "globals": {
     "stateSize": {
       "type": "int",
@@ -19,6 +35,9 @@
         "x512": 512,
         "x1024": 1024,
         "x2048": 2048
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "layout": {
@@ -32,6 +51,9 @@
         "ring": 3,
         "clusters": 4,
         "spiral": 5
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "seed": {
@@ -39,19 +61,48 @@
       "default": 0,
       "uniform": "seed",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "attrition": {
       "type": "float",
       "default": 0,
       "uniform": "attrition",
       "min": 0,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "control": "slider"
+      }
     },
     "resetState": {
       "type": "boolean",
       "default": false,
-      "uniform": "resetState"
+      "uniform": "resetState",
+      "ui": {
+        "control": "button"
+      }
+    },
+    "heightTex": {
+      "type": "surface",
+      "default": "none",
+      "colorModeUniform": "fieldActive",
+      "unset": "chain",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
+    },
+    "diffuseTex": {
+      "type": "surface",
+      "default": "none",
+      "colorModeUniform": "diffuseActive",
+      "unset": "chain",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     }
   },
   "passes": [
@@ -62,7 +113,8 @@
         "xyzTex": "global_xyz",
         "velTex": "global_vel",
         "rgbaTex": "global_rgba",
-        "inputTex": "inputTex"
+        "inputTex": "inputTex",
+        "diffuseTex": "diffuseTex"
       },
       "outputs": {
         "outXYZ": "global_xyz",

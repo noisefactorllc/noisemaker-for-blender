@@ -26,7 +26,7 @@
 // Usage:  node convert-shaders-blender.mjs [ns/name] [--dry-run]
 // Env:    NM_REFERENCE_ROOT (default ../noisemaker)   NM_OUT_DIR (default the addon shaders dir)
 
-import { readdirSync, statSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
+import { readdirSync, rmSync, statSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { join, dirname, resolve, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -305,11 +305,16 @@ function transpile (src, ns, name) {
   body = blk.body
   if (blk.uniformBlock && !blk.uniformBlock.layout) notes.push(`UNIFORM_BLOCK_NO_LAYOUT (${blk.uniformBlock.struct})`)
 
-  // flag uniform arrays (audio waveform/spectrum — out of scope) before generic uniform parse.
-  const arrayRe = /^[ \t]*uniform[ \t]+\w+[ \t]+([A-Za-z_]\w*)[ \t]*\[/gm
-  let am; const arrays = []
-  while ((am = arrayRe.exec(body)) !== null) arrays.push(am[1])
-  if (arrays.length) notes.push(`UNIFORM_ARRAY (${arrays.join(',')}) — audio/media, skipped`)
+  // Pack adjacent audio samples in vec4 columns so std140 scalar-array
+  // padding cannot change the waveform or spectrum index.
+  const audio = body.match(/^\s*uniform float (audioWaveform|audioSpectrum)\[(\d+)\];/m)
+  if (audio) {
+    const [, source, count] = audio
+    if (blk.uniformBlock || Number(count) % 4 !== 0) throw new Error('Invalid audio uniform layout')
+    blk.uniformBlock = { struct: 'NmAudio', instance: 'nm_audio', source, members: [['vec4', 'audioSamples', Number(count) / 4]] }
+    body = body.replace(audio[0], '').replace(new RegExp(`\\b${source}\\[(\\w+)\\]`, 'g'), 'audioSamples[$1 / 4][$1 % 4]')
+  }
+  if (/^[ \t]*uniform[ \t]+\w+[ \t]+\w+[ \t]*\[/m.test(body)) throw new Error('Unsupported uniform array')
 
   // 2. samplers (slot = declaration order).
   const samplerRe = /^[ \t]*uniform[ \t]+sampler2D[ \t]+([A-Za-z_]\w*)[ \t]*;[ \t]*(?:\/\/.*)?$/gm
@@ -497,7 +502,7 @@ function transpileVertFrag (vertSrc, fragSrc) {
 }
 
 // Per-program host adaptations for Blender-gpu-codegen quirks the generic transform can't catch.
-// Keyed "ns/name/program". Applied to the cleaned .frag after transpile(). Documented, narrow.
+// Keyed "ns/name/program". Applied to the cleaned shader stage after conversion. Documented, narrow.
 //
 // (Previously held a render/pointsBillboardRender/blend clamp for the premultiplied-divide
 // singularity — the additive trail has HDR alpha (>1) -> (1-trail.a) hugely negative, and
@@ -505,6 +510,17 @@ function transpileVertFrag (vertSrc, fragSrc) {
 // Reference commit a0d8ea14/77e45a5e now `clamp(...)`s that output natively, so the host override
 // is no longer needed; the generic transform carries the reference clamp through verbatim.)
 const PROGRAM_OVERRIDES = {
+  // In Metal a self-initializer reads the uninitialized local. Keep the GLSL uniform reads.
+  'filter/crt/crt': source => {
+    const aliases = '    float time = time;\n    float speed = speed;\n'
+    if (!source.includes(aliases)) throw new Error('CRT uniform aliases changed')
+    return source.replace(aliases, '')
+  },
+  // WebGL2 culls back faces on effect mesh draws. Keep the editor's cull state intact.
+  'render/meshRender/render': source => {
+    if (!source.includes('void main() {')) throw new Error('mesh render fragment entry point changed')
+    return source.replace('void main() {', 'void main() {\n    if (!gl_FrontFacing) discard;')
+  },
   'render/render3d/render3d': (frag) => {
     const mixes = [
       ['c000', 'c100', 'x'], ['c010', 'c110', 'x'],
@@ -522,7 +538,7 @@ const PROGRAM_OVERRIDES = {
     const before = `    for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             vec2 cell = vec2(float(x), float(y));
-            vec2 pt = cell + 0.5 + (hash22(g + cell + seedVal * 101.7) - 0.5) * jitter;
+            vec2 pt = cell + 0.5 + (hash22(gi + ivec2(x, y), seedVal) - 0.5) * jitter;
             float d = dot(pt - f, pt - f);
             if (d < best) {
                 second = best;
@@ -537,7 +553,7 @@ const PROGRAM_OVERRIDES = {
     // reference shader; a dynamic loop changes 4,763 output pixels here.
     const after = [-1, 0, 1].flatMap(y => [-1, 0, 1].map(x => `    {
         vec2 cell = vec2(${x.toFixed(1)}, ${y.toFixed(1)});
-        vec2 pt = cell + 0.5 + (hash22(g + cell + seedVal * 101.7) - 0.5) * jitter;
+        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(${x}, ${y}), seedVal) - 0.5) * jitter;
         float d = dot(pt - f, pt - f);
         if (d < best) {
             second = best;
@@ -548,11 +564,26 @@ const PROGRAM_OVERRIDES = {
     }`)).join('\n')
     return frag.replace(before, after)
   },
-  'render/renderLandscape3d/landscape': (frag) => {
-    const before = 'vec3 origin = vec3(size * 2.5) + right * (uv.x + panX) * span + up * (uv.y + panY) * span;'
-    const after = 'vec3 origin = vec3(size * 2.5) + (right * (uv.x + panX) + up * (uv.y + panY)) * span;'
-    if (frag.split(before).length !== 2) throw new Error('landscape origin no longer matches reference source')
-    return frag.replace(before, after)
+  // Preserve the cosine bias in the simplex loop offset before it drives the phase.
+  'synth/noise/noise': source => {
+    const before = 'return periodicFunction(map(simplexRaw(st, freq, s), -1.0, 1.0, 0.0, 1.0) - blend);'
+    if (source.split(before).length !== 2) throw new Error('simplex loop offset no longer matches reference source')
+    return source.replace(before, 'return fma(cos((map(simplexRaw(st, freq, s), -1.0, 1.0, 0.0, 1.0) - blend) * TAU), 0.5, 0.5);')
+  },
+  // Keep OKLab lightness as a dot product before the vertex shader floors the scatter destination.
+  'filter/wormhole/deposit.vert': source => {
+    const before = '0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_'
+    if (source.split(before).length !== 2) throw new Error('wormhole lightness no longer matches reference source')
+    return source.replace(before, 'dot(vec3(0.2104542553, 0.7936177850, -0.0040720468), vec3(l_, m_, s_))')
+  },
+  // Match ANGLE's multiply-add order on the x axis before nearest sampling.
+  'filter/rotate/rot': source => {
+    const before = 'uv = rotate2D(-angle * TAU / 360.0) * uv;'
+    if (source.split(before).length !== 2) throw new Error('rotate matrix no longer matches reference source')
+    return source.replace(before, `mat2 rot = rotate2D(-angle * TAU / 360.0);
+    vec2 rotated = rot * uv;
+    rotated.x = fma(rot[0].x, uv.x, rot[1].x * uv.y);
+    uv = rotated;`)
   },
   'filter/pondRipples/pondRipples': (frag) => {
     const before = 'vec2 rotatedDir = mat2(co, -s, s, co) * dir;'
@@ -600,40 +631,59 @@ function* enumeratePrograms (filter) {
   }
 }
 
+function removeRetiredPrograms (outputs) {
+  for (const ns of NAMESPACES) {
+    const directory = join(OUT_DIR, ns)
+    if (!existsSync(directory)) continue
+    for (const effect of readdirSync(directory, { withFileTypes: true })) {
+      if (!effect.isDirectory()) continue
+      const dir = join(directory, effect.name)
+      for (const file of readdirSync(dir)) {
+        if (!file.endsWith('.createinfo.json')) continue
+        const base = join(dir, basename(file, '.createinfo.json'))
+        if (outputs.has(base)) continue
+        for (const ext of ['.frag', '.vert', '.createinfo.json']) {
+          rmSync(base + ext, { force: true })
+        }
+      }
+    }
+  }
+}
+
 function main () {
   const argv = process.argv.slice(2)
   const dryRun = argv.includes('--dry-run')
   const filter = argv.find(a => !a.startsWith('--')) || null
-  let written = 0, flagged = 0, programs = 0
+  const outputs = new Map()
   const flags = []
   for (const prog of enumeratePrograms(filter)) {
     const { ns, name, program, kind } = prog
-    programs++
-    let res
-    try {
-      res = kind === 'vertfrag'
-        ? transpileVertFrag(
-            expandGlslIncludes(readFileSync(prog.vertPath, 'utf8'), `${ns}/${name}/${program}.vert`),
-            expandGlslIncludes(readFileSync(prog.fragPath, 'utf8'), `${ns}/${name}/${program}.frag`))
-        : transpile(adaptHostInputSource(
-            expandGlslIncludes(readFileSync(prog.path, 'utf8'), `${ns}/${name}/${program}.glsl`),
-            `${ns}/${name}/${program}`), ns, name)
-    } catch (err) {
-      flagged++; flags.push(`${ns}/${name}/${program}: THREW ${err?.message || err}`); continue
-    }
+    const res = kind === 'vertfrag'
+      ? transpileVertFrag(
+          expandGlslIncludes(readFileSync(prog.vertPath, 'utf8'), `${ns}/${name}/${program}.vert`),
+          expandGlslIncludes(readFileSync(prog.fragPath, 'utf8'), `${ns}/${name}/${program}.frag`))
+      : transpile(adaptHostInputSource(
+          expandGlslIncludes(readFileSync(prog.path, 'utf8'), `${ns}/${name}/${program}.glsl`),
+          `${ns}/${name}/${program}`), ns, name)
     const override = PROGRAM_OVERRIDES[`${ns}/${name}/${program}`]
     if (override) res.frag = override(res.frag)
-    if (res.notes.length) { flagged++; flags.push(`${ns}/${name}/${program}: ${res.notes.join('; ')}`) }
-    if (!dryRun) {
-      const outDir = join(OUT_DIR, ns, name)
-      mkdirSync(outDir, { recursive: true })
-      writeFileSync(join(outDir, `${program}.frag`), res.frag)
-      if (kind === 'vertfrag') writeFileSync(join(outDir, `${program}.vert`), res.vert)
-      writeFileSync(join(outDir, `${program}.createinfo.json`), JSON.stringify(res.descriptor, null, 2) + '\n')
-    }
-    written++
+    const vertexOverride = PROGRAM_OVERRIDES[`${ns}/${name}/${program}.vert`]
+    if (vertexOverride) res.vert = vertexOverride(res.vert)
+    if (res.notes.length) flags.push(`${ns}/${name}/${program}: ${res.notes.join('; ')}`)
+    outputs.set(join(OUT_DIR, ns, name, program), res)
   }
-  process.stderr.write(`\n[blender-shaders] ${dryRun ? 'would write' : 'wrote'} ${written}/${programs} program(s); ${flagged} flagged.\n`)
+
+  // Finish conversion before replacing any packaged program.
+  if (!dryRun) {
+    if (!filter && outputs.size) removeRetiredPrograms(outputs)
+    for (const [base, res] of outputs) {
+      mkdirSync(dirname(base), { recursive: true })
+      writeFileSync(base + '.frag', res.frag)
+      if (res.vert !== undefined) writeFileSync(base + '.vert', res.vert)
+      writeFileSync(base + '.createinfo.json', JSON.stringify(res.descriptor, null, 2) + '\n')
+    }
+  }
+  process.stderr.write(`\n[blender-shaders] ${dryRun ? 'would write' : 'wrote'} ${outputs.size} program(s); ${flags.length} flagged.\n`)
   for (const f of flags) process.stderr.write(`  ! ${f}\n`)
 }
 

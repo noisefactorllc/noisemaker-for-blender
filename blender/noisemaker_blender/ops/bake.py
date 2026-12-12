@@ -147,9 +147,7 @@ class _BakeJob:
         # Render via the gpu backend (imported lazily — needs a live GPU context).
         try:
             from ..backend.gpu_backend import GpuBackend
-            legacy_edition = compiled_graph.get("legacyEdition") or {}
-            shaders_root = legacy_edition.get("shadersRoot") or _SHADERS_ROOT
-            self.backend = GpuBackend(shaders_root, self.size)
+            self.backend = GpuBackend(graph.shader_effects(_SHADERS_ROOT), self.size)
             self.stepper = pipeline.FrameStepper(
                 self.backend, graph, time=self.time, frames=self.frames,
                 timestep=self.timestep)

@@ -5,6 +5,9 @@
   "tags": [
     "distort"
   ],
+  "tiling": "none",
+  "tilingReason": "twists input coordinates radially across the full frame",
+  "loopLevel": "exact",
   "globals": {
     "strength": {
       "type": "float",
@@ -12,21 +15,30 @@
       "uniform": "strength",
       "min": -100,
       "max": 100,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
       "default": 0,
       "uniform": "speed",
       "min": -5,
-      "max": 5
+      "max": 5,
+      "ui": {
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "float",
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "control": "slider"
+      }
     },
     "wrap": {
       "type": "int",
@@ -36,17 +48,26 @@
         "mirror": 0,
         "repeat": 1,
         "clamp": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "aspectLens": {
       "type": "boolean",
       "default": true,
-      "uniform": "aspectLens"
+      "uniform": "aspectLens",
+      "ui": {
+        "control": "checkbox"
+      }
     },
     "antialias": {
       "type": "boolean",
       "default": true,
-      "uniform": "antialias"
+      "uniform": "antialias",
+      "ui": {
+        "control": "checkbox"
+      }
     }
   },
   "passes": [

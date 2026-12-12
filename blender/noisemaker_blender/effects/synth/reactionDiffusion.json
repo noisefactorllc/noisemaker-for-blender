@@ -5,6 +5,11 @@
   "tags": [
     "sim"
   ],
+  "paramAliases": {
+    "tex": "seedTex"
+  },
+  "tiling": "none",
+  "tilingReason": "reads previous-frame reaction-diffusion state (global_rd_state)",
   "uniformLayouts": {
     "rd": {
       "resolution": {
@@ -96,9 +101,14 @@
     }
   },
   "globals": {
-    "tex": {
+    "seedTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "zoom": {
       "type": "int",
@@ -112,6 +122,9 @@
         "x16": 16,
         "x32": 32,
         "x64": 64
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "smoothing": {
@@ -126,6 +139,9 @@
         "catmullRom4x4": 4,
         "bSpline3x3": 5,
         "bSpline4x4": 6
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "speed": {
@@ -133,19 +149,28 @@
       "default": 100,
       "uniform": "speed",
       "min": 10,
-      "max": 145
+      "max": 145,
+      "ui": {
+        "control": "slider"
+      }
     },
     "resetState": {
       "type": "boolean",
       "default": false,
-      "uniform": "resetState"
+      "uniform": "resetState",
+      "ui": {
+        "control": "button"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": false
+      }
     },
     "sourceF": {
       "type": "int",
@@ -159,6 +184,10 @@
         "red": 3,
         "green": 4,
         "blue": 5
+      },
+      "ui": {
+        "category": "rules",
+        "control": "dropdown"
       }
     },
     "feed": {
@@ -166,7 +195,11 @@
       "default": 70,
       "uniform": "feed",
       "min": 10,
-      "max": 110
+      "max": 110,
+      "ui": {
+        "category": "rules",
+        "control": "slider"
+      }
     },
     "sourceK": {
       "type": "int",
@@ -180,6 +213,10 @@
         "red": 3,
         "green": 4,
         "blue": 5
+      },
+      "ui": {
+        "category": "rules",
+        "control": "dropdown"
       }
     },
     "kill": {
@@ -187,7 +224,11 @@
       "default": 67,
       "uniform": "kill",
       "min": 45,
-      "max": 70
+      "max": 70,
+      "ui": {
+        "category": "rules",
+        "control": "slider"
+      }
     },
     "sourceR1": {
       "type": "int",
@@ -201,6 +242,10 @@
         "red": 3,
         "green": 4,
         "blue": 5
+      },
+      "ui": {
+        "category": "rules",
+        "control": "dropdown"
       }
     },
     "rate1": {
@@ -208,7 +253,11 @@
       "default": 92,
       "uniform": "rate1",
       "min": 50,
-      "max": 120
+      "max": 120,
+      "ui": {
+        "category": "rules",
+        "control": "slider"
+      }
     },
     "sourceR2": {
       "type": "int",
@@ -222,6 +271,10 @@
         "red": 3,
         "green": 4,
         "blue": 5
+      },
+      "ui": {
+        "category": "rules",
+        "control": "dropdown"
       }
     },
     "rate2": {
@@ -229,28 +282,44 @@
       "default": 22,
       "uniform": "rate2",
       "min": 20,
-      "max": 50
+      "max": 50,
+      "ui": {
+        "category": "rules",
+        "control": "slider"
+      }
     },
     "iterations": {
       "type": "int",
       "default": 8,
       "uniform": "iterations",
       "min": 1,
-      "max": 32
+      "max": 32,
+      "ui": {
+        "category": "rules",
+        "control": "slider"
+      }
     },
     "weight": {
       "type": "float",
       "default": 0,
       "uniform": "weight",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "input",
+        "control": "slider"
+      }
     },
     "inputIntensity": {
       "type": "float",
       "default": 0,
       "uniform": "inputIntensity",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "input",
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -259,7 +328,7 @@
       "program": "rdFb",
       "inputs": {
         "bufTex": "global_rd_state",
-        "inputTex": "tex"
+        "inputTex": "seedTex"
       },
       "outputs": {
         "fragColor": "global_rd_state"
@@ -272,7 +341,7 @@
       "program": "rd",
       "inputs": {
         "fbTex": "global_rd_state",
-        "inputTex": "tex"
+        "inputTex": "seedTex"
       },
       "outputs": {
         "fragColor": "outputTex"

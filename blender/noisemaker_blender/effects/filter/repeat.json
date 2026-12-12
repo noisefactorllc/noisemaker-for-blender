@@ -6,6 +6,9 @@
     "tiling",
     "transform"
   ],
+  "tiling": "none",
+  "tilingReason": "remaps UV coordinates across the full frame via fract(st) at default x=3, y=3 (repeat.glsl:27,36)",
+  "loopLevel": "exact",
   "globals": {
     "x": {
       "type": "float",
@@ -45,6 +48,9 @@
         "mirror": 0,
         "repeat": 1,
         "clamp": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     }
   },

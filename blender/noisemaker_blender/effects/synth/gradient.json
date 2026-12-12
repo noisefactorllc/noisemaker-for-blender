@@ -5,6 +5,8 @@
   "tags": [
     "color"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "uniformLayout": {
     "resolution": {
       "slot": 0,
@@ -76,6 +78,10 @@
         "noiseGradient": 4,
         "radial": 5,
         "spiral": 6
+      },
+      "ui": {
+        "category": "general",
+        "control": "dropdown"
       }
     },
     "rotation": {
@@ -83,14 +89,22 @@
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "category": "general",
+        "control": "slider"
+      }
     },
     "repeat": {
       "type": "int",
       "default": 1,
       "uniform": "repeat",
       "min": 1,
-      "max": 4
+      "max": 4,
+      "ui": {
+        "category": "general",
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -98,14 +112,22 @@
       "uniform": "speed",
       "min": -5,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "category": "general",
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "general",
+        "control": "slider"
+      }
     },
     "color1": {
       "type": "color",
@@ -114,7 +136,11 @@
         0,
         0
       ],
-      "uniform": "color1"
+      "uniform": "color1",
+      "ui": {
+        "category": "color",
+        "control": "color"
+      }
     },
     "color2": {
       "type": "color",
@@ -123,7 +149,11 @@
         1,
         0
       ],
-      "uniform": "color2"
+      "uniform": "color2",
+      "ui": {
+        "category": "color",
+        "control": "color"
+      }
     },
     "color3": {
       "type": "color",
@@ -132,7 +162,11 @@
         1,
         0
       ],
-      "uniform": "color3"
+      "uniform": "color3",
+      "ui": {
+        "category": "color",
+        "control": "color"
+      }
     },
     "color4": {
       "type": "color",
@@ -141,14 +175,22 @@
         0,
         1
       ],
-      "uniform": "color4"
+      "uniform": "color4",
+      "ui": {
+        "category": "color",
+        "control": "color"
+      }
     },
     "colorCount": {
       "type": "int",
       "default": 4,
       "uniform": "colorCount",
       "min": 2,
-      "max": 4
+      "max": 4,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     }
   },
   "passes": [

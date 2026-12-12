@@ -5,6 +5,8 @@
   "tags": [
     "color"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "colorMode": {
       "type": "int",
@@ -16,6 +18,9 @@
         "srgbDefault": 2,
         "oklab": 3,
         "palette": 4
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "palette": {
@@ -79,12 +84,19 @@
         "vibrant": 53,
         "vintage": 54,
         "vintagePhoto": 55
+      },
+      "ui": {
+        "category": "palette",
+        "control": "dropdown"
       }
     },
     "paletteMode": {
       "type": "int",
       "default": 0,
-      "uniform": "paletteMode"
+      "uniform": "paletteMode",
+      "ui": {
+        "control": false
+      }
     },
     "paletteOffset": {
       "type": "vec3",
@@ -93,7 +105,10 @@
         0.6,
         0.63
       ],
-      "uniform": "paletteOffset"
+      "uniform": "paletteOffset",
+      "ui": {
+        "control": "slider"
+      }
     },
     "paletteAmp": {
       "type": "vec3",
@@ -102,7 +117,10 @@
         0.5,
         0.5
       ],
-      "uniform": "paletteAmp"
+      "uniform": "paletteAmp",
+      "ui": {
+        "control": "slider"
+      }
     },
     "paletteFreq": {
       "type": "vec3",
@@ -111,7 +129,10 @@
         1,
         1
       ],
-      "uniform": "paletteFreq"
+      "uniform": "paletteFreq",
+      "ui": {
+        "control": "slider"
+      }
     },
     "palettePhase": {
       "type": "vec3",
@@ -120,7 +141,10 @@
         0.1,
         0
       ],
-      "uniform": "palettePhase"
+      "uniform": "palettePhase",
+      "ui": {
+        "control": "slider"
+      }
     },
     "cyclePalette": {
       "type": "int",
@@ -130,6 +154,10 @@
         "off": 0,
         "forward": 1,
         "backward": -1
+      },
+      "ui": {
+        "category": "palette",
+        "control": "dropdown"
       }
     },
     "rotatePalette": {
@@ -137,61 +165,97 @@
       "default": 0,
       "uniform": "rotatePalette",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "palette",
+        "control": "slider"
+      }
     },
     "repeatPalette": {
       "type": "int",
       "default": 1,
       "uniform": "repeatPalette",
       "min": 1,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "palette",
+        "control": "slider"
+      }
     },
     "hueRotation": {
       "type": "float",
       "default": 0,
       "uniform": "hueRotation",
       "min": 0,
-      "max": 360
+      "max": 360,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     },
     "hueRange": {
       "type": "float",
       "default": 100,
       "uniform": "hueRange",
       "min": 0,
-      "max": 200
+      "max": 200,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     },
     "saturation": {
       "type": "float",
       "default": 0,
       "uniform": "saturation",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     },
     "invert": {
       "type": "boolean",
       "default": false,
-      "uniform": "invert"
+      "uniform": "invert",
+      "ui": {
+        "category": "color",
+        "control": "checkbox"
+      }
     },
     "brightness": {
       "type": "float",
       "default": 0,
       "uniform": "brightness",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     },
     "contrast": {
       "type": "float",
       "default": 50,
       "uniform": "contrast",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     },
     "levels": {
       "type": "int",
       "default": 0,
       "uniform": "levels",
       "min": 0,
-      "max": 32
+      "max": 32,
+      "ui": {
+        "category": "effects",
+        "control": "slider"
+      }
     },
     "dither": {
       "type": "int",
@@ -203,6 +267,10 @@
         "random": 2,
         "randomTime": 3,
         "bayer": 4
+      },
+      "ui": {
+        "category": "effects",
+        "control": "dropdown"
       }
     }
   },

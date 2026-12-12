@@ -5,11 +5,21 @@
   "tags": [
     "blend"
   ],
-  "defaultProgram": "search mixer, synth\n\nnoise(ridges: true, colorMode: mono)\n.write(o0)\n\nnoise(ridges: true)\n.centerMask(tex: read(o0), mix: -75)\n.write(o1)",
+  "paramAliases": {
+    "tex": "blendTex"
+  },
+  "defaultProgram": "search mixer, synth\n\nnoise(ridges: true, colorMode: mono)\n.write(o0)\n\nnoise(ridges: true)\n.centerMask(blendTex: read(o0), mix: -75)\n.write(o1)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "blendTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "blendMode": {
       "type": "int",
@@ -32,6 +42,27 @@
         "screen": 13,
         "softLight": 14,
         "subtract": 15
+      },
+      "displayOrder": [
+        "add",
+        "burn",
+        "darken",
+        "diff",
+        "dodge",
+        "exclusion",
+        "hardLight",
+        "lighten",
+        "mix",
+        "multiply",
+        "negation",
+        "overlay",
+        "phoenix",
+        "screen",
+        "softLight",
+        "subtract"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "shape": {
@@ -42,6 +73,9 @@
         "circle": 0,
         "diamond": 1,
         "square": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "hardness": {
@@ -49,14 +83,20 @@
       "default": 0,
       "uniform": "hardness",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "mix": {
       "type": "float",
       "default": 0,
       "uniform": "power",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -65,7 +105,7 @@
       "program": "centerMask",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "blendTex"
       },
       "outputs": {
         "fragColor": "outputTex"

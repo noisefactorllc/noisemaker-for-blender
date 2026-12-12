@@ -5,6 +5,7 @@
   "tags": [
     "noise"
   ],
+  "tiling": "exact",
   "globals": {
     "alpha": {
       "type": "float",
@@ -12,19 +13,28 @@
       "uniform": "alpha",
       "min": 0,
       "max": 1,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "pause": {
       "type": "boolean",
       "default": false,
-      "uniform": "pause"
+      "uniform": "pause",
+      "ui": {
+        "control": "checkbox"
+      }
     },
     "density": {
       "type": "float",
       "default": 75,
       "uniform": "density",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

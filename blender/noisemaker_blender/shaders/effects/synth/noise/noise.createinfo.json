@@ -45,12 +45,16 @@
       "speed"
     ],
     [
-      "INT",
-      "colorMode"
-    ],
-    [
       "BOOL",
       "wrap"
+    ],
+    [
+      "FLOAT",
+      "hueRotation"
+    ],
+    [
+      "FLOAT",
+      "hueRange"
     ]
   ],
   "samplers": [],
@@ -62,7 +66,7 @@
     ]
   ],
   "uniformAliases": {},
-  "std140Bytes": 64,
+  "std140Bytes": 80,
   "ubo": false,
   "notes": []
 }

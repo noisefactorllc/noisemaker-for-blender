@@ -3,7 +3,9 @@
 
 import json
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -137,26 +139,42 @@ REFERENCE_CASES = {
 
 class ArtisticMatrixTests(unittest.TestCase):
 
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.inputs = Path(tmp.name)
+        router = PROGRAMS.parents[1] / "tools" / "fixture-routing.mjs"
+        subprocess.run(["node", str(router), "native", str(PROGRAMS), tmp.name], check=True)
+        cls.routes = json.loads((cls.inputs / "routes.json").read_text())
+
     def test_all_noise_types_are_graded(self):
-        definition = Path(__file__).resolve().parents[1] / "blender" / "noisemaker_blender" / "effects" / "synth" / "noise.json"
+        definition = PROGRAMS.parents[1] / "blender/noisemaker_blender/effects/synth/noise.json"
         required = set(json.loads(definition.read_text())["globals"]["type"]["choices"].values())
         names = [line.strip() for line in EXPECTED.read_text().splitlines() if line.strip()]
         observed = {render_pass["defines"]["NOISE_TYPE"]
-                    for name in names
-                    for render_pass in compile_graph((PROGRAMS / f"{name}.dsl").read_text())["passes"]
+                    for name in names if self.routes[name]["lane"] == "stable"
+                    for render_pass in compile_graph((self.inputs / f"{name}.dsl").read_text())["passes"]
                     if render_pass.get("effectKey") == "synth.noise"}
         self.assertEqual(required, observed)
 
-    def test_all_classic_noise_refract_modes_are_graded_with_refraction(self):
-        definition = Path(__file__).resolve().parents[1] / "blender" / "noisemaker_blender" / "effects" / "classicNoisedeck" / "noise.json"
-        required = set(json.loads(definition.read_text())["globals"]["refractMode"]["choices"].values())
-        names = [line.strip() for line in EXPECTED.read_text().splitlines() if line.strip()]
-        observed = {render_pass["defines"]["REFRACT_MODE"]
-                    for name in names
-                    for render_pass in compile_graph((PROGRAMS / f"{name}.dsl").read_text())["passes"]
-                    if render_pass.get("effectKey") == "classicNoisedeck.noise"
-                    and render_pass["uniforms"]["refractAmt"] > 0}
-        self.assertEqual(required, observed)
+    def test_classic_noise_refract_modes_migrate_to_active_refraction(self):
+        definition = (PROGRAMS.parents[1] / "blender/noisemaker_blender/legacy_shaders/releases"
+                      / "1.5.0/effects/classicNoisedeck/noise.json")
+        choices = json.loads(definition.read_text())["globals"]["refractMode"]["choices"]
+        names = EXPECTED.read_text().splitlines()
+        for mode, value in choices.items():
+            name = "cnd_noise_refract_" + mode
+            self.assertIn(name, names)
+            self.assertEqual(self.routes[name]["lane"], "stable")
+            original = (PROGRAMS / f"{name}.dsl").read_text()
+            legacy = compile_graph(original.replace("\n", "\nshaders 1\n", 1))
+            old = next(p for p in legacy["passes"] if p.get("effectKey") == "classicNoisedeck.noise")
+            self.assertEqual(value, old["defines"]["REFRACT_MODE"])
+            self.assertGreater(old["uniforms"]["refractAmt"], 0)
+            migrated = compile_graph((self.inputs / f"{name}.dsl").read_text())
+            new = next(p for p in migrated["passes"] if p.get("effectKey") == "filter.refract")
+            self.assertEqual(old["uniforms"]["refractAmt"], new["uniforms"]["amount"])
 
     def test_all_grade_presets_are_graded_with_active_parameters(self):
         definition = Path(__file__).resolve().parents[1] / "blender" / "noisemaker_blender" / "effects" / "filter" / "grade.json"

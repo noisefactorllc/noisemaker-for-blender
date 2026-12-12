@@ -144,6 +144,19 @@ fi
 failed=()
 summary=()
 
+if (( run_all )) || (( ${#gate_selection[@]} > 0 )) || [[ "$seen" == *"unit:parity/test_parity_summary.py"* ||
+    "$seen" == *"unit:parity/test_artistic_matrix.py"* ]]; then
+pin="$(tr -d '[:space:]' < parity/reference-revision)"
+[[ "$pin" =~ ^[0-9a-f]{40}$ ]] || fail "parity/reference-revision does not hold a full commit SHA"
+ref="$work/noisemaker"
+git clone --quiet --filter=blob:none --no-checkout "$REFERENCE_URL" "$ref"
+ref_sha="$(git -C "$ref" rev-parse --verify --quiet "$pin^{commit}")" \
+  || fail "reference revision $pin (parity/reference-revision) not found in $REFERENCE_URL"
+git -C "$ref" -c advice.detachedHead=false checkout --quiet --detach "$ref_sha"
+printf 'reference: %s at %s (pin %s)\n' "$REFERENCE_URL" "$ref_sha" "$pin"
+export NM_REFERENCE_ROOT="$ref"
+fi
+
 step "parity/test_*.py (unittest)"
 if (( run_all )); then
 if ! "$vpy" - "$repo/parity" "$work/unit.summary" <<'PY'
@@ -255,15 +268,6 @@ fi
 # --- 3. DSL compiler parity gates --------------------------------------------
 if (( run_all )) || (( ${#gate_selection[@]} > 0 )); then
 step "parity/compiler/check_*.py against the reference compiler"
-pin="$(tr -d '[:space:]' < parity/reference-revision)"
-[[ "$pin" =~ ^[0-9a-f]{40}$ ]] || fail "parity/reference-revision does not hold a full commit SHA"
-ref="$work/noisemaker"
-git clone --quiet --filter=blob:none --no-checkout "$REFERENCE_URL" "$ref"
-ref_sha="$(git -C "$ref" rev-parse --verify --quiet "$pin^{commit}")" \
-  || fail "reference revision $pin (parity/reference-revision) not found in $REFERENCE_URL"
-git -C "$ref" -c advice.detachedHead=false checkout --quiet --detach "$ref_sha"
-printf 'reference: %s at %s (pin %s)\n' "$REFERENCE_URL" "$ref_sha" "$pin"
-
 # The goldens are written into a scratch copy so the checkout's parity/out/
 # is left alone.
 gates="$work/gates"
@@ -271,7 +275,7 @@ mkdir -p "$gates/blender" "$gates/parity"
 cp -R blender/noisemaker_blender "$gates/blender/"
 cp -R tools "$gates/"
 cp -R parity/compiler parity/corpus parity/regen-compiler-goldens.sh "$gates/parity/"
-NM_REFERENCE_ROOT="$ref" bash "$gates/parity/regen-compiler-goldens.sh" | tail -n 1
+NM_REFERENCE_ROOT="$ref" bash "$gates/parity/regen-compiler-goldens.sh"
 
 gate_list=(lex parse compile expanded graph)
 (( run_all )) || gate_list=("${gate_selection[@]}")

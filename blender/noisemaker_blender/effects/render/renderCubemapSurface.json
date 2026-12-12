@@ -5,6 +5,8 @@
   "tags": [
     "3d"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "outputTex3d": "inputTex3d",
   "outputGeo": "screenGeoBuffer",
   "globals": {
@@ -17,6 +19,9 @@
         "v32": 32,
         "v64": 64,
         "v128": 128
+      },
+      "ui": {
+        "control": false
       }
     },
     "density": {
@@ -53,7 +58,10 @@
         0,
         1
       ],
-      "uniform": "cubeBasis"
+      "uniform": "cubeBasis",
+      "ui": {
+        "control": false
+      }
     },
     "bgColor": {
       "type": "color",
@@ -62,7 +70,10 @@
         0.02,
         0.02
       ],
-      "uniform": "bgColor"
+      "uniform": "bgColor",
+      "ui": {
+        "control": "color"
+      }
     },
     "bgAlpha": {
       "type": "float",

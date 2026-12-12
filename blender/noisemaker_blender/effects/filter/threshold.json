@@ -6,6 +6,8 @@
     "color",
     "edges"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "level": {
       "type": "float",

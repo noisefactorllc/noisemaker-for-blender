@@ -25,13 +25,14 @@ GOLDEN="$HERE/parity/out/adjust.golden.png"
 BAKED="/tmp/nm_bake_adjust.png"
 
 if [ ! -f "$GOLDEN" ]; then
-  echo "FAIL: golden $GOLDEN not present."
-  echo "      Seed it first (derived artifact), e.g.:"
-  echo "        NM_REFERENCE_ROOT=<ref> node tools/export-graph.mjs --file parity/programs/adjust.dsl parity/out/adjust.graph.json"
-  echo "        NM_JOBS='[{\"graph\":\"parity/out/adjust.graph.json\",\"out\":\"parity/out/adjust.golden.png\"}]' \\"
-  echo "          \"$BLENDER\" --factory-startup --python blender/harness/render_all.py"
+  echo "FAIL: supply the pinned reference adjust golden from scripts/parity-summary."
   exit 2
 fi
+
+: "${NM_REFERENCE_ROOT:?set NM_REFERENCE_ROOT to the pinned reference}"
+test "$(git -C "$NM_REFERENCE_ROOT" rev-parse HEAD)" = "$(cat "$HERE/parity/reference-revision")"
+export NM_INTEGRATION_INPUTS="$HERE/parity/out/compiler-inputs"
+node "$HERE/tools/fixture-routing.mjs" compiler "$HERE/parity/corpus" "$NM_INTEGRATION_INPUTS"
 
 rm -f "$BAKED"
 LOG="$(mktemp)"

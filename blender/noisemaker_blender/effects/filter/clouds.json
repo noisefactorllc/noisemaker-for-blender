@@ -6,20 +6,28 @@
     "noise"
   ],
   "defaultProgram": "search filter, synth\n\nsolid(color: #2d78f0)\n.clouds(scale: 0.55)\n.write(o0)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "scale": {
       "type": "float",
       "default": 0.25,
       "uniform": "scale",
       "min": 0.1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -27,7 +35,10 @@
       "uniform": "speed",
       "min": 0,
       "max": 4,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

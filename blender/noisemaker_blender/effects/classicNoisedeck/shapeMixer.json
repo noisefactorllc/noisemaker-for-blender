@@ -6,6 +6,8 @@
     "blend",
     "geometric"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "tex": {
       "type": "surface",
@@ -26,6 +28,9 @@
         "reflect": 7,
         "refract": 8,
         "subtract": 9
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "loopOffset": {
@@ -56,6 +61,9 @@
         "Misc:": null,
         "rings": 400,
         "sine": 410
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "loopScale": {
@@ -63,19 +71,28 @@
       "default": 80,
       "uniform": "loopScale",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "wrap": {
       "type": "boolean",
       "default": true,
-      "uniform": "wrap"
+      "uniform": "wrap",
+      "ui": {
+        "control": "checkbox"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "animate": {
       "type": "int",
@@ -85,6 +102,9 @@
         "off": 0,
         "forward": 1,
         "backward": -1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "palette": {
@@ -148,12 +168,19 @@
         "vibrant": 53,
         "vintage": 54,
         "vintagePhoto": 55
+      },
+      "ui": {
+        "category": "palette",
+        "control": "dropdown"
       }
     },
     "paletteMode": {
       "type": "int",
       "default": 0,
-      "uniform": "paletteMode"
+      "uniform": "paletteMode",
+      "ui": {
+        "control": false
+      }
     },
     "paletteOffset": {
       "type": "vec3",
@@ -162,7 +189,10 @@
         0.6,
         0.63
       ],
-      "uniform": "paletteOffset"
+      "uniform": "paletteOffset",
+      "ui": {
+        "control": "slider"
+      }
     },
     "paletteAmp": {
       "type": "vec3",
@@ -171,7 +201,10 @@
         0.5,
         0.5
       ],
-      "uniform": "paletteAmp"
+      "uniform": "paletteAmp",
+      "ui": {
+        "control": "slider"
+      }
     },
     "paletteFreq": {
       "type": "vec3",
@@ -180,7 +213,10 @@
         1,
         1
       ],
-      "uniform": "paletteFreq"
+      "uniform": "paletteFreq",
+      "ui": {
+        "control": "slider"
+      }
     },
     "palettePhase": {
       "type": "vec3",
@@ -189,7 +225,10 @@
         0.1,
         0
       ],
-      "uniform": "palettePhase"
+      "uniform": "palettePhase",
+      "ui": {
+        "control": "slider"
+      }
     },
     "cyclePalette": {
       "type": "int",
@@ -199,6 +238,10 @@
         "off": 0,
         "forward": 1,
         "backward": -1
+      },
+      "ui": {
+        "category": "palette",
+        "control": "dropdown"
       }
     },
     "rotatePalette": {
@@ -206,21 +249,33 @@
       "default": 0,
       "uniform": "rotatePalette",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "palette",
+        "control": "slider"
+      }
     },
     "repeatPalette": {
       "type": "int",
       "default": 1,
       "uniform": "repeatPalette",
       "min": 1,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "palette",
+        "control": "slider"
+      }
     },
     "levels": {
       "type": "int",
       "default": 0,
       "uniform": "levels",
       "min": 0,
-      "max": 32
+      "max": 32,
+      "ui": {
+        "category": "palette",
+        "control": "slider"
+      }
     }
   },
   "passes": [

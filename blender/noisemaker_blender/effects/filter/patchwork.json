@@ -7,27 +7,42 @@
     "edges",
     "artist"
   ],
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "squareSize",
+    "scale": 1.5
+  },
+  "loopLevel": "exact",
   "globals": {
     "squareSize": {
       "type": "float",
       "default": 16,
       "uniform": "squareSize",
       "min": 4,
-      "max": 64
+      "max": 64,
+      "ui": {
+        "control": "slider"
+      }
     },
     "relief": {
       "type": "float",
       "default": 50,
       "uniform": "relief",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "lightAngle": {
       "type": "float",
       "default": 135,
       "uniform": "lightAngle",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

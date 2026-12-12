@@ -6,20 +6,37 @@
     "util",
     "sim"
   ],
+  "tiling": "none",
+  "tilingReason": "reads shared cross-frame loop accumulator state (global_accum)",
+  "cooperatingGroups": [
+    {
+      "group": "loop",
+      "role": "reader",
+      "resources": {
+        "global_accum": "read"
+      }
+    }
+  ],
   "globals": {
     "alpha": {
       "type": "float",
       "default": 50,
       "uniform": "alpha",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "intensity": {
       "type": "float",
       "default": 100,
       "uniform": "intensity",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

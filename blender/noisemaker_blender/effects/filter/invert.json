@@ -5,6 +5,8 @@
   "tags": [
     "color"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "mode": {
       "type": "int",
@@ -13,6 +15,9 @@
       "choices": {
         "full": 0,
         "solarize": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     }
   },

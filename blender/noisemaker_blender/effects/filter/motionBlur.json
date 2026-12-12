@@ -6,18 +6,26 @@
     "lens",
     "blur"
   ],
+  "tiling": "none",
+  "tilingReason": "reads previous-frame feedback state (_selfTex)",
   "globals": {
     "amount": {
       "type": "float",
       "default": 50,
       "uniform": "amount",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "resetState": {
       "type": "boolean",
       "default": false,
-      "uniform": "resetState"
+      "uniform": "resetState",
+      "ui": {
+        "control": "button"
+      }
     }
   },
   "passes": [

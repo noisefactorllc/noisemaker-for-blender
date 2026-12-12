@@ -5,6 +5,8 @@
   "tags": [
     "distort"
   ],
+  "tiling": "none",
+  "tilingReason": "applies resolution-proportional horizontal aberration across the full frame",
   "globals": {
     "alpha": {
       "type": "float",
@@ -12,21 +14,30 @@
       "uniform": "alpha",
       "min": 0,
       "max": 1,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "float",
       "default": 1,
       "uniform": "speed",
       "min": 0,
-      "max": 5
+      "max": 5,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

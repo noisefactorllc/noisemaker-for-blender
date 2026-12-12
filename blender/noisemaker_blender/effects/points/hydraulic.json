@@ -5,40 +5,90 @@
   "tags": [
     "sim"
   ],
+  "tiling": "none",
+  "tilingReason": "reads and writes shared particle state buffers",
+  "cooperatingGroups": [
+    {
+      "group": "particles",
+      "role": "reader-writer",
+      "resources": {
+        "global_xyz": "read-write",
+        "global_vel": "read-write",
+        "global_rgba": "read-write"
+      }
+    }
+  ],
+  "outputXyz": "global_xyz",
+  "outputVel": "global_vel",
+  "outputRgba": "global_rgba",
   "globals": {
     "heightTex": {
       "type": "surface",
       "default": "none",
-      "colorModeUniform": "fieldActive"
+      "colorModeUniform": "fieldActive",
+      "unset": "chain",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "diffuseTex": {
       "type": "surface",
       "default": "none",
-      "colorModeUniform": "diffuseActive"
+      "colorModeUniform": "diffuseActive",
+      "unset": "own",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "stride": {
-      "type": "float",
+      "type": "int",
       "default": 10,
       "uniform": "stride",
       "min": 1,
-      "max": 1000
+      "max": 1000,
+      "ui": {
+        "category": "agents",
+        "control": "slider"
+      }
     },
     "quantize": {
       "type": "boolean",
       "default": false,
-      "uniform": "quantize"
+      "uniform": "quantize",
+      "ui": {
+        "category": "agents",
+        "control": "checkbox"
+      }
     },
     "inverse": {
       "type": "boolean",
       "default": false,
-      "uniform": "inverse"
+      "uniform": "inverse",
+      "ui": {
+        "category": "agents",
+        "control": "checkbox"
+      }
     },
     "inputWeight": {
-      "type": "float",
+      "type": "int",
       "default": 100,
       "uniform": "inputWeight",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "agents",
+        "control": "slider"
+      }
+    },
+    "stateSize": {
+      "type": "int",
+      "default": 256,
+      "uniform": "stateSize",
+      "ui": {
+        "control": false
+      }
     }
   },
   "passes": [
@@ -86,12 +136,10 @@
     "global_hydraulic_base_color": {
       "width": {
         "param": "stateSize",
-        "inherit": true,
         "default": 256
       },
       "height": {
         "param": "stateSize",
-        "inherit": true,
         "default": 256
       },
       "format": "rgba8"

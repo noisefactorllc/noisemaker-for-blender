@@ -27,7 +27,7 @@ from ..runtime import async_overlay
 from ..runtime.diagnostics import DiagnosticCollector
 from ..runtime.pipeline import (resolve_dimension, resolve_surface_format,
                                 build_texture_pooling_plan,
-                                feedback_surface_plan)
+                                feedback_surface_plan, simulation_passes)
 
 _FS_TRI = {"pos": [(-1.0, -1.0), (3.0, -1.0), (-1.0, 3.0)]}
 from .slab import _MAX_DRAW_SLAB, slab_ranges  # noqa: E402  (GPU-free helper)
@@ -264,7 +264,20 @@ class GpuBackend:
         # 8aa4cf64 + fa0e6b35) drives end-of-frame frame_persist().
         self._feedback_surfaces, self._persistent_surfaces = \
             feedback_surface_plan(graph)
-        self.texture_aliases = build_texture_pooling_plan(graph)
+        steps = simulation_passes(graph, getattr(self, "width", self.size),
+                                  getattr(self, "height", self.size), uniforms)
+        held = set()
+        self._phase_surfaces = {True: set(), False: set()}
+        self._phase_starts = {}
+        for index, render_pass in enumerate(graph.passes):
+            outputs = render_pass.get("outputs") or render_pass.get("storageTextures") or {}
+            if index in steps:
+                held.update(outputs.values())
+            for tid in outputs.values():
+                if tid.startswith("global_"):
+                    self._phase_surfaces[index in steps].add(tid[7:])
+        self._phase_surfaces[False] -= self._phase_surfaces[True]
+        self.texture_aliases = build_texture_pooling_plan(graph, held)
         self.pool_key = {}
         for tid, spec in texspecs.items():
             if tid.startswith("global_"):
@@ -282,11 +295,29 @@ class GpuBackend:
                 self.pool[key] = self._new_off(w, h, key[3])
 
     def frame_begin(self):
+        self._phase_writes = None
         for name, s in self.surfaces.items():
             self.frame_read[name] = s.read
             self.frame_write[name] = s.write
 
+    def begin_phase(self, simulation):
+        if self._phase_writes is None:
+            self._phase_writes = set()
+        for name in self._phase_surfaces[simulation]:
+            if (_is_state_surface(name) or name in self._feedback_surfaces or
+                    name in self._persistent_surfaces):
+                continue
+            previous = self._phase_starts.get(name)
+            if previous:
+                self.frame_read[name], self.frame_write[name] = previous[1], previous[0]
+            self._phase_starts[name] = self.frame_read[name], self.frame_write[name]
+
     def frame_persist(self):
+        if getattr(self, "_phase_writes", None) is not None:
+            for name in self._phase_writes:
+                self.surfaces[name].read = self.frame_read[name]
+                self.surfaces[name].write = self.frame_write[name]
+            return
         # end-of-frame double-buffer resolution (reference/04 §10.7). State surfaces, graph
         # feedback surfaces (read-before-write AND written; upstream 5a8e8f67) and textures
         # the graph marks explicitly persistent (upstream fa0e6b35) persist their within-frame
@@ -323,6 +354,8 @@ class GpuBackend:
     def swap_after_write(self, tid):
         if tid.startswith("global_"):
             n = tid[len("global_"):]
+            if self._phase_writes is not None:
+                self._phase_writes.add(n)
             self.frame_read[n], self.frame_write[n] = self.frame_write[n], self.frame_read[n]
 
     def free(self):
@@ -498,11 +531,11 @@ class GpuBackend:
                 self._set_uniform(shader, ctype, name, merged.get(rev.get(name, name)))
         blk = desc.get("uniformBlock")
         if blk:
-            # explicit std140 block (remap's zone-config UBO) bound alongside push constants. Pack
-            # the logical zone uniforms into the array via the effect's layout (port of webgl2
-            # packUniformsWithLayout). Hold the ref on self so it outlives the draw.
-            slots = blk["members"][0][2]
-            packed = std140.pack_with_layout(merged, blk["layout"], slots)
+            if blk.get("source") in ("audioWaveform", "audioSpectrum"):
+                packed = std140.pack_audio(blk, merged)
+            else:
+                slots = blk["members"][0][2]
+                packed = std140.pack_with_layout(merged, blk["layout"], slots)
             self._live_block_ubo = self._update_ubo(shader, blk["instance"], packed)
             shader.uniform_block(blk["instance"], self._live_block_ubo)
         for slot, stype, name in desc.get("samplers", []):

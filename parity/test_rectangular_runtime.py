@@ -1,5 +1,7 @@
 """Rectangular engine uniforms and resource contracts, without a GPU context."""
 
+import math
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -96,6 +98,26 @@ class RectangularRuntimeTests(unittest.TestCase):
             backend.last_pass["viewportResolved"],
             {"x": 1, "y": 32, "w": 32, "h": 32},
         )
+
+    def test_default_view_globals_match_column_major_projection(self):
+        engine = pipeline.default_engine(256, 0.25, 0, width=256, height=128)
+        self.assertEqual(engine["viewMatrix"], [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -5, 1])
+        self.assertEqual(engine["viewPosition"], [0, 0, 5])
+        self.assertEqual((engine["viewNear"], engine["viewFar"]), (0.1, 1000))
+        self.assertEqual(engine["viewOrthoHeight"], 2)
+        self.assertAlmostEqual(engine["viewTanHalfFov"], 0.5773502691896257)
+        matrix = struct.unpack("<16f", struct.pack("<16f", *engine["projectionMatrix"]))
+        self.assertEqual(matrix, (0.8660253882408142, 0, 0, 0, 0, 1.7320507764816284, 0, 0,
+                                  0, 0, -1.0002000331878662, -1, 0, 0, -0.20002000033855438, 0))
+
+    def test_submission_preserves_authored_rotation_and_converts_view_renderers(self):
+        for func in ("renderLandscape3d", "pointsRender", "pointsBillboardRender"):
+            original = {"func": func, "uniforms": {"rotation": [90, 0, 180]}}
+            submitted = pipeline._resolve_pass_uniforms(original, 0, {})
+            self.assertEqual(submitted["uniforms"]["rotation"], [math.pi / 2, 0, math.pi])
+            self.assertEqual(original["uniforms"]["rotation"], [90, 0, 180])
+        original = {"func": "rotate", "uniforms": {"rotation": 90}}
+        self.assertEqual(pipeline._resolve_pass_uniforms(original, 0, {})["uniforms"]["rotation"], 90)
 
     def test_legacy_size_and_rectangular_engine_uniforms(self):
         square = pipeline.default_engine(64, 0.25, 2)

@@ -7,27 +7,39 @@
     "edges",
     "artist"
   ],
+  "tiling": "none",
+  "tilingReason": "uses shared global pigment state (global_wc_state)",
+  "loopLevel": "exact",
   "globals": {
     "detail": {
       "type": "float",
       "default": 50,
       "uniform": "detail",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "shadowIntensity": {
       "type": "float",
       "default": 40,
       "uniform": "shadowIntensity",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "paperTexture": {
       "type": "float",
       "default": 30,
       "uniform": "paperTexture",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

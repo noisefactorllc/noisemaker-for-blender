@@ -12,7 +12,7 @@
 # returns diagnostics rather than raising, so dump-compile.mjs also writes B5oBsA.compile.json
 # (check_compile includes it); expanded/graph still fail and leave no golden
 # (the gates EXCLUDE/skip it); its tokens/ast goldens are still written (it lexes + parses fine).
-set -u
+set -eu
 cd "$(dirname "$0")/.." || exit 1                       # repo root
 ROOT="${NM_REFERENCE_ROOT:-../noisemaker}"
 export NM_REFERENCE_ROOT="$ROOT"
@@ -21,8 +21,9 @@ if [ ! -d "$ROOT/shaders" ]; then
   exit 1
 fi
 mkdir -p parity/out
+node tools/fixture-routing.mjs compiler parity/corpus parity/out/compiler-inputs
 n=0
-for f in parity/corpus/*.dsl; do
+for f in parity/out/compiler-inputs/ir/*.dsl; do
   name="$(basename "$f" .dsl)"; n=$((n + 1))
   # tokens + ast: every program (incl. B5oBsA) lexes + parses.
   node tools/dump-tokens.mjs "$f"   > "parity/out/$name.tokens.json"   2>/dev/null || rm -f "parity/out/$name.tokens.json"
@@ -35,4 +36,4 @@ for f in parity/corpus/*.dsl; do
   node tools/export-graph.mjs --file "$f" "parity/out/$name.graph.json" >/dev/null 2>&1 || rm -f "parity/out/$name.graph.json"
   echo "  $name"
 done
-echo "regenerated compiler goldens for $n corpus programs -> parity/out/ (B5oBsA compile golden is written since the checkpoint-era diagnostic change; B5oBsA expanded/graph intentionally absent)"
+echo "regenerated compiler goldens for $n IR inputs -> parity/out/ (B5oBsA compile golden is written since the checkpoint-era diagnostic change; B5oBsA expanded/graph intentionally absent)"

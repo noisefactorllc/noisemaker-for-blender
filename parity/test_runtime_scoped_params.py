@@ -28,7 +28,7 @@ class RecordingBackend:
 
 SOURCE = ("search synth, mixer, filter, render\n"
           "reactionDiffusion(zoom: x4)"
-          ".blendMode(tex: reactionDiffusion(zoom: x16)).write(o0)\n"
+          ".blendMode(blendTex: reactionDiffusion(zoom: x16)).write(o0)\n"
           "render(o0)")
 
 VOLUME_SOURCE = ("search synth3d, filter3d, render\n"

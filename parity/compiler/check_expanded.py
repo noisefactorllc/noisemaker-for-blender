@@ -39,7 +39,7 @@ sys.path.insert(0, os.path.dirname(ADDON))                   # .../blender (pare
 from noisemaker_blender.compiler.compile import compile      # noqa: E402
 from noisemaker_blender.compiler.expander import expand       # noqa: E402
 
-CORPUS = os.path.join(PARITY, "corpus")
+CORPUS = os.path.join(PARITY, "out", "compiler-inputs", "ir")
 OUT = os.path.join(PARITY, "out")
 
 # Excluded: compile-time errors mean there is no expanded golden.

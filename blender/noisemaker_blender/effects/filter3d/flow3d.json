@@ -6,6 +6,8 @@
     "3d",
     "sim"
   ],
+  "tiling": "none",
+  "tilingReason": "reads and writes persistent 3D agent state (global_flow3d_*) and scatters points",
   "outputTex3d": "global_flow3d_blended",
   "outputGeo": "geoBuffer",
   "globals": {
@@ -18,6 +20,9 @@
         "x32": 32,
         "x64": 64,
         "x128": 128
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "behavior": {
@@ -32,56 +37,80 @@
         "chaotic": 4,
         "randomMix": 5,
         "meandering": 10
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "density": {
-      "type": "float",
+      "type": "int",
       "default": 20,
       "uniform": "density",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "stride": {
       "type": "float",
       "default": 1,
       "uniform": "stride",
       "min": 0.1,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "control": "slider"
+      }
     },
     "strideDeviation": {
       "type": "float",
       "default": 0.05,
       "uniform": "strideDeviation",
       "min": 0,
-      "max": 0.5
+      "max": 0.5,
+      "ui": {
+        "control": "slider"
+      }
     },
     "kink": {
       "type": "float",
       "default": 1,
       "uniform": "kink",
       "min": 0,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "control": "slider"
+      }
     },
     "intensity": {
-      "type": "float",
+      "type": "int",
       "default": 90,
       "uniform": "intensity",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "inputIntensity": {
-      "type": "float",
+      "type": "int",
       "default": 50,
       "uniform": "inputIntensity",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "lifetime": {
-      "type": "float",
+      "type": "int",
       "default": 30,
       "uniform": "lifetime",
       "min": 0,
-      "max": 60
+      "max": 60,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -125,14 +154,12 @@
       "viewport": {
         "width": {
           "param": "volumeSize",
-          "default": 32,
-          "inputOverride": "inputTex3d"
+          "default": 32
         },
         "height": {
           "param": "volumeSize",
           "power": 2,
-          "default": 1024,
-          "inputOverride": "inputTex3d"
+          "default": 1024
         }
       }
     },
@@ -149,14 +176,12 @@
       "viewport": {
         "width": {
           "param": "volumeSize",
-          "default": 32,
-          "inputOverride": "inputTex3d"
+          "default": 32
         },
         "height": {
           "param": "volumeSize",
           "power": 2,
-          "default": 1024,
-          "inputOverride": "inputTex3d"
+          "default": 1024
         }
       }
     },
@@ -180,14 +205,12 @@
       "viewport": {
         "width": {
           "param": "volumeSize",
-          "default": 32,
-          "inputOverride": "inputTex3d"
+          "default": 32
         },
         "height": {
           "param": "volumeSize",
           "power": 2,
-          "default": 1024,
-          "inputOverride": "inputTex3d"
+          "default": 1024
         }
       }
     },
@@ -207,14 +230,12 @@
       "viewport": {
         "width": {
           "param": "volumeSize",
-          "default": 32,
-          "inputOverride": "inputTex3d"
+          "default": 32
         },
         "height": {
           "param": "volumeSize",
           "power": 2,
-          "default": 1024,
-          "inputOverride": "inputTex3d"
+          "default": 1024
         }
       }
     }

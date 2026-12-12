@@ -6,50 +6,56 @@
     "noise"
   ],
   "defaultProgram": "search filter, synth\n\nperlin(scale: 100)\n  .strayHair(density: 1, alpha: 1)\n  .write(o0)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "density": {
       "type": "float",
       "default": 0.5,
       "uniform": "density",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "alpha": {
       "type": "float",
       "default": 0.5,
       "uniform": "alpha",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [
     {
-      "name": "blend",
-      "program": "strayHairBlend",
+      "name": "main",
+      "program": "strayHair",
       "inputs": {
-        "inputTex": "inputTex",
-        "overlayTex": "overlayTex"
+        "inputTex": "inputTex"
       },
       "outputs": {
         "fragColor": "outputTex"
       },
       "uniforms": {
+        "density": "density",
+        "seed": "seed",
         "alpha": "alpha"
       }
     }
   ],
-  "textures": {
-    "overlayTex": {
-      "width": "screen",
-      "height": "screen",
-      "format": "rgba8"
-    }
-  }
+  "textures": {}
 }

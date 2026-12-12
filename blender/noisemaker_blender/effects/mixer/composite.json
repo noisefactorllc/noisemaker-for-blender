@@ -1,15 +1,25 @@
 {
   "name": "Composite",
-  "namespace": "classicNoisedeck",
+  "namespace": "mixer",
   "func": "composite",
   "tags": [
     "color"
   ],
+  "paramAliases": {
+    "tex": "blendTex"
+  },
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "blendTex": {
       "type": "surface",
       "default": "none",
-      "uniform": "tex"
+      "uniform": "tex",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "blendMode": {
       "type": "int",
@@ -32,6 +42,27 @@
         "mix": 13,
         "psychedelic": 14,
         "psychedelic2": 15
+      },
+      "displayOrder": [
+        "aBBlack",
+        "aBColorBlack",
+        "aBHue",
+        "aBSaturation",
+        "aBValue",
+        "bABlack",
+        "bAColorBlack",
+        "bAHue",
+        "bASaturation",
+        "bAValue",
+        "colorSplash",
+        "greenscreenAB",
+        "greenscreenBA",
+        "mix",
+        "psychedelic",
+        "psychedelic2"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "inputColor": {
@@ -41,21 +72,30 @@
         0,
         0
       ],
-      "uniform": "inputColor"
+      "uniform": "inputColor",
+      "ui": {
+        "control": "color"
+      }
     },
     "range": {
       "type": "float",
       "default": 20,
       "uniform": "range",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "mix": {
       "type": "float",
       "default": 50,
       "uniform": "mixAmt",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -64,7 +104,7 @@
       "program": "composite",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "blendTex"
       },
       "outputs": {
         "fragColor": "outputTex"

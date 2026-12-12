@@ -5,6 +5,9 @@
   "tags": [
     "transform"
   ],
+  "tiling": "none",
+  "tilingReason": "rotates input coordinates across the full frame",
+  "loopLevel": "exact",
   "globals": {
     "rotation": {
       "type": "float",
@@ -12,7 +15,10 @@
       "uniform": "rotation",
       "min": -180,
       "max": 180,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "wrap": {
       "type": "int",
@@ -22,6 +28,9 @@
         "mirror": 0,
         "repeat": 1,
         "clamp": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "speed": {
@@ -30,7 +39,10 @@
       "uniform": "speed",
       "min": -4,
       "max": 4,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

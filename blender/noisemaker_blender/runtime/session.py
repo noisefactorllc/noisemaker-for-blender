@@ -165,7 +165,7 @@ class RenderSession:
         validate_execution(graph)
         if parameters:
             self._apply_parameters(graph, parameters)
-        backend = self._backend_factory(self._shaders_root, width=width, height=height)
+        backend = self._backend_factory(graph.shader_effects(self._shaders_root), width=width, height=height)
         try:
             max_texture_size = getattr(backend, "max_texture_size", None)
             if callable(max_texture_size):
@@ -434,7 +434,7 @@ class RenderSession:
     def _render_at(self, time, frame, delta_time=0.0, external_state=None,
                    parameter_overrides=None):
         engine = pipeline.default_engine(self.width, time, frame, delta_time,
-                                         width=self.width, height=self.height)
+                                         width=self.width, height=self.height, external_state=external_state)
         lookup = dict(engine)
         lookup.update(pipeline.collect_default_uniforms(self.graph))
         self._gpu_mutated = True
@@ -442,7 +442,8 @@ class RenderSession:
         for render_pass in self.graph.passes:
             if pipeline.should_skip(render_pass, lookup):
                 continue
-            effective = pipeline._resolve_pass_uniforms(render_pass, time, external_state or {})
+            effective = pipeline._resolve_pass_uniforms(
+                render_pass, time, external_state or {}, legacy=bool(self.graph.data.get("legacyEdition")))
             overrides = (parameter_overrides or {}).get(id(render_pass))
             if overrides:
                 effective = dict(effective)

@@ -5,13 +5,18 @@
   "tags": [
     "edges"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "level": {
       "type": "float",
       "default": 0.5,
       "uniform": "level",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

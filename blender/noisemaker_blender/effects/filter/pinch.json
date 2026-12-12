@@ -5,6 +5,9 @@
   "tags": [
     "distort"
   ],
+  "tiling": "none",
+  "tilingReason": "remaps radial UV coordinates across the full frame",
+  "loopLevel": "exact",
   "globals": {
     "strength": {
       "type": "float",
@@ -12,12 +15,18 @@
       "uniform": "strength",
       "min": 0,
       "max": 100,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "aspectLens": {
       "type": "boolean",
       "default": true,
-      "uniform": "aspectLens"
+      "uniform": "aspectLens",
+      "ui": {
+        "control": "checkbox"
+      }
     },
     "wrap": {
       "type": "int",
@@ -27,6 +36,9 @@
         "mirror": 0,
         "repeat": 1,
         "clamp": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "rotation": {
@@ -34,12 +46,18 @@
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "control": "slider"
+      }
     },
     "antialias": {
       "type": "boolean",
       "default": true,
-      "uniform": "antialias"
+      "uniform": "antialias",
+      "ui": {
+        "control": "checkbox"
+      }
     }
   },
   "passes": [

@@ -7,6 +7,8 @@
     "palette"
   ],
   "defaultProgram": "search filter, synth\n\nnoise()\n  .tetraCosine()\n  .write(o0)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "uniformLayout": {
     "offsetR": {
       "slot": 0,
@@ -91,6 +93,9 @@
         "hsv": 1,
         "oklab": 2,
         "oklch": 3
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "offsetR": {
@@ -98,84 +103,132 @@
       "default": 0.5,
       "uniform": "offsetR",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "offset",
+        "control": "slider"
+      }
     },
     "offsetG": {
       "type": "float",
       "default": 0.5,
       "uniform": "offsetG",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "offset",
+        "control": "slider"
+      }
     },
     "offsetB": {
       "type": "float",
       "default": 0.5,
       "uniform": "offsetB",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "offset",
+        "control": "slider"
+      }
     },
     "ampR": {
       "type": "float",
       "default": 0.5,
       "uniform": "ampR",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "amplitude",
+        "control": "slider"
+      }
     },
     "ampG": {
       "type": "float",
       "default": 0.5,
       "uniform": "ampG",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "amplitude",
+        "control": "slider"
+      }
     },
     "ampB": {
       "type": "float",
       "default": 0.5,
       "uniform": "ampB",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "amplitude",
+        "control": "slider"
+      }
     },
     "freqR": {
       "type": "int",
       "default": 1,
       "uniform": "freqR",
       "min": 0,
-      "max": 4
+      "max": 4,
+      "ui": {
+        "category": "frequency",
+        "control": "slider"
+      }
     },
     "freqG": {
       "type": "int",
       "default": 1,
       "uniform": "freqG",
       "min": 0,
-      "max": 4
+      "max": 4,
+      "ui": {
+        "category": "frequency",
+        "control": "slider"
+      }
     },
     "freqB": {
       "type": "int",
       "default": 1,
       "uniform": "freqB",
       "min": 0,
-      "max": 4
+      "max": 4,
+      "ui": {
+        "category": "frequency",
+        "control": "slider"
+      }
     },
     "phaseR": {
       "type": "float",
       "default": 0,
       "uniform": "phaseR",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "phase",
+        "control": "slider"
+      }
     },
     "phaseG": {
       "type": "float",
       "default": 0.33,
       "uniform": "phaseG",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "phase",
+        "control": "slider"
+      }
     },
     "phaseB": {
       "type": "float",
       "default": 0.67,
       "uniform": "phaseB",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "phase",
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "float",
@@ -185,28 +238,42 @@
         "none": 0,
         "fwd": 1,
         "back": -1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "repeat": {
-      "type": "float",
+      "type": "int",
       "default": 1,
       "uniform": "repeat",
       "min": 0,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "mapping",
+        "control": "slider"
+      }
     },
     "offset": {
       "type": "float",
       "default": 0,
       "uniform": "offset",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "mapping",
+        "control": "slider"
+      }
     },
     "alpha": {
       "type": "float",
       "default": 1,
       "uniform": "alpha",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

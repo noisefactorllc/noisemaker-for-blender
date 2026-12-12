@@ -253,6 +253,8 @@ def _register_effect_into(
             "uniform": spec.get("uniform"),
             "choices": choices,
         }
+        if spec.get("inheritsSeed") is True:
+            arg["inheritsSeed"] = True
         args.append(arg)
 
     ops_map[op_key] = {"name": func, "args": args}

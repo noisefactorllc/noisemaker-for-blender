@@ -1,15 +1,25 @@
 {
   "name": "Coalesce",
-  "namespace": "classicNoisedeck",
+  "namespace": "mixer",
   "func": "coalesce",
   "tags": [
     "blend",
     "distort"
   ],
+  "paramAliases": {
+    "tex": "blendTex"
+  },
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "blendTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "blendMode": {
       "type": "int",
@@ -42,6 +52,37 @@
         "screen": 16,
         "softLight": 17,
         "subtract": 18
+      },
+      "displayOrder": [
+        "add",
+        "alpha",
+        "brightnessAB",
+        "brightnessBA",
+        "cloak",
+        "colorBurn",
+        "colorDodge",
+        "darken",
+        "difference",
+        "exclusion",
+        "glow",
+        "hardLight",
+        "hueAB",
+        "hueBA",
+        "lighten",
+        "mix",
+        "multiply",
+        "negation",
+        "overlay",
+        "phoenix",
+        "reflect",
+        "saturationAB",
+        "saturationBA",
+        "screen",
+        "softLight",
+        "subtract"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "mix": {
@@ -49,35 +90,54 @@
       "default": 0,
       "uniform": "mixAmt",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "refractAAmt": {
       "type": "float",
       "default": 0,
       "uniform": "refractAAmt",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "refract",
+        "control": "slider"
+      }
     },
     "refractBAmt": {
       "type": "float",
       "default": 0,
       "uniform": "refractBAmt",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "refract",
+        "control": "slider"
+      }
     },
     "refractADir": {
       "type": "float",
       "default": 0,
       "uniform": "refractADir",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "category": "refract",
+        "control": "slider"
+      }
     },
     "refractBDir": {
       "type": "float",
       "default": 0,
       "uniform": "refractBDir",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "category": "refract",
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -86,7 +146,7 @@
       "program": "coalesce",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "blendTex"
       },
       "outputs": {
         "fragColor": "outputTex"

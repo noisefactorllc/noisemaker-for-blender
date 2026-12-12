@@ -5,6 +5,8 @@
   "tags": [
     "distort"
   ],
+  "tiling": "none",
+  "tilingReason": "displaces input coordinates by resolution-proportional Perlin UV offsets",
   "globals": {
     "displacement": {
       "type": "float",
@@ -12,12 +14,18 @@
       "uniform": "displacement",
       "min": 0,
       "max": 0.25,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "antialias": {
       "type": "boolean",
       "default": true,
-      "uniform": "antialias"
+      "uniform": "antialias",
+      "ui": {
+        "control": "checkbox"
+      }
     }
   },
   "passes": [

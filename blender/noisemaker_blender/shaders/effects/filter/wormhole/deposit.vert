@@ -12,7 +12,7 @@ float oklabL(vec3 rgb) {
     float l_ = pow(max(l, 0.0), 1.0 / 3.0);
     float m_ = pow(max(m, 0.0), 1.0 / 3.0);
     float s_ = pow(max(s, 0.0), 1.0 / 3.0);
-    return 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
+    return dot(vec3(0.2104542553, 0.7936177850, -0.0040720468), vec3(l_, m_, s_));
 }
 
 void main() {

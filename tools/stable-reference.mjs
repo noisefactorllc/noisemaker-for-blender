@@ -15,7 +15,7 @@ async function loadEffectParser (parser) {
       if (url !== parser) return result
       const source = Buffer.from(result.source).toString('utf8')
       const markers = [
-        ["const allowMixed = true", "const allowMixed = nameToken.lexeme === 'midi' || nameToken.lexeme === 'audio'"],
+        ["const allowMixed = true", "const allowMixed = nameToken.lexeme === 'midi' || nameToken.lexeme === 'audio' || nameToken.lexeme === 'use'"],
         ["'LPAREN', 'LBRACKET', 'LBRACE',", "'LPAREN', 'LBRACKET',"],
         [/^            case 'LBRACE': \{[\s\S]*?^            }\n(?=            default:)/m, '']
       ]

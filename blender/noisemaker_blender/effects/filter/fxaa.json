@@ -6,27 +6,39 @@
     "antialiasing"
   ],
   "defaultProgram": "search filter, synth\n\npattern(type: stripes, scale: 10, rotation: 30, smoothness: 0.001, bgColor: #666666)\n  .fxaa()\n  .write(o0)",
+  "tiling": "overlap",
+  "samplingRadius": 1,
+  "loopLevel": "exact",
   "globals": {
     "strength": {
       "type": "float",
       "default": 1,
       "uniform": "strength",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "sharpness": {
       "type": "float",
       "default": 1,
       "uniform": "sharpness",
       "min": 0.1,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "control": "slider"
+      }
     },
     "threshold": {
       "type": "float",
       "default": 0,
       "uniform": "threshold",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

@@ -5,6 +5,7 @@
   "tags": [
     "fractal"
   ],
+  "tiling": "exact",
   "uniformLayout": {
     "resolution": {
       "slot": 0,
@@ -94,6 +95,21 @@
         "scepterValley": 3,
         "seahorseValley": 1,
         "spiralGalaxy": 7
+      },
+      "displayOrder": [
+        "manual",
+        "birdOfParadise",
+        "doubleSpiral",
+        "elephantValley",
+        "feigenbaum",
+        "miniBrot",
+        "scepterValley",
+        "seahorseValley",
+        "spiralGalaxy"
+      ],
+      "ui": {
+        "category": "fractal",
+        "control": "dropdown"
       }
     },
     "outputMode": {
@@ -106,6 +122,10 @@
         "orbitTrap": 3,
         "smoothIteration": 0,
         "stripeAverage": 2
+      },
+      "ui": {
+        "category": "fractal",
+        "control": "dropdown"
       }
     },
     "iterations": {
@@ -113,28 +133,44 @@
       "default": 500,
       "uniform": "iterations",
       "min": 50,
-      "max": 2000
+      "max": 2000,
+      "ui": {
+        "category": "fractal",
+        "control": "slider"
+      }
     },
     "centerX": {
       "type": "float",
       "default": -0.5,
       "uniform": "centerHiX",
       "min": -3,
-      "max": 3
+      "max": 3,
+      "ui": {
+        "category": "navigation",
+        "control": "slider"
+      }
     },
     "centerY": {
       "type": "float",
       "default": 0,
       "uniform": "centerHiY",
       "min": -3,
-      "max": 3
+      "max": 3,
+      "ui": {
+        "category": "navigation",
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "float",
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "category": "navigation",
+        "control": "slider"
+      }
     },
     "zoomSpeed": {
       "type": "float",
@@ -142,21 +178,33 @@
       "uniform": "zoomSpeed",
       "min": 0,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     },
     "zoomDepth": {
       "type": "float",
       "default": 0,
       "uniform": "zoomDepth",
       "min": 0,
-      "max": 14
+      "max": 14,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     },
     "stripeFreq": {
       "type": "float",
       "default": 5,
       "uniform": "stripeFreq",
       "min": 0.5,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "category": "output",
+        "control": "slider"
+      }
     },
     "trapShape": {
       "type": "int",
@@ -166,6 +214,10 @@
         "circle": 2,
         "cross": 1,
         "point": 0
+      },
+      "ui": {
+        "category": "output",
+        "control": "dropdown"
       }
     },
     "lightAngle": {
@@ -173,12 +225,20 @@
       "default": 45,
       "uniform": "lightAngle",
       "min": 0,
-      "max": 360
+      "max": 360,
+      "ui": {
+        "category": "output",
+        "control": "slider"
+      }
     },
     "invert": {
       "type": "boolean",
       "default": false,
-      "uniform": "invert"
+      "uniform": "invert",
+      "ui": {
+        "category": "output",
+        "control": "checkbox"
+      }
     }
   },
   "passes": [

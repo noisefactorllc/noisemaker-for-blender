@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(ADDON))                   # .../blender (pare
 
 from noisemaker_blender.compiler.lexer import lex            # noqa: E402
 
-CORPUS = os.path.join(PARITY, "corpus")
+CORPUS = os.path.join(PARITY, "out", "compiler-inputs", "ir")
 OUT = os.path.join(PARITY, "out")
 
 # Field order of a golden token object. We compare these exactly (semantic equality of the

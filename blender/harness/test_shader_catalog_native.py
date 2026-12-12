@@ -16,10 +16,6 @@ from noisemaker_blender.backend.gpu_backend import GpuBackend
 
 EVIDENCE = Path(os.environ["NM_EVIDENCE_DIR"]).resolve()
 EVIDENCE.mkdir(parents=True, exist_ok=True)
-KNOWN_UNSUPPORTED = {
-    "synth/scope/scope.createinfo.json",
-    "synth/spectrum/spectrum.createinfo.json",
-}
 
 
 def _declared_variants(shaders, namespace, effect, program):
@@ -79,13 +75,12 @@ def run():
                 except Exception as exc:
                     failure = {"shader": name, "defines": defines,
                                "error": repr(exc), "traceback": traceback.format_exc()}
-                    field = "known_unsupported" if name in KNOWN_UNSUPPORTED else "unexpected_failures"
-                    result[field].append(failure)
-        assert len(files) == 309, "packaged shader denominator changed"
+                    result["unexpected_failures"].append(failure)
+        assert len(files) == 303, "packaged shader denominator changed"
         assert len(result["executed"]) == len(files)
         assert not result["unexpected_failures"], "%d unexpected shader compile failures" % len(result["unexpected_failures"])
-        assert {entry["shader"] for entry in result["known_unsupported"]} == KNOWN_UNSUPPORTED
-        result["status"] = "qualified_with_known_unsupported"
+        assert len(result["compiled"]) == len(files)
+        result["status"] = "qualified"
     except Exception as exc:
         result["error"] = repr(exc)
         result["traceback"] = traceback.format_exc()

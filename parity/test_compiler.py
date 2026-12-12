@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compiler parity tests for DSL compilation and graph generation."""
 
+import json
 import math
 import sys
 import unittest
@@ -29,6 +30,52 @@ def source_position(source, line, column):
     assert len(matches) == 1, f"Expected 1 match for line {line}, col {column}, got {len(matches)}"
     pos = matches[0].position
     return {"start": pos["start"], "end": pos["end"]}
+
+
+class PartAndDrawTests(unittest.TestCase):
+    def result(self, body):
+        return compile("search synth, filter\n" + body)
+
+    def test_keyed_part_and_local_seed(self):
+        source = 'seed 7\npart fill { noise(_id: "paint") }\nuse(fill, _id: "layer").write(o0)'
+        node = self.result(source)["plans"][0]["chain"][0]
+        self.assertEqual((node["keyName"], node["usePath"], node["args"]["seed"]),
+                         ("paint", ["layer"], 95))
+        self.assertEqual(node["inheritedSeeds"], {"seed": True})
+        source = 'part fill { noise() }\nuse(fill, _seed: 3).write(o0)'
+        self.assertEqual(self.result(source)["plans"][0]["chain"][0]["args"]["seed"], 2)
+
+    def test_part_let_override_and_recursion(self):
+        source = 'part fill { let a = 4\nnoise(scaleX: a) }\nuse(fill, a: 6).write(o0)'
+        args = self.result(source)["plans"][0]["chain"][0]["args"]
+        self.assertEqual(args["scaleX"], {"_varRef": "a", "value": 6})
+        bad = self.result('seed 0\npart foo { .use(foo) }\nnoise().use(foo).write(o0)')
+        self.assertEqual(bad["diagnostics"][0]["code"], "S012")
+        self.assertIn("foo -> foo", bad["diagnostics"][0]["message"])
+
+    def test_maybe_and_part_choice(self):
+        off = self.result('maybe(0) {noise().write(o0)}\nnoise().write(o1)')["plans"]
+        self.assertEqual(off[0]["then"], [])
+        self.assertEqual(off[1]["chain"][0]["occurrence"], "noise_2")
+        for chance, expected in [(0, ["synth.noise", "_write"]),
+                                 (1, ["synth.noise", "filter.invert", "_write"])]:
+            chain = self.result(f'noise().maybe({chance}) {{ .invert() }}.write(o0)')["plans"][0]["chain"]
+            self.assertEqual([step["op"] for step in chain], expected)
+        src = 'seed 42\npart foo { .invert() }\npart bar { .blur() }\nnoise().use(pick(foo, bar)).write(o0)'
+        self.assertEqual(self.result(src)["plans"][0]["chain"][1]["op"], "filter.invert")
+
+    def test_keyed_draw_values_and_bounds(self):
+        src = 'seed 12\nnoise(scaleX: 2 + rand() * 3, scaleY: randInt(2, 90), ridges: chance(.3)).write(o0)'
+        args = self.result(src)["plans"][0]["chain"][0]["args"]
+        self.assertEqual((args["scaleX"], args["scaleY"], args["ridges"], args["seed"]),
+                         (2.4499824047088623, 21, False, 24))
+        src = 'solid(color: randColor()).write(o0)'
+        self.assertEqual(self.result(src)["plans"][0]["chain"][0]["args"]["color"],
+                         [7 / 255, 28 / 255, 12 / 255, 1])
+        src = 'noise(colorMode: pick(choices(noise, colorMode))).write(o0)'
+        self.assertEqual(self.result(src)["plans"][0]["chain"][0]["args"]["colorMode"], 4)
+        for expr in ("rand(1)", "randInt(1.5, 2)"):
+            self.assertEqual(self.result(f'noise(scaleX: {expr}).write(o0)')["diagnostics"][0]["code"], "S012")
 
 
 class ChoiceNameShadowingTests(unittest.TestCase):
@@ -270,6 +317,86 @@ class UniformAliasExpansionTests(unittest.TestCase):
 
 
 class CompilerTests(unittest.TestCase):
+    def test_seeded_element_identities(self):
+        source = "search synth\nseed 12\nlet n = noise()\nn().write(o0)\nnoise().write(o1)"
+        result = compile(source)
+        first, second = (plan["chain"][0] for plan in result["plans"])
+        self.assertEqual(first["args"]["seed"], 47)
+        self.assertNotIn("occurrence", first)
+        self.assertEqual(second["occurrence"], "noise_2")
+        self.assertEqual(second["args"]["seed"], 16)
+        self.assertTrue(result["draws"])
+        self.assertEqual(second["inheritedSeeds"], {"seed": True})
+
+    def test_call_seed_and_parameter_draws(self):
+        cases = [
+            ("seed 12\nnoise()", "seed", 24),
+            ("seed 12\nnoise(seed: 7)", "seed", 7),
+            ("noise(_seed: 5)", "seed", 61),
+            ("noise(scaleX: rand(2, 5))", "scaleX", 4.609916865825653),
+        ]
+        for source, name, expected in cases:
+            result = compile("search synth\n" + source + ".write(o0)")
+            self.assertEqual(result["diagnostics"], [])
+            step = result["plans"][0]["chain"][0]
+            self.assertEqual(step["args"][name], expected)
+            self.assertTrue(result["draws"])
+            if "rand(" in source:
+                self.assertEqual(step["randomSources"][name]["fn"], "rand")
+            if "seed: 7" in source:
+                self.assertEqual(step["authoredSeeds"], ["seed"])
+
+    def test_read_and_write_element_ids(self):
+        for chain in ('read(tex: o0, _id: "a").write(o1, _id: "b")',
+                      'read3d(tex3d: vol0, geo: geo0, _id: "a").write3d(vol1, geo1, _id: "b")'):
+            result = compile("search synth\n" + chain)
+            self.assertEqual(result["diagnostics"], [])
+            self.assertEqual([s["args"]["_id"] for s in result["plans"][0]["chain"]], ["a", "b"])
+        duplicate = compile('search synth\nnoise(_id: "foo").write(o1, _id: "foo")')
+        self.assertEqual(duplicate["diagnostics"][0]["code"], "S010")
+        self.assertTrue(duplicate["plans"][0]["chain"][-1]["idDuplicate"])
+        invalid = compile('search synth\nnoise().write(o0, _id: 22)')
+        self.assertEqual(invalid["diagnostics"][0]["code"], "S001")
+        self.assertEqual(invalid["diagnostics"][0]["location"], {"line": 2, "column": 24})
+
+    def test_duplicate_id_and_reserved_occurrence(self):
+        for second, code, key in [('noise(_id: "noise_2")', "S010", "noise_2'"),
+                                  ('noise()', "S014", "noise_2'")]:
+            result = compile('search synth\nnoise(_id: "noise_2").write(o0)\n' + second + '.write(o1)')
+            self.assertIn(code, [d["code"] for d in result["diagnostics"]])
+            step = result["plans"][1]["chain"][0]
+            self.assertEqual(step["keyName"], key)
+            self.assertEqual(bool(step.get("idDuplicate")), code == "S010")
+
+    def test_boundary_directives(self):
+        source = "search synth\nseed 4294967295; gamut p3; migration 9\nnoise().write(o0)"
+        ast = parse(lex(source))
+        result = compile(source)
+        for name, value in (("seed", 4294967295), ("gamut", "p3"), ("migration", 9)):
+            self.assertEqual(ast[name]["value"], value)
+            self.assertEqual(ast[name]["loc"]["line"], 2)
+            self.assertEqual(result[name], value)
+        self.assertEqual(compile("search synth\nseed 0\nnoise().write(o0)")["seed"], 0)
+        self.assertNotIn("seed", compile("search synth\nnoise().write(o0)"))
+
+    def test_invalid_boundary_directives(self):
+        for code, directive, bad in (("P011", "seed 1", ["seed -1", "seed 4294967296", "seed 1.5"]),
+                                     ("P012", "gamut p3", ["gamut srgb", "gamut 2"]),
+                                     ("P013", "migration 9", ["migration 0", "migration 4294967296"])):
+            for source in [directive + "\nsearch synth",
+                           "search synth\nnoise().write(o0)\n" + directive,
+                           "search synth\n" + directive + "; " + directive,
+                           *["search synth\n" + value for value in bad]]:
+                with self.subTest(source=source), self.assertRaises(SyntaxError) as ctx:
+                    parse(lex(source))
+                self.assertEqual(ctx.exception.diagnostic["code"], code)
+
+    def test_use_mixed_form_does_not_enable_other_mixed_calls(self):
+        parse(lex('search synth\nuse(layer, _id: "a").write(o0)'))
+        with self.assertRaises(SyntaxError) as ctx:
+            parse(lex('search synth\nread(o1, _id: "a").write(o0)'))
+        self.assertEqual(ctx.exception.diagnostic["code"], "P007")
+
     def test_chained_variable_alias_syntax(self):
         dsl = (
             "search synth, filter\n"
@@ -321,7 +448,7 @@ class CompilerTests(unittest.TestCase):
             self.assertIn("uniformLayout", program, f"Program {prog_id} missing uniformLayout")
             self.assertIn("defines", program, f"Program {prog_id} missing defines")
 
-        self.assertEqual(graph["passes"][0]["defines"], {"LOOP_OFFSET": 300, "NOISE_TYPE": 10})
+        self.assertEqual(graph["passes"][0]["defines"], {"COLOR_MODE": 1, "LOOP_OFFSET": 300, "NOISE_TYPE": 10})
         self.assertEqual(graph["passes"][1]["uniforms"]["rotation"], 1)
         self.assertEqual(graph["passes"][1]["inputs"]["inputTex"], "node_0_out")
         self.assertEqual(graph["passes"][2]["inputs"]["src"], "node_1_out")
@@ -603,25 +730,25 @@ class CompilerTests(unittest.TestCase):
             "search synth, synth3d, render\n"
             "noise(colorMode: mono).write(o1)\n"
             "gradient().write(o2)\n"
-            "heightmap3d(heightTex: read(o1), tex: read(o2))\n"
+            "heightmap3d(heightTex: read(o1), colorTex: read(o2))\n"
             "  .renderLandscape3d(filtering: isosurface).write(o0)\n"
             "render(o0)\n"
         )
         graph_iso = compile_graph(dsl_iso)
         pass_iso = next(p for p in graph_iso["passes"] if "landscape" in p.get("program", ""))
-        self.assertEqual(pass_iso["defines"].get("FILTERING"), 0)
+        self.assertEqual(pass_iso["defines"], {"FILTERING": 0, "VIEW_MODE": 1})
 
         dsl_vox = (
             "search synth, synth3d, render\n"
             "noise(colorMode: mono).write(o1)\n"
             "gradient().write(o2)\n"
-            "heightmap3d(heightTex: read(o1), tex: read(o2))\n"
+            "heightmap3d(heightTex: read(o1), colorTex: read(o2))\n"
             "  .renderLandscape3d(filtering: voxel).write(o0)\n"
             "render(o0)\n"
         )
         graph_vox = compile_graph(dsl_vox)
         pass_vox = next(p for p in graph_vox["passes"] if "landscape" in p.get("program", ""))
-        self.assertEqual(pass_vox["defines"].get("FILTERING"), 1)
+        self.assertEqual(pass_vox["defines"], {"FILTERING": 1, "VIEW_MODE": 1})
 
     def test_parser_expectation_diagnostics_represent_unavailable_caller_token_coordinates_explicitly(self):
         for coordinates in [{}, {"line": 1}, {"line": 0, "col": 1}, {"line": 1, "col": float("nan")}]:
@@ -1461,12 +1588,43 @@ class CompilerTests(unittest.TestCase):
             "identifier": "probe",
         }])
 
+    def test_effect_passes_resolve_packaged_shaders(self):
+        from noisemaker_blender.compiler import registry
+
+        shaders = Path(registry.EFFECTS_DIR).parent / "shaders" / "effects"
+
+        def programs(value):
+            if isinstance(value, list):
+                for child in value:
+                    yield from programs(child)
+            elif isinstance(value, dict):
+                if "program" in value:
+                    yield value["program"]
+                for child in value.values():
+                    yield from programs(child)
+
+        referenced = set()
+        for effect in registry.all_effects():
+            directory = shaders / effect["namespace"] / effect["func"]
+            for program in programs(effect["passes"]):
+                base = directory / program
+                referenced.add(base)
+                with self.subTest(program=base.relative_to(shaders)):
+                    self.assertGreater(base.with_suffix(".frag").stat().st_size, 0)
+                    info = json.loads(base.with_suffix(".createinfo.json").read_text())
+                    if info.get("vertex"):
+                        self.assertGreater(base.with_suffix(".vert").stat().st_size, 0)
+        self.assertEqual(len(referenced), 302)
+        shared = shaders / "filter" / "_shared" / "overlayBlend"
+        packaged = {p.with_suffix("") for p in shaders.rglob("*.frag")}
+        self.assertEqual(packaged, referenced | {shared})
+
     def test_registered_effect_definitions_satisfy_specification(self):
         from noisemaker_blender.compiler import registry
 
         registry.load()
         effects = registry.all_effects()
-        self.assertEqual(len(effects), 210)
+        self.assertEqual(len(effects), 203)
         for defn in effects:
             eff_name = f"{defn.get('namespace', '?')}.{defn.get('func', '?')}"
             self.assertTrue(

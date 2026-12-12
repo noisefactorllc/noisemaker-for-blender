@@ -6,13 +6,19 @@
     "color"
   ],
   "defaultProgram": "search filter, synth\n\nnoise(ridges: true, colorMode: mono)\n.simpleAberration()\n.write(o0)",
+  "tiling": "none",
+  "tilingReason": "displaces color channels by resolution-proportional UV offsets",
+  "loopLevel": "exact",
   "globals": {
     "displacement": {
       "type": "float",
       "default": 0.02,
       "uniform": "displacement",
       "min": 0,
-      "max": 0.1
+      "max": 0.1,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

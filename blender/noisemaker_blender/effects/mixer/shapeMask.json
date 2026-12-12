@@ -6,11 +6,21 @@
     "blend",
     "geometric"
   ],
-  "defaultProgram": "search mixer, synth\n\nnoise(ridges: true, colorMode: mono)\n.write(o0)\n\nnoise(ridges: true)\n.shapeMask(tex: read(o0))\n.write(o1)",
+  "paramAliases": {
+    "tex": "blendTex"
+  },
+  "defaultProgram": "search mixer, synth\n\nnoise(ridges: true, colorMode: mono)\n.write(o0)\n\nnoise(ridges: true)\n.shapeMask(blendTex: read(o0))\n.write(o1)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "blendTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "invert": {
       "type": "int",
@@ -19,6 +29,9 @@
       "choices": {
         "sourceA": 0,
         "sourceB": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "shape": {
@@ -34,6 +47,9 @@
         "flower": 5,
         "ring": 6,
         "star": 7
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "radius": {
@@ -41,7 +57,10 @@
       "default": 0.7,
       "uniform": "radius",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "edgeSmooth": {
       "type": "float",
@@ -49,28 +68,42 @@
       "uniform": "edgeSmooth",
       "min": 0,
       "max": 0.25,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "float",
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "control": "slider"
+      }
     },
     "posX": {
       "type": "float",
       "default": 0,
       "uniform": "posX",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "position",
+        "control": "slider"
+      }
     },
     "posY": {
       "type": "float",
       "default": 0,
       "uniform": "posY",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "position",
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -78,7 +111,10 @@
       "uniform": "speed",
       "min": 0,
       "max": 4,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -87,7 +123,7 @@
       "program": "shapeMask",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "blendTex"
       },
       "outputs": {
         "fragColor": "outputTex"

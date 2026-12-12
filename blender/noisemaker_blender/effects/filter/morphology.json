@@ -6,6 +6,12 @@
     "blur",
     "artist"
   ],
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "radius",
+    "max": 32
+  },
+  "loopLevel": "exact",
   "globals": {
     "mode": {
       "type": "int",
@@ -14,6 +20,9 @@
       "choices": {
         "dilate": 0,
         "erode": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "radius": {
@@ -21,7 +30,10 @@
       "default": 4,
       "uniform": "radius",
       "min": 1,
-      "max": 32
+      "max": 32,
+      "ui": {
+        "control": "slider"
+      }
     },
     "shape": {
       "type": "int",
@@ -30,6 +42,9 @@
       "choices": {
         "square": 0,
         "round": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     }
   },

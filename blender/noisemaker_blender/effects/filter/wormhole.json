@@ -5,27 +5,38 @@
   "tags": [
     "distort"
   ],
+  "tiling": "none",
+  "tilingReason": "scatters points across the full frame (drawMode: points)",
   "globals": {
     "kink": {
       "type": "float",
       "default": 1,
       "uniform": "kink",
       "min": 0,
-      "max": 5
+      "max": 5,
+      "ui": {
+        "control": "slider"
+      }
     },
     "stride": {
       "type": "float",
       "default": 1,
       "uniform": "stride",
       "min": 0,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "control": "slider"
+      }
     },
     "rotation": {
-      "type": "float",
+      "type": "int",
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "control": "slider"
+      }
     },
     "wrap": {
       "type": "int",
@@ -35,6 +46,9 @@
         "mirror": 0,
         "repeat": 1,
         "clamp": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "alpha": {
@@ -42,7 +56,10 @@
       "default": 1,
       "uniform": "alpha",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

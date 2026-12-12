@@ -61,7 +61,7 @@ vec4 sampleMedia(vec2 uv) {
 vec4 getImage(vec2 st) {
     vec2 size = imageSize;
     // Under tiled print export gl_FragCoord is tile-local. Add the tile's
-    // global offset so every tile and the untiled reference sample the same
+    // global offset so every tile and the untiled reference nm_sample the same
     // absolute image pixel. Branch on the runtime offset so the untiled
     // path keeps the original expression bit-for-bit across compilers with
     // relaxed math (tileOffset is 0 when not tiling).

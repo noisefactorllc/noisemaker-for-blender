@@ -2,19 +2,23 @@
   "pushConstants": [
     [
       "FLOAT",
-      "alpha"
+      "density"
     ],
     [
-      "IVEC2",
-      "tileOffset"
-    ],
-    [
-      "IVEC2",
-      "fullResolution"
+      "INT",
+      "seed"
     ],
     [
       "FLOAT",
-      "renderScale"
+      "alpha"
+    ],
+    [
+      "VEC2",
+      "tileOffset"
+    ],
+    [
+      "VEC2",
+      "fullResolution"
     ]
   ],
   "samplers": [
@@ -22,11 +26,6 @@
       0,
       "FLOAT_2D",
       "inputTex"
-    ],
-    [
-      1,
-      "FLOAT_2D",
-      "overlayTex"
     ]
   ],
   "fragmentOut": [

@@ -7,46 +7,67 @@
     "lens"
   ],
   "defaultProgram": "search filter, synth\n\nnoise(ridges: true)\n.prismaticAberration(modulate: true)\n.write(o0)",
+  "tiling": "none",
+  "tilingReason": "applies whole-frame radial lens and chromatic aberration offsets",
+  "loopLevel": "exact",
   "globals": {
     "aberration": {
       "type": "float",
       "default": 50,
       "uniform": "aberrationAmt",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "modulate": {
       "type": "boolean",
       "default": false,
-      "uniform": "modulate"
+      "uniform": "modulate",
+      "ui": {
+        "control": "checkbox"
+      }
     },
     "hueRotation": {
       "type": "float",
       "default": 0,
       "uniform": "hueRotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "control": "slider"
+      }
     },
     "hueRange": {
       "type": "float",
       "default": 0,
       "uniform": "hueRange",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "saturation": {
       "type": "float",
       "default": 0,
       "uniform": "saturation",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "passthru": {
       "type": "float",
       "default": 50,
       "uniform": "passthru",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

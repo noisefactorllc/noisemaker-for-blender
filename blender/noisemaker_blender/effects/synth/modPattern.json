@@ -6,6 +6,8 @@
     "geometric",
     "pattern"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "uniformLayout": {
     "resolution": {
       "slot": 0,
@@ -87,6 +89,9 @@
         "plus": 0,
         "square": 1,
         "diamond": 2
+      },
+      "ui": {
+        "category": "layer 1"
       }
     },
     "scale1": {
@@ -94,14 +99,20 @@
       "default": 18,
       "uniform": "scale1",
       "min": 0.1,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "category": "layer 1"
+      }
     },
     "repeat1": {
-      "type": "float",
+      "type": "int",
       "default": 5,
       "uniform": "repeat1",
       "min": 0,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "category": "layer 1"
+      }
     },
     "shape2": {
       "type": "int",
@@ -113,6 +124,9 @@
         "plus": 0,
         "square": 1,
         "diamond": 2
+      },
+      "ui": {
+        "category": "layer 2"
       }
     },
     "scale2": {
@@ -120,14 +134,20 @@
       "default": 8,
       "uniform": "scale2",
       "min": 0.1,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "layer 2"
+      }
     },
     "repeat2": {
-      "type": "float",
+      "type": "int",
       "default": 8,
       "uniform": "repeat2",
       "min": 0,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "layer 2"
+      }
     },
     "shape3": {
       "type": "int",
@@ -139,6 +159,9 @@
         "plus": 0,
         "square": 1,
         "diamond": 2
+      },
+      "ui": {
+        "category": "layer 3"
       }
     },
     "scale3": {
@@ -146,14 +169,20 @@
       "default": 1.5,
       "uniform": "scale3",
       "min": 0.1,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "category": "layer 3"
+      }
     },
     "repeat3": {
-      "type": "float",
-      "default": 1.5,
+      "type": "int",
+      "default": 2,
       "uniform": "repeat3",
       "min": 0,
-      "max": 5
+      "max": 5,
+      "ui": {
+        "category": "layer 3"
+      }
     },
     "blend": {
       "type": "int",
@@ -183,6 +212,9 @@
         "shift": 0,
         "pan": 1,
         "phase": 2
+      },
+      "ui": {
+        "category": "animation"
       }
     },
     "speed": {
@@ -191,7 +223,10 @@
       "uniform": "speed",
       "min": 0,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "category": "animation"
+      }
     }
   },
   "passes": [

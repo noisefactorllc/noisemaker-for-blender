@@ -16,6 +16,16 @@ from noisemaker_blender.compiler.resources import allocate_resources  # noqa: E4
 
 
 class AllocateResourcesTests(unittest.TestCase):
+    def test_unused_attachment_and_storage_texture_release_after_producer(self):
+        allocations = allocate_resources([
+            {"outputs": {"color": "volume", "geo": "unused"},
+             "storageTextures": {"cache": "storage", "alias": "unused"}},
+            {"inputs": {"src": "volume"}, "outputs": {"color": "image", "geo": "depth", "a": "extra"}},
+        ])
+        self.assertEqual(allocations["image"], allocations["unused"])
+        self.assertEqual(allocations["depth"], allocations["storage"])
+        self.assertEqual(len({allocations[t] for t in ("volume", "image", "depth", "extra")}), 4)
+
     def test_unwritten_color_alias_releases_the_upstream_output_after_read(self):
         allocations = allocate_resources([
             {"nodeId": "node_0", "outputs": {"out": "node_0_out"}},

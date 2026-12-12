@@ -6,11 +6,21 @@
     "blend",
     "noise"
   ],
+  "paramAliases": {
+    "tex": "blendTex"
+  },
   "defaultProgram": "search mixer, synth\n\nsolid(color: #000000)\n.write(o0)\n\nnoise()\n.cellSplit(invert: sourceB)\n.write(o1)\n",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "blendTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "invert": {
       "type": "int",
@@ -19,6 +29,9 @@
       "choices": {
         "sourceA": 0,
         "sourceB": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "mode": {
@@ -28,6 +41,9 @@
       "choices": {
         "edges": 0,
         "split": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "scale": {
@@ -35,21 +51,30 @@
       "default": 15,
       "uniform": "scale",
       "min": 1,
-      "max": 30
+      "max": 30,
+      "ui": {
+        "control": "slider"
+      }
     },
     "edgeWidth": {
       "type": "float",
       "default": 0.08,
       "uniform": "edgeWidth",
       "min": 0,
-      "max": 0.2
+      "max": 0.2,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -57,7 +82,10 @@
       "uniform": "speed",
       "min": 0,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -66,7 +94,7 @@
       "program": "cellSplit",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "blendTex"
       },
       "outputs": {
         "fragColor": "outputTex"

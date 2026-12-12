@@ -6,77 +6,87 @@
     "mesh",
     "geometry"
   ],
-  "defaultProgram": "search render\n\nmeshLoader()\n  .meshRender(rotateX: 20, rotateY: -30, offsetX: 0.35, offsetY: 0.2, specularIntensity: 0.5, shininess: 16)\n  .write(o0)",
+  "defaultProgram": "search render\nmigration 9\ncamera(pos: [0, 0, 10], target: [0, 0, 0], up: [0, 1, 0], fov: 60, height: 2)\n\nmeshLoader()\n  .meshRender(offset: vec3(0.35, 0.2, 0), rotation: vec3(-20, 30, 0), translation: vec3(0, 0, 0), zoom: 1, specularIntensity: 0.5, shininess: 16)\n  .write(o0)",
+  "tiling": "none",
+  "tilingReason": "reads shared mesh buffers and rasterizes triangles across the full frame",
+  "loopLevel": "exact",
+  "cooperatingGroups": [
+    {
+      "group": "mesh",
+      "role": "reader",
+      "resources": {
+        "global_mesh0_positions": "read",
+        "global_mesh0_normals": "read"
+      }
+    }
+  ],
   "globals": {
     "scale": {
       "type": "float",
       "default": 1,
       "uniform": "meshScale",
       "min": 0.01,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "mesh",
+        "control": "slider"
+      }
     },
-    "offsetX": {
-      "type": "float",
-      "default": 0,
-      "uniform": "offsetX",
+    "offset": {
+      "type": "vec3",
+      "default": [
+        0,
+        0,
+        0
+      ],
+      "uniform": "meshOffset",
       "min": -5,
-      "max": 5
+      "max": 5,
+      "ui": {
+        "category": "mesh",
+        "control": "vector3"
+      }
     },
-    "offsetY": {
-      "type": "float",
-      "default": 0,
-      "uniform": "offsetY",
-      "min": -5,
-      "max": 5
-    },
-    "offsetZ": {
-      "type": "float",
-      "default": 0,
-      "uniform": "offsetZ",
-      "min": -5,
-      "max": 5
-    },
-    "rotateX": {
-      "type": "float",
-      "default": 0,
-      "uniform": "rotateX",
+    "rotation": {
+      "type": "vec3",
+      "default": [
+        0,
+        0,
+        0
+      ],
+      "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "category": "view",
+        "control": "vector3"
+      }
     },
-    "rotateY": {
-      "type": "float",
-      "default": 0,
-      "uniform": "rotateY",
-      "min": -180,
-      "max": 180
+    "translation": {
+      "type": "vec3",
+      "default": [
+        0,
+        0,
+        0
+      ],
+      "uniform": "translation",
+      "min": -100,
+      "max": 100,
+      "ui": {
+        "category": "view",
+        "control": "vector3"
+      }
     },
-    "rotateZ": {
-      "type": "float",
-      "default": 0,
-      "uniform": "rotateZ",
-      "min": -180,
-      "max": 180
-    },
-    "viewScale": {
+    "zoom": {
       "type": "float",
       "default": 1,
-      "uniform": "viewScale",
-      "min": 0.1,
-      "max": 10
-    },
-    "posX": {
-      "type": "float",
-      "default": 0,
-      "uniform": "posX",
-      "min": -10,
-      "max": 10
-    },
-    "posY": {
-      "type": "float",
-      "default": 0,
-      "uniform": "posY",
-      "min": -10,
-      "max": 10
+      "uniform": "zoom",
+      "min": 0.01,
+      "max": 100,
+      "ui": {
+        "category": "view",
+        "control": "slider"
+      }
     },
     "lightDirection": {
       "type": "vec3",
@@ -85,7 +95,11 @@
         0.7,
         0.5
       ],
-      "uniform": "lightDirection"
+      "uniform": "lightDirection",
+      "ui": {
+        "category": "lighting",
+        "control": "vector3"
+      }
     },
     "diffuseColor": {
       "type": "color",
@@ -94,14 +108,22 @@
         1,
         1
       ],
-      "uniform": "diffuseColor"
+      "uniform": "diffuseColor",
+      "ui": {
+        "category": "diffuse",
+        "control": "color"
+      }
     },
     "diffuseIntensity": {
       "type": "float",
       "default": 0.7,
       "uniform": "diffuseIntensity",
       "min": 0,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "category": "diffuse",
+        "control": "slider"
+      }
     },
     "specularColor": {
       "type": "color",
@@ -110,21 +132,33 @@
         1,
         1
       ],
-      "uniform": "specularColor"
+      "uniform": "specularColor",
+      "ui": {
+        "category": "specular",
+        "control": "color"
+      }
     },
     "specularIntensity": {
       "type": "float",
       "default": 0.3,
       "uniform": "specularIntensity",
       "min": 0,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "category": "specular",
+        "control": "slider"
+      }
     },
     "shininess": {
-      "type": "float",
+      "type": "int",
       "default": 32,
       "uniform": "shininess",
       "min": 1,
-      "max": 256
+      "max": 256,
+      "ui": {
+        "category": "specular",
+        "control": "slider"
+      }
     },
     "ambientColor": {
       "type": "color",
@@ -133,21 +167,33 @@
         0.1,
         0.1
       ],
-      "uniform": "ambientColor"
+      "uniform": "ambientColor",
+      "ui": {
+        "category": "ambient",
+        "control": "color"
+      }
     },
     "rimIntensity": {
       "type": "float",
       "default": 0.15,
       "uniform": "rimIntensity",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "rim",
+        "control": "slider"
+      }
     },
     "rimPower": {
       "type": "float",
       "default": 3,
       "uniform": "rimPower",
       "min": 0.5,
-      "max": 8
+      "max": 8,
+      "ui": {
+        "category": "rim",
+        "control": "slider"
+      }
     },
     "meshColor": {
       "type": "color",
@@ -156,7 +202,11 @@
         0.8,
         0.8
       ],
-      "uniform": "meshColor"
+      "uniform": "meshColor",
+      "ui": {
+        "category": "material",
+        "control": "color"
+      }
     },
     "bgColor": {
       "type": "color",
@@ -165,14 +215,22 @@
         0.1,
         0.15
       ],
-      "uniform": "bgColor"
+      "uniform": "bgColor",
+      "ui": {
+        "category": "material",
+        "control": "color"
+      }
     },
     "bgAlpha": {
       "type": "float",
       "default": 1,
       "uniform": "bgAlpha",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "material",
+        "control": "slider"
+      }
     },
     "wireframe": {
       "type": "int",
@@ -181,6 +239,10 @@
       "choices": {
         "solid": 0,
         "wireframe": 1
+      },
+      "ui": {
+        "category": "material",
+        "control": "dropdown"
       }
     }
   },
@@ -210,15 +272,10 @@
       },
       "uniforms": {
         "meshScale": "meshScale",
-        "meshOffsetX": "offsetX",
-        "meshOffsetY": "offsetY",
-        "meshOffsetZ": "offsetZ",
-        "rotateX": "rotateX",
-        "rotateY": "rotateY",
-        "rotateZ": "rotateZ",
-        "viewScale": "viewScale",
-        "posX": "posX",
-        "posY": "posY",
+        "meshOffset": "meshOffset",
+        "rotation": "rotation",
+        "translation": "translation",
+        "zoom": "zoom",
         "lightDirection": "lightDirection",
         "diffuseColor": "diffuseColor",
         "diffuseIntensity": "diffuseIntensity",

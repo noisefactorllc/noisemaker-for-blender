@@ -904,15 +904,9 @@ def expand(compilation_result, options=None):
                             if isinstance(dim_spec, dict) and "param" in dim_spec:
                                 original_param = dim_spec["param"]
                                 inherit_flag = bool(dim_spec.get("inherit"))
-                                inherits_emitter_state_size = bool(
-                                    original_param == "stateSize"
-                                    and current_particle_pipeline_id
+                                inherits_emitter_state_size = (
+                                    original_param == "stateSize" and current_particle_pipeline_id
                                     and not creates_particle_textures
-                                    and (
-                                        (not tex_name.startswith("global_"))
-                                        if legacy_1x
-                                        else (inherit_flag or not tex_name.startswith("global_") or tex_name == "global_life_data")
-                                    )
                                 )
                                 if original_param == "volumeSize":
                                     scoped_param = step_volume_size_param
@@ -931,7 +925,7 @@ def expand(compilation_result, options=None):
                                     else (not inherit_flag and (creates_particle_textures if particle_scoped else is_private_tex))
                                 )
                                 record_state(original_param, scoped_param, owns_this)
-                                if not inherit_flag:
+                                if not inherits_emitter_state_size:
                                     scoped_param_map[original_param] = scoped_param
                                 new_dim = dict(dim_spec)
                                 new_dim["param"] = scoped_param
@@ -1093,14 +1087,18 @@ def expand(compilation_result, options=None):
             if should_inherit_particle_surface("diffuseTex") and current_particle_diffuse_tex:
                 inherited_particle_surfaces["diffuseTex"] = current_particle_diffuse_tex
 
+            inherits_state_size = (not legacy_1x and current_particle_pipeline_id and not creates_particle_textures
+                                   and pipeline_uniforms.get("stateSize", _UNDEFINED) is not _UNDEFINED)
+
             # --- Process globals BEFORE passes (downstream inheritance) ------
             if _truthy(effect_globals):
                 for global_name, d in effect_globals.items():
                     if d.get("uniform") and _defined(_get(d, "default")):
-                        reset_own_volume_size = (d["uniform"] == "volumeSize" and owns_volume_size)
+                        reset_own_size = ((d["uniform"] == "volumeSize" and owns_volume_size) or
+                                          (d["uniform"] == "stateSize" and creates_particle_textures))
                         # Skip if already set from upstream (preserve inheritance).
                         # JS: ``if (pipelineUniforms[def.uniform] !== undefined)``.
-                        if not reset_own_volume_size and pipeline_uniforms.get(d["uniform"], _UNDEFINED) is not _UNDEFINED:
+                        if not reset_own_size and pipeline_uniforms.get(d["uniform"], _UNDEFINED) is not _UNDEFINED:
                             continue
                         val = d["default"]
                         if d.get("type") == "member" and isinstance(val, str):
@@ -1113,13 +1111,6 @@ def expand(compilation_result, options=None):
                     # from inline binding, forwarded particle flags, or default.
                     if d.get("type") == "surface" and d.get("colorModeUniform"):
                         cm_u = d["colorModeUniform"]
-                        if is_particle_forwarded_flag(global_name, cm_u):
-                            baseline_flag = (
-                                current_particle_field_active
-                                if cm_u == "fieldActive"
-                                else current_particle_diffuse_active
-                            )
-                            pipeline_uniforms[cm_u] = baseline_flag
                         if global_name in inline_bound_inputs:
                             step_color_mode_uniforms[cm_u] = 1
                             if not is_particle_forwarded_flag(global_name, cm_u):
@@ -1182,7 +1173,8 @@ def expand(compilation_result, options=None):
                     if uniform_name in color_mode_controlled_uniforms:
                         continue
 
-                    if uniform_name == "volumeSize" and inherits_upstream_volume_size:
+                    if ((uniform_name == "volumeSize" and inherits_upstream_volume_size) or
+                            (uniform_name == "stateSize" and inherits_state_size)):
                         continue
 
                     if is_object_arg and isinstance(arg, dict) and _get(arg, "value") is not _UNDEFINED:
@@ -1255,6 +1247,8 @@ def expand(compilation_result, options=None):
 
                 if inherits_upstream_volume_size:
                     pass_obj["inheritsVolumeSize"] = True
+                if inherits_state_size:
+                    pass_obj["inheritsStateSize"] = True
 
                 # Start with pipeline uniforms inherited from upstream effects plus per-step colorMode overrides.
                 pass_obj["uniforms"] = dict(pipeline_uniforms)
@@ -1281,20 +1275,33 @@ def expand(compilation_result, options=None):
                         uniform_name = d.get("uniform") or arg_name
                         if d.get("type") in ("float", "int") and not d.get("choices"):
                             pass_obj["uniformSpecs"][uniform_name] = {
+                                "type": d["type"],
                                 "min": d["min"] if d.get("min") is not None else 0,
                                 "max": d["max"] if d.get("max") is not None else 100,
                             }
                         elif (d.get("type") == "int" and d.get("choices") and
-                                uniform_name in conditional_uniforms):
+                                (not legacy_1x or uniform_name in conditional_uniforms)):
                             # A conditional selector must use the same integer in every
                             # shader pass and in CPU-side pass selection.
                             spec = {"type": "int"}
+                            if uniform_name in conditional_uniforms:
+                                spec["legacyRound"] = True
                             dmin, dmax = d.get("min"), d.get("max")
                             if isinstance(dmin, (int, float)) and not isinstance(dmin, bool) and \
                                     isinstance(dmax, (int, float)) and not isinstance(dmax, bool):
                                 spec["min"] = dmin
                                 spec["max"] = dmax
                             pass_obj["uniformSpecs"][uniform_name] = spec
+                        elif d.get("type") == "vec3":
+                            bounds = {}
+                            for key in ("min", "max"):
+                                value = d.get(key)
+                                components = value if isinstance(value, list) else [value] * 3
+                                if len(components) == 3 and all(type(x) in (int, float) and math.isfinite(x)
+                                                               for x in components):
+                                    bounds[key] = list(components)
+                            if len(bounds) == 2:
+                                pass_obj["uniformSpecs"][uniform_name] = {"type": "vec3", **bounds}
 
                 # Map Uniforms from step.args.
                 if isinstance(step_args, dict):
@@ -1318,7 +1325,8 @@ def expand(compilation_result, options=None):
                             if is_controlled:
                                 continue
 
-                        if uniform_name == "volumeSize" and inherits_upstream_volume_size:
+                        if ((uniform_name == "volumeSize" and inherits_upstream_volume_size) or
+                                (uniform_name == "stateSize" and inherits_state_size)):
                             continue
 
                         if is_object_arg and isinstance(arg, dict) and _get(arg, "value") is not _UNDEFINED:
@@ -1346,6 +1354,12 @@ def expand(compilation_result, options=None):
                             if not isinstance(pass_obj.get("uniformAliases"), dict):
                                 pass_obj["uniformAliases"] = {}
                             pass_obj["uniformAliases"][uniform_name] = global_ref
+                            definition = (effect_globals or {}).get(global_ref) or {}
+                            specs = pass_obj.get("uniformSpecs", {})
+                            spec = specs.get(definition.get("uniform") or global_ref)
+                            if spec and (definition.get("type") == "vec3" or
+                                         (definition.get("type") == "int" and uniform_name not in specs)):
+                                specs[uniform_name] = spec
                         if uniform_name in step_color_mode_uniforms:
                             pass_obj["uniforms"][uniform_name] = step_color_mode_uniforms[uniform_name]
                         elif global_ref in step_color_mode_uniforms:

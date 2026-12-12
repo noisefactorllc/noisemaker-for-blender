@@ -1,6 +1,7 @@
 """Load a normalized render-graph JSON (produced verbatim by tools/export-graph.mjs)
 and expose the small helpers the pipeline/backend need. See docs/GRAPH-JSON-SCHEMA.md."""
 import json
+import os
 from .inputs import input_kind
 
 
@@ -13,6 +14,10 @@ class Graph:
         self.programs = data.get("programs", {})
         self.render_surface = data.get("renderSurface")
         self.media_steps = data.get("mediaSteps", [])
+
+    def shader_effects(self, default):
+        edition = self.data.get("legacyEdition")
+        return os.path.join(edition["shadersRoot"], "effects") if edition else default
 
     def phys(self, tex_id):
         """Virtual texId -> physical pool id (identity if unpooled, e.g. global_*)."""

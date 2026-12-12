@@ -6,74 +6,110 @@
     "distort",
     "glitch"
   ],
+  "tiling": "exact",
   "globals": {
     "glitchiness": {
       "type": "float",
       "default": 0,
       "uniform": "glitchiness",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "aberration": {
       "type": "float",
       "default": 0,
       "uniform": "aberration",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "xChonk": {
       "type": "int",
       "default": 1,
       "uniform": "xChonk",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "yChonk": {
       "type": "int",
       "default": 1,
       "uniform": "yChonk",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "scanlinesAmt": {
       "type": "int",
       "default": 0,
       "uniform": "scanlinesAmt",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "effects",
+        "control": "slider"
+      }
     },
     "snowAmt": {
       "type": "float",
       "default": 0,
       "uniform": "snowAmt",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "effects",
+        "control": "slider"
+      }
     },
     "vignetteAmt": {
       "type": "float",
       "default": 0,
       "uniform": "vignetteAmt",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "effects",
+        "control": "slider"
+      }
     },
     "distortion": {
       "type": "float",
       "default": 0,
       "uniform": "distortion",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "distortion",
+        "control": "slider"
+      }
     },
     "aspectLens": {
       "type": "boolean",
       "default": false,
-      "uniform": "aspectLens"
+      "uniform": "aspectLens",
+      "ui": {
+        "category": "distortion",
+        "control": "checkbox"
+      }
     }
   },
   "passes": [

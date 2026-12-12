@@ -5,6 +5,8 @@
   "tags": [
     "color"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "preset": {
       "type": "int",
@@ -33,6 +35,34 @@
         "underwater": 15,
         "vintage": 8,
         "warmFilm": 2
+      },
+      "displayOrder": [
+        "none",
+        "bleachBypass",
+        "cinematic",
+        "coolShadows",
+        "crossProcess",
+        "dayForNight",
+        "hardLight",
+        "infrared",
+        "matrix",
+        "monochrome",
+        "neon",
+        "noir",
+        "posterize",
+        "psychedelic",
+        "sepia",
+        "solarize",
+        "sunset",
+        "tealOrange",
+        "technicolor",
+        "underwater",
+        "vintage",
+        "warmFilm"
+      ],
+      "ui": {
+        "category": "look",
+        "control": "dropdown"
       }
     },
     "alpha": {
@@ -40,84 +70,132 @@
       "default": 1,
       "uniform": "alpha",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "look",
+        "control": "slider"
+      }
     },
     "temperature": {
       "type": "float",
       "default": 0,
       "uniform": "temperature",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "primary",
+        "control": "slider"
+      }
     },
     "tint": {
       "type": "float",
       "default": 0,
       "uniform": "tint",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "primary",
+        "control": "slider"
+      }
     },
     "exposure": {
       "type": "float",
       "default": 0,
       "uniform": "exposure",
       "min": -4,
-      "max": 4
+      "max": 4,
+      "ui": {
+        "category": "primary",
+        "control": "slider"
+      }
     },
     "contrast": {
       "type": "float",
       "default": 0,
       "uniform": "contrast",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "primary",
+        "control": "slider"
+      }
     },
     "highlights": {
       "type": "float",
       "default": 0,
       "uniform": "highlights",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "primary",
+        "control": "slider"
+      }
     },
     "shadows": {
       "type": "float",
       "default": 0,
       "uniform": "shadows",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "primary",
+        "control": "slider"
+      }
     },
     "whites": {
       "type": "float",
       "default": 0,
       "uniform": "whites",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "primary",
+        "control": "slider"
+      }
     },
     "blacks": {
       "type": "float",
       "default": 0,
       "uniform": "blacks",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "primary",
+        "control": "slider"
+      }
     },
     "saturation": {
       "type": "float",
       "default": 1,
       "uniform": "saturation",
       "min": 0,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "category": "primary",
+        "control": "slider"
+      }
     },
     "vibrance": {
       "type": "float",
       "default": 0,
       "uniform": "vibrance",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "creative",
+        "control": "slider"
+      }
     },
     "fadedFilm": {
       "type": "float",
       "default": 0,
       "uniform": "fadedFilm",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "creative",
+        "control": "slider"
+      }
     },
     "shadowTint": {
       "type": "vec3",
@@ -126,7 +204,11 @@
         0.5,
         0.5
       ],
-      "uniform": "shadowTint"
+      "uniform": "shadowTint",
+      "ui": {
+        "category": "creative",
+        "control": "slider"
+      }
     },
     "highlightTint": {
       "type": "vec3",
@@ -135,35 +217,55 @@
         0.5,
         0.5
       ],
-      "uniform": "highlightTint"
+      "uniform": "highlightTint",
+      "ui": {
+        "category": "creative",
+        "control": "slider"
+      }
     },
     "splitToneBalance": {
       "type": "float",
       "default": 0,
       "uniform": "splitToneBalance",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "creative",
+        "control": "slider"
+      }
     },
     "curveShadows": {
       "type": "float",
       "default": 0,
       "uniform": "curveShadows",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "curves",
+        "control": "slider"
+      }
     },
     "curveMidtones": {
       "type": "float",
       "default": 0,
       "uniform": "curveMidtones",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "curves",
+        "control": "slider"
+      }
     },
     "curveHighlights": {
       "type": "float",
       "default": 0,
       "uniform": "curveHighlights",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "curves",
+        "control": "slider"
+      }
     },
     "wheelShadows": {
       "type": "vec3",
@@ -172,7 +274,11 @@
         0.5,
         0.5
       ],
-      "uniform": "wheelShadows"
+      "uniform": "wheelShadows",
+      "ui": {
+        "category": "wheels",
+        "control": "slider"
+      }
     },
     "wheelMidtones": {
       "type": "vec3",
@@ -181,7 +287,11 @@
         0.5,
         0.5
       ],
-      "uniform": "wheelMidtones"
+      "uniform": "wheelMidtones",
+      "ui": {
+        "category": "wheels",
+        "control": "slider"
+      }
     },
     "wheelHighlights": {
       "type": "vec3",
@@ -190,126 +300,198 @@
         0.5,
         0.5
       ],
-      "uniform": "wheelHighlights"
+      "uniform": "wheelHighlights",
+      "ui": {
+        "category": "wheels",
+        "control": "slider"
+      }
     },
     "wheelBalance": {
       "type": "float",
       "default": 0,
       "uniform": "wheelBalance",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "wheels",
+        "control": "slider"
+      }
     },
     "hslEnable": {
       "type": "int",
       "default": 0,
       "uniform": "hslEnable",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "hslSecondary",
+        "control": "slider"
+      }
     },
     "hslHueCenter": {
       "type": "float",
       "default": 0,
       "uniform": "hslHueCenter",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "hslSecondary",
+        "control": "slider"
+      }
     },
     "hslHueRange": {
       "type": "float",
       "default": 0.1,
       "uniform": "hslHueRange",
       "min": 0,
-      "max": 0.5
+      "max": 0.5,
+      "ui": {
+        "category": "hslSecondary",
+        "control": "slider"
+      }
     },
     "hslSatMin": {
       "type": "float",
       "default": 0,
       "uniform": "hslSatMin",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "hslSecondary",
+        "control": "slider"
+      }
     },
     "hslSatMax": {
       "type": "float",
       "default": 1,
       "uniform": "hslSatMax",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "hslSecondary",
+        "control": "slider"
+      }
     },
     "hslLumMin": {
       "type": "float",
       "default": 0,
       "uniform": "hslLumMin",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "hslSecondary",
+        "control": "slider"
+      }
     },
     "hslLumMax": {
       "type": "float",
       "default": 1,
       "uniform": "hslLumMax",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "hslSecondary",
+        "control": "slider"
+      }
     },
     "hslFeather": {
       "type": "float",
       "default": 0.1,
       "uniform": "hslFeather",
       "min": 0,
-      "max": 0.5
+      "max": 0.5,
+      "ui": {
+        "category": "hslSecondary",
+        "control": "slider"
+      }
     },
     "hslHueShift": {
       "type": "float",
       "default": 0,
       "uniform": "hslHueShift",
       "min": -0.5,
-      "max": 0.5
+      "max": 0.5,
+      "ui": {
+        "category": "hslSecondary",
+        "control": "slider"
+      }
     },
     "hslSatAdjust": {
       "type": "float",
       "default": 0,
       "uniform": "hslSatAdjust",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "hslSecondary",
+        "control": "slider"
+      }
     },
     "hslLumAdjust": {
       "type": "float",
       "default": 0,
       "uniform": "hslLumAdjust",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "hslSecondary",
+        "control": "slider"
+      }
     },
     "vignetteAmount": {
       "type": "float",
       "default": 0,
       "uniform": "vignetteAmount",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "vignette",
+        "control": "slider"
+      }
     },
     "vignetteMidpoint": {
       "type": "float",
       "default": 0.5,
       "uniform": "vignetteMidpoint",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "vignette",
+        "control": "slider"
+      }
     },
     "vignetteRoundness": {
       "type": "float",
       "default": 0,
       "uniform": "vignetteRoundness",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "vignette",
+        "control": "slider"
+      }
     },
     "vignetteFeather": {
       "type": "float",
       "default": 0.5,
       "uniform": "vignetteFeather",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "vignette",
+        "control": "slider"
+      }
     },
     "vigHiProtect": {
       "type": "float",
       "default": 0,
       "uniform": "vigHiProtect",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "vignette",
+        "control": "slider"
+      }
     }
   },
   "passes": [

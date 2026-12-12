@@ -95,12 +95,20 @@ void main() {
         newPos.xy = clamp(newPos.xy, 0.0, 1.0);
     }
     
-    // Sample color from inputTex - use texelFetch to avoid uniform control flow issue
-    ivec2 texDims = textureSize(inputTex, 0);
-    ivec2 texCoord = ivec2(newPos.xy * vec2(texDims));
-    vec4 sampledCol = texelFetch(inputTex, texCoord, 0);
-    // Use sampled color if texture has content (alpha > 0), otherwise white
-    vec4 newCol = (sampledCol.a > 0.0) ? sampledCol : vec4(1.0);
+    // Sample color from diffuseTex when active, otherwise chained inputTex
+    // Use texelFetch to avoid uniform control flow issue
+    vec4 sampledCol;
+    if (diffuseActive > 0.5) {
+        ivec2 dDims = textureSize(diffuseTex, 0);
+        ivec2 dCoord = clamp(ivec2(newPos.xy * vec2(dDims)), ivec2(0), dDims - 1);
+        sampledCol = texelFetch(diffuseTex, dCoord, 0);
+    } else {
+        ivec2 texDims = textureSize(inputTex, 0);
+        ivec2 texCoord = ivec2(newPos.xy * vec2(texDims));
+        sampledCol = texelFetch(inputTex, texCoord, 0);
+    }
+    // Use sampled color when diffuseTex is active or chained input has content (alpha > 0), otherwise white
+    vec4 newCol = (diffuseActive > 0.5 || sampledCol.a > 0.0) ? sampledCol : vec4(1.0);
     
     // Select between spawned values and previous state
     if (needsRespawn) {
@@ -109,11 +117,12 @@ void main() {
         // vel.w = strideRand [-0.5,0.5] for stride variation
         float rotRand = hash(agentSeed + 100u);
         float strideRand = hash(agentSeed + 101u) - 0.5;
-        outXYZ = vec4(newPos, 1.0);
+        // w = 2.0 signals alive and freshly spawned this frame; cleared to 1.0 next frame
+        outXYZ = vec4(newPos, 2.0);
         outVel = vec4(0.0, 0.0, rotRand, strideRand);
         outRGBA = newCol;
     } else {
-        outXYZ = pPos;
+        outXYZ = vec4(pPos.xyz, 1.0);
         outVel = pVel;
         outRGBA = pCol;
     }

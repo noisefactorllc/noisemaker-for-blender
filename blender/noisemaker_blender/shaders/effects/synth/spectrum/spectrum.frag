@@ -1,5 +1,3 @@
-uniform float audioSpectrum[128];
-
 void main() {
     vec2 globalCoord = gl_FragCoord.xy + tileOffset;
     vec2 uv = globalCoord / fullResolution;
@@ -11,8 +9,8 @@ void main() {
     float fract_i = fract(fIndex);
 
     // Linearly interpolate between adjacent bins
-    float s0 = audioSpectrum[i0];
-    float s1 = audioSpectrum[i1];
+    float s0 = audioSamples[i0 / 4][i0 % 4];
+    float s1 = audioSamples[i1 / 4][i1 % 4];
     float mag = mix(s0, s1, fract_i) * gain;
 
     // Distance from nm_fragment to spectrum curve, in pixels

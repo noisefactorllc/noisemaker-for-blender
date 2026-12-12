@@ -5,27 +5,39 @@
   "tags": [
     "distort"
   ],
+  "tiling": "none",
+  "tilingReason": "warps input coordinates by resolution-proportional multi-octave UV offsets",
+  "loopLevel": "exact",
   "globals": {
     "freq": {
       "type": "float",
       "default": 2,
       "uniform": "frequency",
       "min": 1,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "control": "slider"
+      }
     },
     "octaves": {
       "type": "int",
       "default": 3,
       "uniform": "octaves",
       "min": 1,
-      "max": 5
+      "max": 5,
+      "ui": {
+        "control": "slider"
+      }
     },
     "displacement": {
       "type": "float",
       "default": 0.2,
       "uniform": "displacement",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -33,14 +45,20 @@
       "uniform": "speed",
       "min": 0,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "wrap": {
       "type": "int",
@@ -50,12 +68,18 @@
         "mirror": 0,
         "repeat": 1,
         "clamp": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "antialias": {
       "type": "boolean",
       "default": true,
-      "uniform": "antialias"
+      "uniform": "antialias",
+      "ui": {
+        "control": "checkbox"
+      }
     }
   },
   "passes": [

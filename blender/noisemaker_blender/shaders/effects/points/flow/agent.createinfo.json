@@ -30,11 +30,11 @@
     ],
     [
       "FLOAT",
-      "behavior"
+      "fieldActive"
     ],
     [
       "FLOAT",
-      "fieldActive"
+      "behavior"
     ],
     [
       "FLOAT",
@@ -45,27 +45,27 @@
     [
       0,
       "FLOAT_2D",
-      "inputTex"
+      "heightTex"
     ],
     [
       1,
       "FLOAT_2D",
-      "xyzTex"
+      "inputTex"
     ],
     [
       2,
       "FLOAT_2D",
-      "velTex"
+      "xyzTex"
     ],
     [
       3,
       "FLOAT_2D",
-      "rgbaTex"
+      "velTex"
     ],
     [
       4,
       "FLOAT_2D",
-      "heightTex"
+      "rgbaTex"
     ],
     [
       5,
@@ -104,6 +104,6 @@
   "std140Bytes": 48,
   "ubo": false,
   "notes": [
-    "MRT (3) \u2014 staged"
+    "MRT (4) — staged"
   ]
 }

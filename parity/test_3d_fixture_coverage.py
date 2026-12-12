@@ -97,7 +97,13 @@ class FixtureCoverage3dTests(unittest.TestCase):
     def test_every_3d_fixture_compiles_in_blender(self):
         for name in FIXTURES:
             with self.subTest(name=name):
-                compile_graph((PROGRAMS / f"{name}.dsl").read_text())
+                source = (PROGRAMS / f"{name}.dsl").read_text()
+                if name in RENDER_CALLS:
+                    # These originals predate the camera migration. Exercise the
+                    # bundled edition separately from current landscape coverage.
+                    source = source.replace("\n", "\nshaders 1\n", 1)
+                graph = compile_graph(source)
+                self.assertEqual("legacyEdition" in graph, name in RENDER_CALLS)
 
     def test_type_choice_tree_does_not_replace_sibling_choices(self):
         effect_choices = ops.enums()["synth3d"]["fractal3d"]

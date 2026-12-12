@@ -6,6 +6,8 @@
     "3d"
   ],
   "defaultProgram": "search synth3d, filter3d, render\n\nnoise3d()\n.renderLit3d(specularIntensity: 2, shininess: 64)\n.write(o0)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "outputTex3d": "inputTex3d",
   "outputGeo": "screenGeoBuffer",
   "globals": {
@@ -18,6 +20,9 @@
         "v32": 32,
         "v64": 64,
         "v128": 128
+      },
+      "ui": {
+        "control": false
       }
     },
     "shape": {
@@ -27,6 +32,9 @@
       "choices": {
         "cube": 0,
         "sphere": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "threshold": {
@@ -49,24 +57,46 @@
       "max": 5,
       "zero": 0
     },
-    "cameraPosition": {
+    "rotation": {
+      "type": "vec3",
+      "default": [
+        8.110048,
+        0,
+        0
+      ],
+      "uniform": "rotation",
+      "min": 0,
+      "max": 360,
+      "ui": {
+        "category": "view",
+        "control": "vector3"
+      }
+    },
+    "translation": {
       "type": "vec3",
       "default": [
         0,
-        0.1425,
-        1
+        0,
+        1.464643
       ],
-      "uniform": "cameraPosition",
-      "min": [
-        -1,
-        -1,
-        -1
-      ],
-      "max": [
-        1,
-        1,
-        1
-      ]
+      "uniform": "translation",
+      "min": -100,
+      "max": 100,
+      "ui": {
+        "category": "view",
+        "control": "vector3"
+      }
+    },
+    "zoom": {
+      "type": "float",
+      "default": 1.154701,
+      "uniform": "zoom",
+      "min": 0.01,
+      "max": 100,
+      "ui": {
+        "category": "view",
+        "control": "slider"
+      }
     },
     "bgColor": {
       "type": "color",
@@ -75,23 +105,34 @@
         0,
         0
       ],
-      "uniform": "bgColor"
+      "uniform": "bgColor",
+      "ui": {
+        "category": "background",
+        "control": "color"
+      }
     },
     "bgAlpha": {
       "type": "float",
       "default": 1,
       "uniform": "bgAlpha",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "background"
+      }
     },
     "lightDirection": {
       "type": "vec3",
       "default": [
-        0.5,
-        0.5,
-        1
+        0.408248,
+        0.288978,
+        0.865924
       ],
-      "uniform": "lightDirection"
+      "uniform": "lightDirection",
+      "ui": {
+        "category": "lighting",
+        "control": "vector3"
+      }
     },
     "diffuseColor": {
       "type": "color",
@@ -100,14 +141,22 @@
         1,
         1
       ],
-      "uniform": "diffuseColor"
+      "uniform": "diffuseColor",
+      "ui": {
+        "category": "diffuse",
+        "control": "color"
+      }
     },
     "diffuseIntensity": {
       "type": "float",
       "default": 0.7,
       "uniform": "diffuseIntensity",
       "min": 0,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "category": "diffuse",
+        "control": "slider"
+      }
     },
     "specularColor": {
       "type": "color",
@@ -116,35 +165,55 @@
         1,
         1
       ],
-      "uniform": "specularColor"
+      "uniform": "specularColor",
+      "ui": {
+        "category": "specular",
+        "control": "color"
+      }
     },
     "specularIntensity": {
       "type": "float",
       "default": 0.3,
       "uniform": "specularIntensity",
       "min": 0,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "category": "specular",
+        "control": "slider"
+      }
     },
     "shininess": {
-      "type": "float",
+      "type": "int",
       "default": 32,
       "uniform": "shininess",
       "min": 1,
-      "max": 256
+      "max": 256,
+      "ui": {
+        "category": "specular",
+        "control": "slider"
+      }
     },
     "rimIntensity": {
       "type": "float",
       "default": 0.15,
       "uniform": "rimIntensity",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "rim",
+        "control": "slider"
+      }
     },
     "rimPower": {
       "type": "float",
       "default": 3,
       "uniform": "rimPower",
       "min": 0.5,
-      "max": 8
+      "max": 8,
+      "ui": {
+        "category": "rim",
+        "control": "slider"
+      }
     },
     "ambientColor": {
       "type": "color",
@@ -153,7 +222,11 @@
         0.1,
         0.1
       ],
-      "uniform": "ambientColor"
+      "uniform": "ambientColor",
+      "ui": {
+        "category": "lighting",
+        "control": "color"
+      }
     }
   },
   "passes": [

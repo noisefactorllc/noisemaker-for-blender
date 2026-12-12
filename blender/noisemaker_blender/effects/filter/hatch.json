@@ -7,6 +7,9 @@
     "edges",
     "artist"
   ],
+  "tiling": "overlap",
+  "samplingRadius": 1,
+  "loopLevel": "exact",
   "globals": {
     "mode": {
       "type": "int",
@@ -19,6 +22,9 @@
         "conte": 3,
         "crosshatch": 4,
         "coloredPencil": 5
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "strokeLength": {
@@ -26,7 +32,10 @@
       "default": 50,
       "uniform": "strokeLength",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "direction": {
       "type": "int",
@@ -37,6 +46,9 @@
         "horizontal": 1,
         "leftDiag": 2,
         "vertical": 3
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "balance": {
@@ -44,14 +56,20 @@
       "default": 50,
       "uniform": "balance",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "pressure": {
       "type": "float",
       "default": 50,
       "uniform": "pressure",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "inkColor": {
       "type": "color",
@@ -60,7 +78,10 @@
         0.1,
         0.1
       ],
-      "uniform": "inkColor"
+      "uniform": "inkColor",
+      "ui": {
+        "control": "color"
+      }
     },
     "paperColor": {
       "type": "color",
@@ -69,7 +90,10 @@
         0.94,
         0.88
       ],
-      "uniform": "paperColor"
+      "uniform": "paperColor",
+      "ui": {
+        "control": "color"
+      }
     }
   },
   "passes": [

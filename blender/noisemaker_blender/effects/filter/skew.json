@@ -6,6 +6,9 @@
     "transform"
   ],
   "defaultProgram": "search filter, synth\n\ntestPattern()\n.skew(wrap: repeat)\n.write(o0)",
+  "tiling": "none",
+  "tilingReason": "shears and rotates input coordinates across the full frame",
+  "loopLevel": "exact",
   "globals": {
     "skew": {
       "type": "float",
@@ -13,14 +16,20 @@
       "uniform": "skewAmt",
       "min": -1,
       "max": 1,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "rotate": {
       "type": "float",
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "control": "slider"
+      }
     },
     "wrap": {
       "type": "int",
@@ -30,6 +39,9 @@
         "clamp": 0,
         "mirror": 1,
         "repeat": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     }
   },

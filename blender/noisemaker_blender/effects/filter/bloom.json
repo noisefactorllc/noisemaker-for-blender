@@ -5,20 +5,32 @@
   "tags": [
     "lens"
   ],
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "radius",
+    "renderScale": true
+  },
+  "loopLevel": "exact",
   "globals": {
     "threshold": {
       "type": "float",
       "default": 0.8,
       "uniform": "threshold",
       "min": 0,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "control": "slider"
+      }
     },
     "softKnee": {
       "type": "float",
       "default": 0.2,
       "uniform": "softKnee",
       "min": 0,
-      "max": 0.5
+      "max": 0.5,
+      "ui": {
+        "control": "slider"
+      }
     },
     "intensity": {
       "type": "float",
@@ -26,21 +38,30 @@
       "uniform": "intensity",
       "min": 0,
       "max": 3,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "radius": {
-      "type": "float",
+      "type": "int",
       "default": 32,
       "uniform": "radius",
       "min": 1,
-      "max": 128
+      "max": 128,
+      "ui": {
+        "control": "slider"
+      }
     },
     "taps": {
       "type": "int",
       "default": 8,
       "uniform": "taps",
       "min": 8,
-      "max": 64
+      "max": 64,
+      "ui": {
+        "control": "slider"
+      }
     },
     "tint": {
       "type": "color",
@@ -49,7 +70,10 @@
         1,
         1
       ],
-      "uniform": "tint"
+      "uniform": "tint",
+      "ui": {
+        "control": "color"
+      }
     }
   },
   "passes": [

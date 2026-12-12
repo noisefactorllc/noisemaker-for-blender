@@ -5,6 +5,9 @@
   "tags": [
     "distort"
   ],
+  "tiling": "none",
+  "tilingReason": "maps input coordinates through a whole-frame polar tunnel projection",
+  "loopLevel": "exact",
   "globals": {
     "shape": {
       "type": "int",
@@ -17,6 +20,9 @@
         "square": 3,
         "hexagon": 4,
         "octagon": 5
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "scale": {
@@ -24,7 +30,10 @@
       "default": 0,
       "uniform": "scale",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -32,14 +41,20 @@
       "uniform": "speed",
       "min": -5,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "int",
       "default": 0,
       "uniform": "rotation",
       "min": -2,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "control": "slider"
+      }
     },
     "center": {
       "type": "float",
@@ -47,17 +62,26 @@
       "uniform": "center",
       "min": -100,
       "max": 100,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "aspectLens": {
       "type": "boolean",
       "default": true,
-      "uniform": "aspectLens"
+      "uniform": "aspectLens",
+      "ui": {
+        "control": "checkbox"
+      }
     },
     "antialias": {
       "type": "boolean",
       "default": true,
-      "uniform": "antialias"
+      "uniform": "antialias",
+      "ui": {
+        "control": "checkbox"
+      }
     }
   },
   "passes": [

@@ -6,11 +6,21 @@
     "blend",
     "pattern"
   ],
-  "defaultProgram": "search mixer, synth\n\nnoise(ridges: true, colorMode: mono)\n.write(o0)\n\nnoise(ridges: true)\n.patternMix(tex: read(o0))\n.write(o1)",
+  "paramAliases": {
+    "tex": "blendTex"
+  },
+  "defaultProgram": "search mixer, synth\n\nnoise(ridges: true, colorMode: mono)\n.write(o0)\n\nnoise(ridges: true)\n.patternMix(blendTex: read(o0))\n.write(o1)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "blendTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "invert": {
       "type": "int",
@@ -19,6 +29,9 @@
       "choices": {
         "sourceA": 1,
         "sourceB": 0
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "type": {
@@ -35,6 +48,20 @@
         "spiral": 6,
         "stripes": 7,
         "triangularGrid": 8
+      },
+      "displayOrder": [
+        "checkerboard",
+        "concentricRings",
+        "dots",
+        "grid",
+        "hexagons",
+        "radialLines",
+        "spiral",
+        "stripes",
+        "triangularGrid"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "scale": {
@@ -42,14 +69,20 @@
       "default": 18,
       "uniform": "scale",
       "min": 1,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "control": "slider"
+      }
     },
     "thickness": {
       "type": "float",
       "default": 0.5,
       "uniform": "thickness",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "smoothness": {
       "type": "float",
@@ -57,14 +90,20 @@
       "uniform": "smoothness",
       "min": 0,
       "max": 0.25,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "float",
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -73,7 +112,7 @@
       "program": "patternMix",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "blendTex"
       },
       "outputs": {
         "fragColor": "outputTex"

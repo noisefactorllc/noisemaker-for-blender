@@ -44,6 +44,41 @@ class ConvertDefsCliTests(unittest.TestCase):
                 self.assertIn("Usage:", result.stderr)
                 self.assert_output_untouched()
 
+    def test_shader_error_does_not_leave_a_partial_catalog(self):
+        source = self.reference / "shaders" / "effects" / "filter" / "example" / "glsl"
+        source.mkdir(parents=True)
+        (source / "a.glsl").write_text("out vec4 color;\nvoid main() { color = vec4(1.0); }\n")
+        (source / "b.glsl").write_text('#include "missing.glsl"\n')
+        result = subprocess.run(
+            ["node", str(CONVERTER.with_name("convert-shaders-blender.mjs"))],
+            env=dict(os.environ, NM_REFERENCE_ROOT=str(self.reference), NM_OUT_DIR=str(self.output)),
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing.glsl", result.stderr)
+        self.assert_output_untouched()
+
+    def test_only_full_shader_regeneration_removes_retired_programs(self):
+        source = self.reference / "shaders" / "effects" / "filter" / "fibers" / "glsl"
+        source.mkdir(parents=True)
+        (source / "fibers.glsl").write_text("out vec4 color;\nvoid main() { color = vec4(1.0); }\n")
+        target = self.output / "filter" / "fibers"
+        target.mkdir(parents=True)
+        retired = [target / ("fibersBlend" + ext) for ext in (".frag", ".createinfo.json")]
+        for path in retired:
+            path.write_text("{}")
+        for options in (["--dry-run"], ["filter/fibers"], []):
+            result = subprocess.run(
+                ["node", str(CONVERTER.with_name("convert-shaders-blender.mjs")), *options],
+                env=dict(os.environ, NM_REFERENCE_ROOT=str(self.reference), NM_OUT_DIR=str(self.output)),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for path in retired:
+                self.assertEqual(path.exists(), bool(options))
+            self.assertEqual((target / "fibers.frag").exists(), "--dry-run" not in options)
+            self.assertTrue(self.sentinel.exists())
+
     def test_definition_import_error_aborts_before_clean_regen(self):
         definition = self.reference / "shaders" / "effects" / "synth" / "broken" / "definition.js"
         definition.parent.mkdir(parents=True)

@@ -6,6 +6,8 @@
     "geometric",
     "pattern"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "type": {
       "type": "int",
@@ -24,6 +26,23 @@
         "triangularGrid": 8,
         "waves": 10,
         "zigzag": 11
+      },
+      "displayOrder": [
+        "checkerboard",
+        "concentricRings",
+        "dots",
+        "grid",
+        "hearts",
+        "hexagons",
+        "radialLines",
+        "spiral",
+        "stripes",
+        "triangularGrid",
+        "waves",
+        "zigzag"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "scale": {
@@ -31,35 +50,50 @@
       "default": 15,
       "uniform": "scale",
       "min": 1,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "control": "slider"
+      }
     },
     "thickness": {
       "type": "float",
       "default": 0.5,
       "uniform": "thickness",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "smoothness": {
       "type": "float",
       "default": 0.02,
       "uniform": "smoothness",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "float",
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "control": "slider"
+      }
     },
     "skew": {
       "type": "float",
       "default": 0,
       "uniform": "skew",
       "min": -2,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "control": "slider"
+      }
     },
     "animation": {
       "type": "int",
@@ -69,6 +103,10 @@
         "none": 0,
         "pan": 1,
         "rotate": 2
+      },
+      "ui": {
+        "category": "animation",
+        "control": "dropdown"
       }
     },
     "speed": {
@@ -77,7 +115,11 @@
       "uniform": "speed",
       "min": -5,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     },
     "fgColor": {
       "type": "color",
@@ -86,7 +128,11 @@
         1,
         1
       ],
-      "uniform": "fgColor"
+      "uniform": "fgColor",
+      "ui": {
+        "category": "color",
+        "control": "color"
+      }
     },
     "bgColor": {
       "type": "color",
@@ -95,7 +141,11 @@
         0,
         0
       ],
-      "uniform": "bgColor"
+      "uniform": "bgColor",
+      "ui": {
+        "category": "color",
+        "control": "color"
+      }
     }
   },
   "passes": [

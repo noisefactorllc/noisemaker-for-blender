@@ -5,11 +5,21 @@
   "tags": [
     "color"
   ],
-  "defaultProgram": "search mixer, synth\n\nnoise(seed: 1, ridges: true)\n.write(o0)\n\nperlin()\n.applyMode(tex: read(o0))\n.write(o1)",
+  "paramAliases": {
+    "tex": "blendTex"
+  },
+  "defaultProgram": "search mixer, synth\n\nnoise(seed: 1, ridges: true)\n.write(o0)\n\nperlin()\n.applyMode(blendTex: read(o0))\n.write(o1)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "blendTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "mode": {
       "type": "int",
@@ -19,6 +29,9 @@
         "brightness": 0,
         "hue": 1,
         "saturation": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "mix": {
@@ -26,7 +39,10 @@
       "default": 0,
       "uniform": "mixAmt",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -35,7 +51,7 @@
       "program": "applyMode",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "blendTex"
       },
       "outputs": {
         "fragColor": "outputTex"

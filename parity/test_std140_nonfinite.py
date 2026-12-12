@@ -16,6 +16,33 @@ from noisemaker_blender.compiler import compile_graph  # noqa: E402
 
 
 class Std140NonFinitePackingTests(unittest.TestCase):
+    def test_view_matrices_and_following_scalar_keep_column_alignment(self):
+        fields = [("FLOAT", "before"), ("MAT3", "basis"), ("MAT4", "view"), ("FLOAT", "after")]
+        entries, count = std140.layout(fields)
+        self.assertEqual([offset for _, _, offset in entries], [0, 16, 64, 128])
+        self.assertEqual(count, 36)
+        self.assertIn("mat4 view;", std140.struct_source(fields))
+        values = {"basis": list(range(1, 10)), "view": list(range(16)), "after": 7}
+        packed = std140.pack(fields, values).tolist()
+        self.assertEqual(packed[4:16], [1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0])
+        self.assertEqual(packed[16:32], list(range(16)))
+        self.assertEqual(packed[32], 7)
+        with self.assertRaises(ValueError):
+            std140.pack(fields, {"view": [1, 2, 3]})
+
+    def test_waveform_and_spectrum_block_layout(self):
+        for name, uniform in (("scope", "audioWaveform"), ("spectrum", "audioSpectrum")):
+            base = ROOT / "blender/noisemaker_blender/shaders/effects/synth" / name / name
+            block = json.loads(base.with_suffix(".createinfo.json").read_text())["uniformBlock"]
+            self.assertNotIn("uniform float " + uniform, base.with_suffix(".frag").read_text())
+            self.assertEqual(block["members"], [["vec4", "audioSamples", 32]])
+            self.assertEqual(block["source"], uniform)
+            data = [i / 128 for i in range(128)]
+            self.assertEqual(std140.pack_audio(block, {uniform: data}).tolist(), data)
+            self.assertEqual(std140.pack_audio(block, {}).tolist(), [0.0] * 128)
+            with self.assertRaises(ValueError):
+                std140.pack_audio(block, {uniform: data[:-1]})
+
     def test_remap_let_nonfinite_array_packs_none_component_as_zero(self):
         graph = compile_graph(
             "search synth\n"

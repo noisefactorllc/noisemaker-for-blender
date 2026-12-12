@@ -5,11 +5,21 @@
   "tags": [
     "color"
   ],
-  "defaultProgram": "search mixer, synth\n\nnoise(ridges: true, colorMode: mono)\n.write(o0)\n\nperlin()\n.blendMode(tex: read(o0), mode: phoenix)\n.write(o1)",
+  "paramAliases": {
+    "tex": "blendTex"
+  },
+  "defaultProgram": "search mixer, synth\n\nnoise(ridges: true, colorMode: mono)\n.write(o0)\n\nperlin()\n.blendMode(blendTex: read(o0), mode: phoenix)\n.write(o1)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "blendTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "mode": {
       "type": "int",
@@ -32,6 +42,27 @@
         "screen": 13,
         "softLight": 14,
         "subtract": 15
+      },
+      "displayOrder": [
+        "add",
+        "burn",
+        "darken",
+        "diff",
+        "dodge",
+        "exclusion",
+        "hardLight",
+        "lighten",
+        "mix",
+        "multiply",
+        "negation",
+        "overlay",
+        "phoenix",
+        "screen",
+        "softLight",
+        "subtract"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "mix": {
@@ -39,7 +70,10 @@
       "default": 0,
       "uniform": "mixAmt",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -48,7 +82,7 @@
       "program": "blendMode",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "blendTex"
       },
       "outputs": {
         "fragColor": "outputTex"

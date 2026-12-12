@@ -20,7 +20,7 @@ class TransformTests(unittest.TestCase):
     def setUp(self):
         self.source = (
             "search synth, synth3d, filter\n"
-            "heightmap3d(heightTex: noise(), tex: gradient()).write(o0)\n"
+            "heightmap3d(heightTex: noise(), colorTex: gradient()).write(o0)\n"
             "render(o0)"
         )
         self.compiled = compile(self.source)

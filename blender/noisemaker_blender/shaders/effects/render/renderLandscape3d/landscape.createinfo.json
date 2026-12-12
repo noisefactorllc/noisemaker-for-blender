@@ -57,36 +57,28 @@
       "bgAlpha"
     ],
     [
-      "FLOAT",
-      "rotateX"
+      "VEC3",
+      "rotation"
+    ],
+    [
+      "VEC3",
+      "translation"
+    ],
+    [
+      "MAT4",
+      "viewMatrix"
+    ],
+    [
+      "VEC3",
+      "viewPosition"
     ],
     [
       "FLOAT",
-      "rotateY"
+      "viewTanHalfFov"
     ],
     [
       "FLOAT",
-      "rotateZ"
-    ],
-    [
-      "FLOAT",
-      "viewScale"
-    ],
-    [
-      "FLOAT",
-      "posX"
-    ],
-    [
-      "FLOAT",
-      "posY"
-    ],
-    [
-      "FLOAT",
-      "posZ"
-    ],
-    [
-      "FLOAT",
-      "fieldOfView"
+      "viewOrthoHeight"
     ]
   ],
   "samplers": [
@@ -114,9 +106,10 @@
     ]
   ],
   "uniformAliases": {},
-  "std140Bytes": 128,
-  "ubo": false,
+  "std140Bytes": 224,
+  "ubo": true,
   "notes": [
-    "MRT (2) — staged"
+    "MRT (2) — staged",
+    "PUSH_OVER_128 (224B) — UBO path (staged)"
   ]
 }

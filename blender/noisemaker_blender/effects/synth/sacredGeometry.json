@@ -6,6 +6,8 @@
     "geometric",
     "pattern"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "geometry": {
       "type": "int",
@@ -20,6 +22,9 @@
         "starPolygon": 7,
         "triquetra": 8,
         "vesica": 5
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "scale": {
@@ -27,42 +32,60 @@
       "default": 10,
       "uniform": "scale",
       "min": 1,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "control": "slider"
+      }
     },
     "rings": {
       "type": "int",
       "default": 3,
       "uniform": "rings",
       "min": 1,
-      "max": 6
+      "max": 6,
+      "ui": {
+        "control": "slider"
+      }
     },
     "starPoints": {
       "type": "int",
       "default": 5,
       "uniform": "starPoints",
       "min": 5,
-      "max": 12
+      "max": 12,
+      "ui": {
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "float",
       "default": 0,
       "uniform": "rotation",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "control": "slider"
+      }
     },
     "thickness": {
       "type": "float",
       "default": 0.2,
       "uniform": "thickness",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "smoothness": {
       "type": "float",
       "default": 0.02,
       "uniform": "smoothness",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "fgColor": {
       "type": "color",
@@ -71,7 +94,11 @@
         1,
         1
       ],
-      "uniform": "fgColor"
+      "uniform": "fgColor",
+      "ui": {
+        "category": "color",
+        "control": "color"
+      }
     },
     "bgColor": {
       "type": "color",
@@ -80,7 +107,11 @@
         0,
         0
       ],
-      "uniform": "bgColor"
+      "uniform": "bgColor",
+      "ui": {
+        "category": "color",
+        "control": "color"
+      }
     },
     "animation": {
       "type": "int",
@@ -92,6 +123,10 @@
         "ripple": 4,
         "rotate": 1,
         "unfold": 5
+      },
+      "ui": {
+        "category": "animation",
+        "control": "dropdown"
       }
     },
     "speed": {
@@ -100,14 +135,22 @@
       "uniform": "speed",
       "min": -5,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     },
     "pulseDepth": {
       "type": "float",
       "default": 0.15,
       "uniform": "pulseDepth",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     }
   },
   "passes": [

@@ -43,7 +43,7 @@ from noisemaker_blender.compiler.compiler import (            # noqa: E402
     ExpansionError,
 )
 
-CORPUS = os.path.join(PARITY, "corpus")
+CORPUS = os.path.join(PARITY, "out", "compiler-inputs", "ir")
 OUT = os.path.join(PARITY, "out")
 
 # Excluded: compile-time errors mean there is no graph golden. We still assert

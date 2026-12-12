@@ -5,6 +5,9 @@
   "tags": [
     "edges"
   ],
+  "tiling": "none",
+  "tilingReason": "wraps Sobel border samples modulo full frame width and height via wrapCoord to the opposite edge (outlineSobel.glsl:17-25,65-66)",
+  "loopLevel": "exact",
   "globals": {
     "shape": {
       "type": "int",
@@ -15,6 +18,9 @@
         "diamond": 2,
         "square": 3,
         "octagon": 4
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "thickness": {
@@ -22,12 +28,18 @@
       "default": 1,
       "uniform": "thickness",
       "min": 1,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "control": "slider"
+      }
     },
     "invert": {
       "type": "boolean",
       "default": false,
-      "uniform": "invert"
+      "uniform": "invert",
+      "ui": {
+        "control": "checkbox"
+      }
     }
   },
   "passes": [

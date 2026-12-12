@@ -7,27 +7,45 @@
     "edges",
     "artist"
   ],
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "smoothness",
+    "scale": 0.195,
+    "add": 0.5,
+    "min": 0.5,
+    "max": 20
+  },
+  "loopLevel": "exact",
   "globals": {
     "smoothness": {
       "type": "float",
       "default": 30,
       "uniform": "smoothness",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "balance": {
       "type": "float",
       "default": 50,
       "uniform": "balance",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "roughness": {
       "type": "float",
       "default": 0,
       "uniform": "roughness",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "inkColor": {
       "type": "color",
@@ -36,7 +54,10 @@
         0.1,
         0.1
       ],
-      "uniform": "inkColor"
+      "uniform": "inkColor",
+      "ui": {
+        "control": "color"
+      }
     },
     "paperColor": {
       "type": "color",
@@ -45,7 +66,10 @@
         0.94,
         0.88
       ],
-      "uniform": "paperColor"
+      "uniform": "paperColor",
+      "ui": {
+        "control": "color"
+      }
     }
   },
   "passes": [

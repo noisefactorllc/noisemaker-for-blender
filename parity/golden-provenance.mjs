@@ -12,6 +12,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
+const HARNESS_SHA256 = crypto.createHash('sha256')
+  .update(fs.readFileSync(new URL('./golden-cdp.mjs', import.meta.url))).digest('hex')
 const AUTHORITY_RENDERER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'authority-renderer')
 
 export function declaredRenderer () {
@@ -66,6 +68,7 @@ export function recordGolden (outDir, name, { referenceRevision, renderer, proto
     renderer,
     protocol,
     dsl_sha256: dslSha256,
+    harness_sha256: HARNESS_SHA256,
   }
   fs.writeFileSync(pvPath, JSON.stringify(pv, null, 2) + '\n')
   return pv.files[name]

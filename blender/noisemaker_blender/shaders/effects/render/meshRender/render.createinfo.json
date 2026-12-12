@@ -13,40 +13,44 @@
       "meshScale"
     ],
     [
-      "FLOAT",
-      "meshOffsetX"
+      "VEC3",
+      "meshOffset"
+    ],
+    [
+      "VEC3",
+      "rotation"
+    ],
+    [
+      "VEC3",
+      "translation"
     ],
     [
       "FLOAT",
-      "meshOffsetY"
+      "zoom"
+    ],
+    [
+      "MAT4",
+      "viewMatrix"
+    ],
+    [
+      "MAT4",
+      "projectionMatrix"
     ],
     [
       "FLOAT",
-      "meshOffsetZ"
+      "viewNear"
     ],
     [
       "FLOAT",
-      "rotateX"
+      "viewFar"
     ],
     [
       "FLOAT",
-      "rotateY"
+      "viewTanHalfFov"
     ],
     [
       "FLOAT",
-      "rotateZ"
-    ],
-    [
-      "FLOAT",
-      "viewScale"
-    ],
-    [
-      "FLOAT",
-      "posX"
-    ],
-    [
-      "FLOAT",
-      "posY"
+      "viewOrthoHeight"
     ],
     [
       "VEC3",
@@ -134,13 +138,18 @@
       "smooth",
       "VEC3",
       "vPosition"
+    ],
+    [
+      "smooth",
+      "VEC3",
+      "vViewDir"
     ]
   ],
   "vertex": true,
   "uniformAliases": {},
-  "std140Bytes": 176,
+  "std140Bytes": 320,
   "ubo": true,
   "notes": [
-    "PUSH_OVER_128 (176B) — UBO (staged)"
+    "PUSH_OVER_128 (320B) — UBO (staged)"
   ]
 }

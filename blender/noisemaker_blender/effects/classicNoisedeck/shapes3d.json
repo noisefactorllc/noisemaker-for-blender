@@ -5,6 +5,8 @@
   "tags": [
     "geometric"
   ],
+  "tiling": "none",
+  "tilingReason": "triplanar-maps the full input texture across 3D surface coordinates when texture weight is active",
   "uniformLayout": {
     "resolution": {
       "slot": 0,
@@ -142,6 +144,9 @@
         "sphere": 20,
         "torusHoriz": 31,
         "torusVert": 30
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "shapeB": {
@@ -158,6 +163,9 @@
         "sphere": 20,
         "torusHoriz": 31,
         "torusVert": 30
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "shapeAScale": {
@@ -165,28 +173,40 @@
       "default": 64,
       "uniform": "shapeAScale",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "shapeBScale": {
       "type": "float",
       "default": 27,
       "uniform": "shapeBScale",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "shapeAThickness": {
       "type": "float",
       "default": 5,
       "uniform": "shapeAThickness",
       "min": 1,
-      "max": 50
+      "max": 50,
+      "ui": {
+        "control": "slider"
+      }
     },
     "shapeBThickness": {
       "type": "float",
       "default": 5,
       "uniform": "shapeBThickness",
       "min": 1,
-      "max": 50
+      "max": 50,
+      "ui": {
+        "control": "slider"
+      }
     },
     "blendMode": {
       "type": "int",
@@ -201,6 +221,9 @@
         "bMinusA": 50,
         "smoothAMinusB": 26,
         "smoothBMinusA": 25
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "smoothness": {
@@ -208,12 +231,19 @@
       "default": 1,
       "uniform": "smoothness",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "repetition": {
       "type": "boolean",
       "default": false,
-      "uniform": "repetition"
+      "uniform": "repetition",
+      "ui": {
+        "category": "repetition",
+        "control": "checkbox"
+      }
     },
     "animation": {
       "type": "int",
@@ -222,6 +252,10 @@
       "choices": {
         "rotateScene": 0,
         "rotateShape": 1
+      },
+      "ui": {
+        "category": "repetition",
+        "control": "dropdown"
       }
     },
     "spacing": {
@@ -229,49 +263,76 @@
       "default": 10,
       "uniform": "spacing",
       "min": 5,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "category": "repetition",
+        "control": "slider"
+      }
     },
     "flythroughSpeed": {
       "type": "float",
       "default": 0,
       "uniform": "flythroughSpeed",
       "min": -10,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "repetition",
+        "control": "slider"
+      }
     },
     "spin": {
       "type": "float",
       "default": 0,
       "uniform": "spin",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "category": "rotation",
+        "control": "slider"
+      }
     },
     "spinSpeed": {
       "type": "float",
       "default": 2,
       "uniform": "spinSpeed",
       "min": -10,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "rotation",
+        "control": "slider"
+      }
     },
     "flip": {
       "type": "int",
       "default": 0,
       "uniform": "flip",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "category": "rotation",
+        "control": "slider"
+      }
     },
     "flipSpeed": {
       "type": "float",
       "default": 2,
       "uniform": "flipSpeed",
       "min": -10,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "rotation",
+        "control": "slider"
+      }
     },
     "cameraDist": {
       "type": "float",
       "default": 8,
       "uniform": "cameraDist",
       "min": 5,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "control": "slider"
+      }
     },
     "bgColor": {
       "type": "color",
@@ -280,25 +341,40 @@
         1,
         1
       ],
-      "uniform": "bgColor"
+      "uniform": "bgColor",
+      "ui": {
+        "category": "color",
+        "control": "color"
+      }
     },
     "bgAlpha": {
       "type": "float",
       "default": 0,
       "uniform": "bgAlpha",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     },
     "tex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "ui": {
+        "category": "color"
+      }
     },
     "weight": {
       "type": "float",
       "default": 0,
       "uniform": "weight",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     },
     "colorMode": {
       "type": "int",
@@ -308,6 +384,10 @@
         "depth": 0,
         "diffuse": 1,
         "palette": 10
+      },
+      "ui": {
+        "category": "color",
+        "control": "dropdown"
       }
     },
     "palette": {
@@ -371,6 +451,10 @@
         "vibrant": 53,
         "vintage": 54,
         "vintagePhoto": 55
+      },
+      "ui": {
+        "category": "palette",
+        "control": "dropdown"
       }
     },
     "cyclePalette": {
@@ -381,6 +465,10 @@
         "off": 0,
         "forward": 1,
         "backward": -1
+      },
+      "ui": {
+        "category": "palette",
+        "control": "dropdown"
       }
     },
     "rotatePalette": {
@@ -388,19 +476,30 @@
       "default": 0,
       "uniform": "rotatePalette",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "palette",
+        "control": "slider"
+      }
     },
     "repeatPalette": {
       "type": "int",
       "default": 1,
       "uniform": "repeatPalette",
       "min": 1,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "category": "palette",
+        "control": "slider"
+      }
     },
     "paletteMode": {
       "type": "int",
       "default": 0,
-      "uniform": "paletteMode"
+      "uniform": "paletteMode",
+      "ui": {
+        "control": false
+      }
     },
     "paletteOffset": {
       "type": "vec3",
@@ -409,7 +508,10 @@
         0.6,
         0.63
       ],
-      "uniform": "paletteOffset"
+      "uniform": "paletteOffset",
+      "ui": {
+        "control": "slider"
+      }
     },
     "paletteAmp": {
       "type": "vec3",
@@ -418,7 +520,10 @@
         0.5,
         0.5
       ],
-      "uniform": "paletteAmp"
+      "uniform": "paletteAmp",
+      "ui": {
+        "control": "slider"
+      }
     },
     "paletteFreq": {
       "type": "vec3",
@@ -427,7 +532,10 @@
         1,
         1
       ],
-      "uniform": "paletteFreq"
+      "uniform": "paletteFreq",
+      "ui": {
+        "control": "slider"
+      }
     },
     "palettePhase": {
       "type": "vec3",
@@ -436,7 +544,10 @@
         0.1,
         0
       ],
-      "uniform": "palettePhase"
+      "uniform": "palettePhase",
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

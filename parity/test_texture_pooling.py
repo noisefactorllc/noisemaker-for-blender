@@ -78,6 +78,12 @@ class TexturePoolingPlanTests(unittest.TestCase):
         self.assertEqual(plan.get("node_0_texB"), "node_0_texB")
         self.assertEqual(plan.get("node_0_texD"), "node_0_texB")
 
+    def test_last_step_output_survives_a_draw_without_a_new_step(self):
+        plan = build_texture_pooling_plan(chain_graph(), held={"node_0_texA"})
+        self.assertNotIn("node_0_texA", plan)
+        self.assertNotEqual(plan.get("node_0_texC"), "node_0_texA")
+        self.assertEqual(plan.get("node_0_texD"), "node_0_texB")
+
     def test_overlapping_lifetime_stays_separate(self):
         # texA is still alive while texC is written (texC reads texA), so the
         # analyzer gives texC its own slot.

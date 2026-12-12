@@ -2,7 +2,23 @@
   "pushConstants": [
     [
       "FLOAT",
+      "density"
+    ],
+    [
+      "FLOAT",
       "alpha"
+    ],
+    [
+      "INT",
+      "seed"
+    ],
+    [
+      "VEC2",
+      "tileOffset"
+    ],
+    [
+      "VEC2",
+      "fullResolution"
     ]
   ],
   "samplers": [
@@ -10,11 +26,6 @@
       0,
       "FLOAT_2D",
       "inputTex"
-    ],
-    [
-      1,
-      "FLOAT_2D",
-      "overlayTex"
     ]
   ],
   "fragmentOut": [
@@ -25,7 +36,7 @@
     ]
   ],
   "uniformAliases": {},
-  "std140Bytes": 16,
+  "std140Bytes": 32,
   "ubo": false,
   "notes": []
 }

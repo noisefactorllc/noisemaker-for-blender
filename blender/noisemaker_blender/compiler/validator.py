@@ -27,9 +27,11 @@ stdlib-only and self-contained: imports only sibling compiler modules + stdlib.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import math
 import re
 
+from . import draws, migration
 from . import ops as _ops_mod
 from .discrete_int import DISCRETE_INT_LIMIT, coerce_discrete_int, round_discrete_canonical
 from .shaders_pragma import is_legacy_1x_edition
@@ -228,6 +230,123 @@ def validate(ast):
 
     symbols = {}
 
+    program_seed = ast.get("seed", {}).get("value", 0)
+    draws_values = "seed" in ast
+    inherit_seed = draws_values
+    scope = []
+    use_path = []
+    part_stack = []
+    parts = {}
+    for declaration in ast.get("parts", []):
+        name = declaration["name"]
+        if name in parts:
+            push_diag("S012", declaration, f"part '{name}' is declared twice")
+        else:
+            parts[name] = declaration
+
+    def scoped(key):
+        return "/".join([*scope, key])
+
+    occurrence_counts = {}
+    let_counts = {}
+    id_records = {}
+    let_id_uses = set()
+    claimed = set()
+    given = set()
+
+    def literal_id(node):
+        if (node and node.get("type") == "String" and "_varRef" not in node
+                and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*", node.get("value") or "")):
+            return node["value"]
+        return None
+
+    def register_id(step, node):
+        if node is None:
+            return
+        identifier = literal_id(node)
+        if not identifier:
+            push_diag("S001", node, "_id: takes a string literal of letters, digits and '_' that starts with a letter")
+            return
+        step["args"]["_id"] = identifier
+        scope = "/".join(use_path)
+        if scope:
+            step["idScope"] = scope
+        id_records.setdefault((scope, identifier), []).append((step, node))
+
+    def authored_ids(value):
+        if isinstance(value, dict):
+            identifier = literal_id(value.get("_id") or (value.get("kwargs") or {}).get("_id"))
+            if identifier:
+                yield identifier
+            for item in value.values():
+                yield from authored_ids(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from authored_ids(item)
+
+    reserved = set(authored_ids(ast.get("plans")))
+
+    def occurrence(name):
+        occurrence_counts[name] = occurrence_counts.get(name, 0) + 1
+        return f"{name}_{occurrence_counts[name]}"
+
+    def key_name(numbered, identifier, node):
+        if identifier and identifier not in claimed:
+            claimed.add(identifier)
+            return identifier
+        key = numbered
+        while key in reserved or key in given:
+            key += "'"
+        given.add(key)
+        if key != numbered:
+            push_diag("S014", node, f"'{numbered}' is another element's _id:, so this element draws as '{key}'")
+        return key
+
+    def let_key(name, kind):
+        k = (name, kind)
+        count = let_counts[k] = let_counts.get(k, 0) + 1
+        return f"let:{name}" + (f"#{count}" if count > 1 else "")
+
+    def choices(node):
+        arguments = node.get("args", [])
+        if "choices" in symbols:
+            raise draws.DrawError(node, "'choices' is a variable here and cannot be called")
+        if len(arguments) != 2 or node.get("kwargs"):
+            raise draws.DrawError(node, "choices(effect, parameter) requires an effect and a parameter")
+        effect, param = arguments
+        if effect.get("type") == "Member" and len(effect["path"]) == 2:
+            name = ".".join(effect["path"])
+            candidates = [name]
+        elif effect.get("type") == "Ident":
+            name = effect["name"]
+            candidates = [f"{ns}.{name}" for ns in program_search_order if f"{ns}.{name}" in ops]
+        else:
+            raise draws.DrawError(effect, "choices() requires an effect name")
+        if len(candidates) > 1:
+            raise draws.DrawError(effect, f"choices(): effect name '{name}' is ambiguous: {', '.join(candidates)}")
+        if not candidates or candidates[0] not in ops:
+            raise draws.DrawError(effect, f"choices(): unknown effect '{name}'")
+        if param.get("type") != "Ident":
+            raise draws.DrawError(param, "choices() requires a parameter name")
+        args = ops[candidates[0]]["args"]
+        spec = next((a for a in args if a["name"] == param["name"]), None)
+        if not spec:
+            raise draws.DrawError(param, f"choices(): effect '{name}' has no parameter named '{param['name']}'")
+        items = [{"type": "Ident", "name": entry, "loc": node["loc"]}
+                 for entry in (spec.get("choices") or {}) if not entry.endswith(":")]
+        if not items:
+            raise draws.DrawError(param, f"choices(): parameter '{param['name']}' of '{name}' has no choices")
+        return items
+
+    def resolve_draw(value, key, seed):
+        nonlocal draws_values
+        draws_values = True
+        try:
+            return draws.resolve(value, seed, key, symbols, choices, _AUTOMATION_FIELDS)
+        except draws.DrawError as error:
+            push_diag(error.code, error.node, str(error))
+            return None
+
     def resolve_enum(path):
         if not isinstance(path, list) or len(path) == 0:
             return _UNDEF
@@ -292,6 +411,9 @@ def validate(ast):
                     for k, v in call["kwargs"].items():
                         merged_kw[k] = v
                 merged = {"type": "Call", "name": val.get("name"), "args": merged_args}
+                if "_letKey" in val:
+                    merged["_letKey"] = val["_letKey"]
+                    merged["_letOccurrence"] = val["_letOccurrence"]
                 location = call.get("loc")
                 if location is None:
                     location = val.get("loc")
@@ -413,6 +535,16 @@ def validate(ast):
 
     def declare_var(v):
         expr = substitute(clone(v.get("expr")), [v["name"]])
+        if draws.contains_random(expr):
+            expr = resolve_draw(expr, scoped(let_key(v["name"], "value")), program_seed)
+            if expr is None:
+                return
+        if expr and expr.get("type") in ("Call", "Chain"):
+            key = let_key(v["name"], "effect")
+            for element in expr.get("chain", [expr]):
+                if element.get("type") == "Call" and "_letKey" not in element:
+                    element["_letKey"] = key
+                    element["_letOccurrence"] = occurrence(element["name"])
         if expr and is_starter_chain(expr):
             head = first_chain_call(expr)
             if head:
@@ -561,6 +693,112 @@ def validate(ast):
             snapshot["resolved"] = cn["resolved"]
         return snapshot
 
+    def expand_part(use, visit):
+        nonlocal occurrence_counts, let_counts, claimed, given, reserved, scope, program_seed, inherit_seed
+        kwargs = use.get("kwargs", {})
+        label = literal_id(kwargs.get("_id"))
+        if "_id" in kwargs and label is None:
+            push_diag("S001", kwargs["_id"], "_id: takes a string literal of letters, digits and '_' that starts with a letter")
+        name = key_name(occurrence("use"), label, use)
+        key = "use@" + name
+        overrides = {k: v for k, v in kwargs.items() if not k.startswith("_")}
+
+        def lookup(target):
+            part_name = target["name"]
+            decl = parts.get(part_name)
+            if not decl:
+                push_diag("S012", use, f"No part named '{part_name}'. Parts: {', '.join(parts) or 'none'}")
+                return None
+            if _plan_index(decl) > index:
+                push_diag("S012", use, f"part '{part_name}' is used before it is declared")
+                return None
+            names = {item["name"] for item in decl["body"] if item.get("type") == "VarAssign"}
+            for arg in overrides.keys() - names:
+                push_diag("S012", use, f"part '{part_name}' has no let '{arg}'")
+            return decl
+
+        target = use["target"]
+        if target.get("type") == "Random" and target["fn"] == "pick":
+            for item in target["args"]:
+                if item.get("type") != "Ident":
+                    push_diag("S012", use, "use(pick(...)) takes part names")
+                    return
+                lookup(item)
+            target = resolve_draw(target, scoped(key + "/part"), program_seed)
+            if target is None:
+                return
+        if target.get("type") != "Ident":
+            push_diag("S012", use, "use() takes a part name, or pick() of part names")
+            return
+        decl = lookup(target)
+        if not decl:
+            return
+        part_name = decl["name"]
+        if part_name in part_stack:
+            push_diag("S012", use, "part nesting is circular: " + " -> ".join(part_stack + [part_name]))
+            return
+        own = None
+        if "_seed" in kwargs:
+            own = draws.seed_value(kwargs["_seed"])
+            if draws.contains_random(kwargs["_seed"]):
+                push_diag("S013", use, "A random call cannot set _seed: it must be a literal")
+            elif own is None:
+                push_diag("S012", use, "_seed must be a whole number from 0 to 4294967295")
+        for arg, value in list(overrides.items()):
+            value = substitute(clone(value))
+            if draws.contains_random(value):
+                value = resolve_draw(value, scoped(key + "/arg:" + arg), program_seed)
+            overrides[arg] = value
+
+        saved = occurrence_counts, let_counts, claimed, given, reserved, scope, program_seed, inherit_seed
+        previous = symbols.copy()
+        occurrence_counts, let_counts, claimed, given = {}, {}, set(), set()
+        reserved = set(authored_ids(decl["body"]))
+        if own is not None:
+            scope, program_seed, inherit_seed = ["part:" + part_name], own, True
+        else:
+            scope = [*scope, key]
+        use_path.append(name)
+        part_stack.append(part_name)
+        try:
+            for item in decl["body"]:
+                if item.get("type") == "VarAssign":
+                    override = overrides.get(item["name"])
+                    declare_var(item if override is None else {**item, "expr": override})
+                else:
+                    visit(item, part_name)
+        finally:
+            symbols.clear()
+            symbols.update(previous)
+            part_stack.pop()
+            use_path.pop()
+            occurrence_counts, let_counts, claimed, given, reserved, scope, program_seed, inherit_seed = saved
+
+    @contextmanager
+    def maybe_scope(node):
+        nonlocal draws_values, id_records
+        key = occurrence("maybe")
+        value = substitute(clone(node["probability"]))
+        if draws.contains_random(value):
+            value = resolve_draw(value, scoped(key + "/p"), program_seed)
+        taken = False
+        if value is not None:
+            if value.get("type") != "Number" or not 0 <= value["value"] <= 1:
+                push_diag("S012", node, "maybe(p): the probability must be a number between 0 and 1")
+            else:
+                draws_values = True
+                taken = draws.draw(program_seed, scoped(key + "/decide")) < math.floor(value["value"] * 4294967296)
+        scope.append(key)
+        saved = temp_index[0], id_records
+        if not taken:
+            id_records = {}
+        try:
+            yield taken
+        finally:
+            if not taken:
+                temp_index[0], id_records = saved
+            scope.pop()
+
     def compile_chain_statement(stmt):
         chain = []
         report_reads_before_let(stmt["chain"])
@@ -592,12 +830,33 @@ def validate(ast):
         states = []
 
         def process_chain(calls, input_, options=None):
+            nonlocal draws_values
+            split_parents = {}
             options = options or {}
             allow_starterless = options.get("allowStarterless") is True
             current = input_
             for original in calls:
                 ot = original.get("type") if isinstance(original, dict) else None
 
+                if ot == "MaybeTail":
+                    with maybe_scope(original) as taken:
+                        start, state_start = len(chain), len(states)
+                        value = process_chain(original["body"], current, options)
+                        if taken:
+                            current = value
+                        else:
+                            del chain[start:]
+                            del states[state_start:]
+                    continue
+                if ot == "Use":
+                    def visit(item, name):
+                        nonlocal current
+                        if "chain" in item and not item.get("write") and not item.get("write3d"):
+                            current = process_chain(item["chain"], current, options)
+                        else:
+                            push_diag("S005", original, f"part '{name}' holds whole chains; use it as a statement, not in a chain")
+                    expand_part(original, visit)
+                    continue
                 if ot == "Read":
                     if current is not None:
                         push_diag(
@@ -617,6 +876,7 @@ def validate(ast):
                     if original.get("_skip") is True:
                         step_args["_skip"] = True
                     step = {"op": "_read", "args": step_args, "from": None, "temp": idx, "builtin": True}
+                    register_id(step, original.get("_id"))
                     if original.get("leadingComments"):
                         step["leadingComments"] = original["leadingComments"]
                     chain.append(step)
@@ -652,6 +912,7 @@ def validate(ast):
                     if original.get("_skip") is True:
                         step_args["_skip"] = True
                     step = {"op": "_read3d", "args": step_args, "from": None, "temp": idx, "builtin": True}
+                    register_id(step, original.get("_id"))
                     if original.get("leadingComments"):
                         step["leadingComments"] = original["leadingComments"]
                     chain.append(step)
@@ -669,6 +930,7 @@ def validate(ast):
                     idx = temp_index[0]
                     temp_index[0] += 1
                     step = {"op": "_write", "args": {"tex": surface}, "from": current, "temp": idx, "builtin": True}
+                    register_id(step, original.get("_id"))
                     if original.get("leadingComments"):
                         step["leadingComments"] = original["leadingComments"]
                     chain.append(step)
@@ -696,6 +958,7 @@ def validate(ast):
                     idx = temp_index[0]
                     temp_index[0] += 1
                     step = {"op": "_write3d", "args": {"tex3d": tex3d, "geo": geo}, "from": current, "temp": idx, "builtin": True}
+                    register_id(step, original.get("_id"))
                     if original.get("leadingComments"):
                         step["leadingComments"] = original["leadingComments"]
                     chain.append(step)
@@ -818,28 +1081,91 @@ def validate(ast):
                         push_diag("S007", call, w)
                 seen = set()
                 spec_args = spec.get("args") or []
+                meta = {}
+                kwargs = kw or {}
+                identifier = literal_id(kwargs.get("_id"))
+                origin = None
+                split = []
+                if "_drawOp" in kwargs:
+                    seen.add("_drawOp")
+                    node = kwargs["_drawOp"]
+                    if node.get("type") != "String" or "_varRef" in node:
+                        push_diag("S001", node, "_drawOp: takes a literal string")
+                    else:
+                        candidate = decode_json_string_literal_content(node["value"])
+                        merged = migration.merge_or_rename_origin(candidate, op_name)
+                        split = [] if merged else migration.split_origins(candidate, op_name)
+                        if merged or split:
+                            origin = candidate
+                            args["_drawOp"] = origin
+                        else:
+                            push_diag("S001", node, f"_drawOp '{candidate}' is not a recorded migration origin for '{op_name}'")
+                first = migration.draw_key_effect_name(origin or op_name)
+                own_seed = None
+                if "_seed" in kwargs:
+                    seen.add("_seed")
+                    own_seed = draws.seed_value(kwargs["_seed"])
+                    if draws.contains_random(kwargs["_seed"]):
+                        push_diag("S013", original, "A random call cannot set _seed: it must be a literal")
+                    elif own_seed is None:
+                        push_diag("S012", kwargs["_seed"], "_seed must be a whole number from 0 to 4294967295")
+                    else:
+                        args["_seed"] = own_seed
+                parent = split_parents.get(origin) if split else None
+                held = call.get("_letKey")
+                if parent:
+                    numbered, key, draw_path, call_seed, inherit = parent
+                else:
+                    numbered = call.get("_letOccurrence") or occurrence(first.rsplit(".", 1)[-1])
+                    key = (identifier or numbered) if held else key_name(numbered, identifier, original)
+                    draw_path = first if own_seed is not None else f"{first}@{key}"
+                    if held and own_seed is None:
+                        draw_path = held + "/" + draw_path
+                    call_seed = program_seed if own_seed is None else own_seed
+                    if own_seed is None:
+                        draw_path = scoped(draw_path)
+                    inherit = inherit_seed or own_seed is not None
+                    if origin and not split:
+                        split_parents[origin] = numbered, key, draw_path, call_seed, inherit
+                if not held:
+                    meta.update(occurrence=numbered, keyName=key)
+                    if use_path:
+                        meta["usePath"] = list(use_path)
+
+                def parameter_key(name):
+                    old = next((e["fromParam"] for e in split if e.get("toParam") == name), name)
+                    return draw_path + "/" + migration.draw_key_param_name(origin or op_name, old)
+
+                def bind_draw(value, definition):
+                    if not draws.contains_random(value):
+                        return value
+                    name = definition["name"]
+                    resolved = resolve_draw(value, parameter_key(name), call_seed)
+                    if resolved is not None:
+                        meta.setdefault("randomSources", {})[name] = value
+                    return resolved
+
                 _resolve_args(
                     spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
                     process_chain, push_diag, resolve_enum, substitute, get_starter_info,
-                    symbols, authored_inputs, legacy_1x=is_legacy_1x,
+                    symbols, authored_inputs, legacy_1x=is_legacy_1x, bind_draw=bind_draw,
                 )
-
-                if kw and "_id" in kw:
-                    id_node = kw["_id"]
-                    if (
-                        isinstance(id_node, dict)
-                        and id_node.get("type") == "String"
-                        and not id_node.get("_varRef")
-                    ):
-                        id_val = id_node.get("value")
-                        if (
-                            isinstance(id_val, str)
-                            and id_val
-                            and id_val[0].isascii()
-                            and id_val[0].isalpha()
-                            and all(c.isascii() and (c.isalnum() or c == "_") for c in id_val[1:])
-                        ):
-                            args["_id"] = id_val
+                if inherit:
+                    for index, parameter in enumerate(spec_args):
+                        name = parameter["name"]
+                        if not _ops_mod.is_seed_param(name, parameter):
+                            continue
+                        if name in kwargs or index < len(call.get("args") or []):
+                            meta.setdefault("authoredSeeds", []).append(name)
+                            continue
+                        low, high = parameter.get("min"), parameter.get("max")
+                        if not all(_is_number(x) and math.isfinite(x) for x in (low, high)):
+                            continue
+                        u = draws.draw(call_seed, parameter_key(name) + "/inherit")
+                        args[name] = draws.integer(u, math.ceil(low), math.floor(high))
+                        meta.setdefault("inheritedSeeds", {})[name] = True
+                        draws_values = True
+                if "_id" in kwargs:
                     seen.add("_id")
 
                 if kw and "_skip" in kw:
@@ -868,7 +1194,14 @@ def validate(ast):
                 idx = temp_index[0]
                 temp_index[0] += 1
                 namespace_snapshot = build_namespace_snapshot(call.get("namespace"))
-                step = {"op": op_name, "args": args, "from": from_input, "temp": idx}
+                step = {"op": op_name, "args": args, "from": from_input, "temp": idx, **meta}
+                if identifier and held and (held, identifier) in let_id_uses:
+                    args["_id"] = identifier
+                    push_diag("S011", kwargs["_id"], f'_id: "{identifier}" is in a \'let\' value used more than once, so its uses would share one id')
+                else:
+                    if identifier and held:
+                        let_id_uses.add((held, identifier))
+                    register_id(step, kwargs.get("_id"))
                 if namespace_snapshot:
                     step["namespace"] = namespace_snapshot
                 if original.get("leadingComments"):
@@ -927,6 +1260,25 @@ def validate(ast):
 
     def compile_stmt(stmt):
         t = stmt.get("type")
+        if t == "MaybeStmt":
+            with maybe_scope(stmt) as taken:
+                body = compile_block(stmt["body"])
+            return {"type": "Branch", "cond": taken, "then": body if taken else [], "elif": [], "else": []}
+        if (len(stmt.get("chain", [])) == 1 and stmt["chain"][0]["type"] == "Use"
+                and not stmt.get("write") and not stmt.get("write3d")):
+            use = stmt["chain"][0]
+            body = []
+
+            def visit(item, name):
+                if item.get("type") in ("MaybeStmt", "IfStmt") or item.get("write") or item.get("write3d"):
+                    compiled = compile_stmt(item)
+                    if compiled:
+                        body.append(compiled)
+                else:
+                    push_diag("S005", use, f"part '{name}' continues a chain; use it in a chain")
+
+            expand_part(use, visit)
+            return {"type": "Branch", "cond": True, "then": body, "elif": [], "else": []}
         if t == "IfStmt":
             report_reads_before_let(stmt["condition"])
             cond = eval_condition(stmt["condition"])
@@ -970,8 +1322,19 @@ def validate(ast):
         "vars": vars_,
         "searchNamespaces": search_namespaces,
     }
+    for name in ("seed", "gamut", "migration"):
+        if name in ast:
+            result[name] = ast[name]["value"]
     if ast.get("shaders"):
         result["shaders"] = ast["shaders"]["value"]
+    if ast.get("parts"):
+        result["parts"] = ast["parts"]
+    if draws_values:
+        result["draws"] = True
+    for (_, identifier), records in id_records.items():
+        for step, node in sorted(records, key=lambda item: item[0]["temp"])[1:]:
+            step["idDuplicate"] = True
+            push_diag("S010", node, f'Duplicate _id: "{identifier}": another element, compiled before this one, keeps it')
     if ast.get("trailingComments"):
         result["trailingComments"] = ast["trailingComments"]
     return result
@@ -1004,7 +1367,7 @@ def _js_string(value):
 def _resolve_args(
     spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
     process_chain, push_diag, resolve_enum, substitute, get_starter_info, symbols,
-    authored_inputs=None, legacy_1x=False,
+    authored_inputs=None, legacy_1x=False, bind_draw=None,
 ):
     def call_to_surface(node):
         if not node or not isinstance(node, dict):
@@ -1040,9 +1403,13 @@ def _resolve_args(
         node = substitute(raw_node) if raw_node is not _UNDEF else _UNDEF
         if node is _UNDEF:
             node = None
+        if bind_draw and node is not None:
+            node = bind_draw(node, def_)
         arg_key = def_["name"]
 
         def_type = def_.get("type")
+        if node and node.get("type") in ("Read", "Read3D") and "_id" in node:
+            push_diag("S001", node["_id"], "_id: names a chain element, and a 'read()' or 'read3d()' passed as a value is not one")
         default = def_.get("default")
 
         # Positional Color spread into r/g/b (only when no kwargs).
@@ -1088,7 +1455,7 @@ def _resolve_args(
         elif def_type == "vec2":
             _resolve_vec2(def_, node, args, arg_key, call, push_diag)
         elif def_type == "vec3":
-            _resolve_vec3(def_, node, args, arg_key, call, push_diag)
+            _resolve_vec3(def_, node, args, arg_key, call, push_diag, resolve_enum)
         elif def_type == "vec4":
             _resolve_vec4(def_, node, args, arg_key, call, push_diag)
         elif def_type == "boolean":
@@ -1203,7 +1570,7 @@ def _resolve_vec2(def_, node, args, arg_key, call, push_diag):
         args[arg_key] = list(default) if default else [0, 0]
 
 
-def _resolve_vec3(def_, node, args, arg_key, call, push_diag):
+def _resolve_vec3(def_, node, args, arg_key, call, push_diag, resolve_enum):
     default = def_.get("default")
     if node and node.get("type") == "String":
         push_diag("S001", node, "String literal not allowed for vec3 parameter '%s'" % def_["name"])
@@ -1213,10 +1580,18 @@ def _resolve_vec3(def_, node, args, arg_key, call, push_diag):
         value = []
         for arg in node["args"]:
             if arg.get("type") == "Number":
-                value.append(arg["value"])
+                if math.isfinite(arg["value"]):
+                    value.append(arg["value"])
+                else:
+                    push_diag("S002", arg, "Argument out of range for '%s' in %s() (got %s, requires a finite number)"
+                              % (def_["name"], call.get("name"), _js_string(arg["value"])))
+            elif arg.get("type") in _AUTOMATION_FIELDS:
+                value.append(_compile_automation_descriptor(arg, resolve_enum, push_diag))
             else:
                 push_diag("S002", arg, "Argument out of range for '%s' in %s()" % (def_["name"], call.get("name")))
                 value.append(0)
+        if len(value) != 3:
+            value = list(default) if default else [0, 0, 0]
     elif node and node.get("type") == "Color":
         value = node["value"][0:3]
     else:

@@ -4,8 +4,8 @@ Ports ``shaders/src/lang/migration-entries.js`` and ``ALIAS_EOL_DATE`` from
 ``shaders/src/lang/paramAliases.js``:
 
   * ``ALIAS_EOL_DATE``       -- ``'2028-06-01'``
-  * ``MIGRATION_ENTRIES``    -- ordered tuple of revision 1..5 entries
-  * ``MIGRATION_REVISION``   -- highest revision among ``MIGRATION_ENTRIES`` (5)
+  * ``MIGRATION_ENTRIES``    -- ordered migration entries
+  * ``MIGRATION_REVISION``   -- highest revision among ``MIGRATION_ENTRIES``
   * ``draw_key_effect_name`` -- first name of an op through rename/merge chains
   * ``draw_key_param_name``  -- first name of an input through its op chain
   * ``moved_effect_target``  -- forward target of a renamed/merged effect
@@ -72,6 +72,35 @@ MIGRATION_ENTRIES: tuple[dict, ...] = (
     {"revision": 4, "kind": "renameParam", "op": "synth3d.reactionDiffusion3d", "from": "source", "to": "seedVol"},
     {"revision": 4, "kind": "renameParam", "op": "synth3d.reactionDiffusion3d", "from": "geoSource", "to": "seedGeo"},
     {"revision": 5, "kind": "rule", "name": "meshAndLitCamera"},
+    {"revision": 6, "kind": "rule", "name": "mergeClassicNoise"},
+    {"revision": 6, "kind": "mergeEffect", "from": "classicNoisedeck.noise", "to": "synth.noise"},
+    {"revision": 6, "kind": "mergeEffect", "from": "synth.noise", "to": "synth.noise"},
+    {"revision": 6, "kind": "renameParam", "op": "classicNoisedeck.noise", "from": "xScale", "to": "scaleX"},
+    {"revision": 6, "kind": "renameParam", "op": "classicNoisedeck.noise", "from": "yScale", "to": "scaleY"},
+    {"revision": 6, "kind": "splitParam", "fromOp": "classicNoisedeck.noise", "fromParam": "refractAmt", "toOp": "filter.refract", "toParam": "amount"},
+    {"revision": 6, "kind": "splitParam", "fromOp": "classicNoisedeck.noise", "fromParam": "kaleido", "toOp": "filter.kaleido", "toParam": "sides"},
+    {"revision": 6, "kind": "splitParam", "fromOp": "classicNoisedeck.noise", "fromParam": "metric", "toOp": "filter.kaleido", "toParam": "metric"},
+    {"revision": 6, "kind": "splitParam", "fromOp": "classicNoisedeck.noise", "fromParam": "palette", "toOp": "filter.palette", "toParam": "index"},
+    {"revision": 6, "kind": "splitParam", "fromOp": "classicNoisedeck.noise", "fromParam": "cyclePalette", "toOp": "filter.palette", "toParam": "rotation"},
+    {"revision": 6, "kind": "splitParam", "fromOp": "classicNoisedeck.noise", "fromParam": "rotatePalette", "toOp": "filter.palette", "toParam": "offset"},
+    {"revision": 6, "kind": "splitParam", "fromOp": "classicNoisedeck.noise", "fromParam": "repeatPalette", "toOp": "filter.palette", "toParam": "repeat"},
+    {"revision": 7, "kind": "rule", "name": "retireClassicEffects", "pragmaFirst": True},
+    {"revision": 8, "kind": "rule", "name": "mergeClassicShapes"},
+    {"revision": 8, "kind": "mergeEffect", "from": "classicNoisedeck.shapes", "to": "synth.shape"},
+    {"revision": 8, "kind": "mergeEffect", "from": "synth.shape", "to": "synth.shape"},
+    {"revision": 8, "kind": "splitParam", "fromOp": "classicNoisedeck.shapes", "fromParam": "palette", "toOp": "filter.palette", "toParam": "index"},
+    {"revision": 8, "kind": "splitParam", "fromOp": "classicNoisedeck.shapes", "fromParam": "cyclePalette", "toOp": "filter.palette", "toParam": "rotation"},
+    {"revision": 8, "kind": "splitParam", "fromOp": "classicNoisedeck.shapes", "fromParam": "rotatePalette", "toOp": "filter.palette", "toParam": "offset"},
+    {"revision": 8, "kind": "splitParam", "fromOp": "classicNoisedeck.shapes", "fromParam": "repeatPalette", "toOp": "filter.palette", "toParam": "repeat"},
+    {"revision": 9, "kind": "rule", "name": "mergeClassicCellNoise"},
+    {"revision": 9, "kind": "mergeEffect", "from": "classicNoisedeck.cellNoise", "to": "synth.cell"},
+    {"revision": 9, "kind": "mergeEffect", "from": "synth.cell", "to": "synth.cell"},
+    {"revision": 9, "kind": "renameParam", "op": "classicNoisedeck.cellNoise", "from": "smooth", "to": "cellSmooth"},
+    {"revision": 9, "kind": "splitEffect", "fromOp": "classicNoisedeck.cellNoise", "toOp": "filter.invert"},
+    {"revision": 9, "kind": "splitParam", "fromOp": "classicNoisedeck.cellNoise", "fromParam": "palette", "toOp": "filter.palette", "toParam": "index"},
+    {"revision": 9, "kind": "splitParam", "fromOp": "classicNoisedeck.cellNoise", "fromParam": "cyclePalette", "toOp": "filter.palette", "toParam": "rotation"},
+    {"revision": 9, "kind": "splitParam", "fromOp": "classicNoisedeck.cellNoise", "fromParam": "rotatePalette", "toOp": "filter.palette", "toParam": "offset"},
+    {"revision": 9, "kind": "splitParam", "fromOp": "classicNoisedeck.cellNoise", "fromParam": "repeatPalette", "toOp": "filter.palette", "toParam": "repeat"},
 )
 
 
@@ -145,3 +174,27 @@ def renamed_input_aliases_for(op: str, entries=MIGRATION_ENTRIES) -> dict[str, s
         if entry.get("kind") == "renameParam" and entry.get("op") in ops:
             aliases[entry["from"]] = entry["to"]
     return aliases
+
+
+def merge_or_rename_origin(origin, op, entries=MIGRATION_ENTRIES):
+    pending = [origin]
+    visited = {origin}
+    while pending:
+        current = pending.pop()
+        for entry in entries:
+            if not _renames_effect(entry) or entry["from"] != current:
+                continue
+            target = entry["to"]
+            if target == op:
+                return True
+            if target not in visited:
+                pending.append(target)
+                visited.add(target)
+    return False
+
+
+def split_origins(origin, op, entries=MIGRATION_ENTRIES):
+    return [entry for entry in entries
+            if entry["kind"] in ("splitParam", "splitEffect")
+            and (entry["fromOp"] == origin or merge_or_rename_origin(origin, entry["fromOp"], entries))
+            and (entry["toOp"] == op or merge_or_rename_origin(entry["toOp"], op, entries))]

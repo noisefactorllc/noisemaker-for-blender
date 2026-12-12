@@ -570,6 +570,22 @@ def parse(tokens, options=None):
         replacement["namespace"] = override_namespace
         return replacement
 
+    part_let_start = None
+
+    def part_let_tail(index):
+        if part_let_start is None or tokens[index]["type"] != "DOT":
+            return False
+        depth = 0
+        for tok in tokens[part_let_start:index]:
+            if tok["type"] in ("LPAREN", "LBRACKET", "LBRACE"):
+                depth += 1
+            elif tok["type"] in ("RPAREN", "RBRACKET", "RBRACE"):
+                depth -= 1
+        prev = index - 1
+        while prev > part_let_start and tokens[prev]["type"] == "COMMENT":
+            prev -= 1
+        return depth == 0 and tokens[index].get("line", 0) > tokens[prev].get("line", 0)
+
     def has_call_after_dot(index):
         i = index + 1
         t = tok_at(i)
@@ -579,6 +595,8 @@ def parse(tokens, options=None):
             t = tok_at(i)
             if t is None or t.get("type") != "DOT":
                 break
+            if part_let_tail(i):
+                return False
             seg_token = tok_at(i + 1)
             if seg_token is None or seg_token.get("type") not in member_token_types:
                 return False
@@ -597,6 +615,7 @@ def parse(tokens, options=None):
 
     def parse_program():
         plans = []
+        parts = []
         variables = []
         render = {"value": None}
         trailing_comments = []
@@ -685,6 +704,43 @@ def parse(tokens, options=None):
             while peek()["type"] == "SEMICOLON":
                 advance()
 
+        directives = {}
+        directive_codes = {"seed": "P011", "gamut": "P012", "migration": "P013"}
+
+        def parse_header_directive():
+            t = peek()
+            name = t["lexeme"]
+            if t["type"] != "IDENT" or name not in directive_codes:
+                return False
+            if (tok_at(state["current"] + 1) or {}).get("type") in ("LPAREN", "DOT"):
+                return False
+            code = directive_codes[name]
+            if name in directives:
+                raise parser_error(code, f"Only one {name} directive is allowed per program {loc_suffix(t)}", t)
+            if plans or variables or parts or render["value"]:
+                raise parser_error(code, f"'{name}' directive must appear before other statements {loc_suffix(t)}", t)
+            if program_search_order["value"] is None:
+                raise parser_error(code, f"'{name}' directive must follow the search directive {loc_suffix(t)}", t)
+            advance()
+            token = peek()
+            value = token["lexeme"]
+            if name == "gamut":
+                if token["type"] != "IDENT" or value != "p3":
+                    raise parser_error(code, f"The gamut must be p3 {loc_suffix(token)}", token)
+            else:
+                low = 1 if name == "migration" else 0
+                digits = value.lstrip("0") or "0"
+                if (token["type"] != "NUMBER" or not value.isascii() or not value.isdigit()
+                        or len(digits) > 10 or not low <= int(digits) <= 4294967295):
+                    label = "migration revision" if name == "migration" else "seed"
+                    raise parser_error(
+                        code, f"The {label} must be a whole number from {low} to 4294967295 {loc_suffix(token)}", token,
+                    )
+                value = int(digits)
+            advance()
+            directives[name] = {"value": value, "loc": tok_loc(t)}
+            return True
+
         def is_shaders_directive_start():
             t = peek()
             if t["type"] != "IDENT" or t["lexeme"] != "shaders":
@@ -701,7 +757,7 @@ def parse(tokens, options=None):
                     f"Only one shaders directive is allowed per program {loc_suffix(t)}",
                     t,
                 )
-            if len(plans) or len(variables) or render["value"]:
+            if plans or variables or parts or render["value"]:
                 raise parser_error(
                     "P014",
                     f"'shaders' directive must appear before other statements {loc_suffix(t)}",
@@ -762,7 +818,7 @@ def parse(tokens, options=None):
             if peek()["type"] == "SEMICOLON":
                 continue
             if peek()["type"] == "SEARCH":
-                if len(plans) or len(variables) or render["value"]:
+                if plans or variables or parts or render["value"]:
                     t = peek()
                     raise parser_error(
                         "P004",
@@ -771,8 +827,21 @@ def parse(tokens, options=None):
                     )
                 parse_search_directive()
                 continue
+            if parse_header_directive():
+                continue
             if is_shaders_directive_start():
                 parse_shaders_directive()
+                continue
+            if (peek()["type"] == "IDENT" and peek()["lexeme"] == "part"
+                    and (tok_at(state["current"] + 1) or {}).get("type") == "IDENT"
+                    and (tok_at(state["current"] + 2) or {}).get("type") == "LBRACE"):
+                token = advance()
+                name = advance()["lexeme"]
+                part = AstNode(type="PartDecl", name=name, body=parse_block(part=True), loc=tok_loc(token))
+                part.planIndex = len(plans)
+                if leading_comments:
+                    part["leadingComments"] = leading_comments
+                parts.append(part)
                 continue
             if peek()["type"] == "RENDER":
                 consume_render()
@@ -801,6 +870,9 @@ def parse(tokens, options=None):
             )
 
         program = {"type": "Program", "plans": plans, "render": render["value"]}
+        program.update(directives)
+        if parts:
+            program["parts"] = parts
         if program_shaders["value"] is not None:
             program["shaders"] = program_shaders["value"]
         if len(variables):
@@ -820,7 +892,7 @@ def parse(tokens, options=None):
         }
         return program
 
-    def parse_block():
+    def parse_block(part=False):
         expect("LBRACE", "Expect '{'")
         body = []
         while True:
@@ -832,7 +904,10 @@ def parse(tokens, options=None):
                 # only the unparser reads it, and this port has no unparser,
                 # so they end here.
                 break
-            stmt = parse_statement()
+            if part and (peek()["type"] == "DOT" or maybe_tail()):
+                stmt = {"type": "ChainTail", "chain": parse_chain(tail=True)}
+            else:
+                stmt = parse_statement(part)
             if len(leading_comments) > 0:
                 stmt["leadingComments"] = leading_comments
             body.append(stmt)
@@ -841,7 +916,8 @@ def parse(tokens, options=None):
         expect("RBRACE", "Expect '}'")
         return body
 
-    def parse_statement():
+    def parse_statement(part=False):
+        nonlocal part_let_start
         if peek()["type"] == "SEARCH":
             t = peek()
             raise parser_error(
@@ -860,9 +936,16 @@ def parse(tokens, options=None):
                     f"Expected expression after '=' {loc_suffix(t)}",
                     t,
                 )
-            expr = parse_additive()
+            saved_start = part_let_start
+            part_let_start = state["current"] if part else None
+            try:
+                expr = parse_additive()
+            finally:
+                part_let_start = saved_start
             return {"type": "VarAssign", "name": name, "expr": expr}
 
+        if is_maybe() and not maybe_tail():
+            return parse_maybe(False)
         tt = peek()["type"]
         if tt == "IF":
             advance()
@@ -915,13 +998,65 @@ def parse(tokens, options=None):
 
         return {"chain": chain, "write": write, "write3d": write3d}
 
-    def parse_chain(context="statement"):
-        first_call = parse_call()
-        calls = [first_call]
+    def is_maybe():
+        return (peek()["type"] == "IDENT" and peek()["lexeme"] == "maybe"
+                and (tok_at(state["current"] + 1) or {}).get("type") == "LPAREN")
+
+    def maybe_tail():
+        if not is_maybe():
+            return False
+        i = state["current"] + 1
+        depth = 0
+        while i < len(tokens):
+            depth += (tokens[i]["type"] == "LPAREN") - (tokens[i]["type"] == "RPAREN")
+            i += 1
+            if not depth:
+                break
+        if (tok_at(i) or {}).get("type") != "LBRACE":
+            return False
+        i += 1
+        while (tok_at(i) or {}).get("type") == "COMMENT":
+            i += 1
+        return (tok_at(i) or {}).get("type") == "DOT"
+
+    def parse_maybe(tail):
+        token = advance()
+        expect("LPAREN", "Expect '('")
+        probability = parse_additive()
+        expect("RPAREN", "Expect ')'")
+        if tail:
+            expect("LBRACE", "Expect '{'")
+            body = parse_chain(tail=True)
+            expect("RBRACE", "Expect '}'")
+        else:
+            body = parse_block()
+        return {"type": "MaybeTail" if tail else "MaybeStmt", "probability": probability,
+                "body": body, "loc": tok_loc(token)}
+
+    def chain_call():
+        token = peek()
+        call = parse_call()
+        if call.get("type") != "Call" or call["name"] != "use":
+            return call
+        if len(call["args"]) != 1:
+            raise parser_error("P007", f"use() takes one part, and its other arguments by name, {loc_suffix(token)}", token)
+        use = {"type": "Use", "target": call["args"][0], "loc": call["loc"]}
+        if call.get("kwargs"):
+            use["kwargs"] = call["kwargs"]
+        return use
+
+    def parse_chain(context="statement", tail=False):
+        calls = [] if tail else [chain_call()]
         while True:
             saved_pos = state["current"]
             leading_comments = collect_comments()
-            if peek()["type"] != "DOT":
+            if context != "expression" and maybe_tail():
+                element = parse_maybe(True)
+                if leading_comments:
+                    element["leadingComments"] = leading_comments
+                calls.append(element)
+                continue
+            if peek()["type"] != "DOT" or (context == "expression" and part_let_tail(state["current"])):
                 state["current"] = saved_pos
                 break
             advance()  # consume '.'
@@ -948,11 +1083,21 @@ def parse(tokens, options=None):
                     subchain_node["leadingComments"] = all_comments
                 calls.append(subchain_node)
                 continue
-            call = parse_call()
+            call = parse_maybe(True) if is_maybe() else chain_call()
             if len(all_comments) > 0:
                 call["leadingComments"] = all_comments
             calls.append(call)
         return calls
+
+    def write_id():
+        index = state["current"]
+        key = tok_at(index + 1) or {}
+        kwargs = {}
+        if (peek()["type"] == "COMMA" and key.get("type") == "IDENT"
+                and key.get("lexeme") == "_id" and (tok_at(index + 2) or {}).get("type") == "COLON"):
+            advance()
+            parse_kwarg(kwargs)
+        return kwargs
 
     def parse_write_call():
         tok = peek()
@@ -985,9 +1130,11 @@ def parse(tokens, options=None):
                     f"write() requires an explicit surface reference (e.g., o0, o1, xyz0, vel0, rgba0, mesh0, none) {loc_suffix(peek())}",
                     peek(),
                 )
+            identifier = write_id()
             expect("RPAREN", "Expect ')'")
             return {
                 "type": "Write",
+                **identifier,
                 "surface": surface,
                 "loc": {"line": token_line, "col": token_col},
             }
@@ -1027,9 +1174,11 @@ def parse(tokens, options=None):
                     f"Expected geo reference in write3d() {loc_suffix(peek())}",
                     peek(),
                 )
+            identifier = write_id()
             expect("RPAREN", "Expect ')'")
             return {
                 "type": "Write3D",
+                **identifier,
                 "tex3d": tex3d,
                 "geo": geo,
                 "loc": {"line": token_line, "col": token_col},
@@ -1169,7 +1318,7 @@ def parse(tokens, options=None):
         kwargs = {}
         keyword = False
         positional = False
-        allow_mixed = name_token["lexeme"] in ("midi", "audio")
+        allow_mixed = name_token["lexeme"] in ("midi", "audio", "use")
         skip_comments()
         if peek()["type"] != "RPAREN":
             while True:
@@ -1243,6 +1392,7 @@ def parse(tokens, options=None):
                 surface = kwargs["surface"]
             node = {
                 "type": "Read",
+                **({"_id": kwargs["_id"]} if "_id" in kwargs else {}),
                 "surface": surface,
                 "loc": tok_loc(name_token),
             }
@@ -1256,6 +1406,7 @@ def parse(tokens, options=None):
             geo = args[1] if len(args) > 1 else kwargs.get("geo")
             node = {
                 "type": "Read3D",
+                **({"_id": kwargs["_id"]} if "_id" in kwargs else {}),
                 "tex3d": tex3d,
                 "geo": geo if geo else None,
                 "loc": tok_loc(name_token),
@@ -1269,33 +1420,26 @@ def parse(tokens, options=None):
     def parse_arg():
         return parse_additive()
 
-    def parse_additive():
-        node = parse_multiplicative()
-        while peek()["type"] == "PLUS" or peek()["type"] == "MINUS":
+    def is_deferred(node):
+        return node.get("type") in ("Random", "Binary", "Unary")
+
+    def parse_binary(operand, operators):
+        node = operand()
+        while peek()["type"] in operators:
             op = advance()["type"]
-            right = parse_multiplicative()
-            left_val = to_number(node)
-            right_val = to_number(right)
-            node = {
-                "type": "Number",
-                "value": _js_binary_number(left_val, right_val, op),
-                "loc": node["loc"],
-            }
+            right = operand()
+            if is_deferred(node) or is_deferred(right):
+                node = {"type": "Binary", "op": operators[op], "left": node, "right": right, "loc": node["loc"]}
+            else:
+                node = {"type": "Number", "value": _js_binary_number(to_number(node), to_number(right), op),
+                        "loc": node["loc"]}
         return node
 
+    def parse_additive():
+        return parse_binary(parse_multiplicative, {"PLUS": "+", "MINUS": "-"})
+
     def parse_multiplicative():
-        node = parse_unary()
-        while peek()["type"] == "STAR" or peek()["type"] == "SLASH":
-            op = advance()["type"]
-            right = parse_unary()
-            left_val = to_number(node)
-            right_val = to_number(right)
-            node = {
-                "type": "Number",
-                "value": _js_binary_number(left_val, right_val, op),
-                "loc": node["loc"],
-            }
-        return node
+        return parse_binary(parse_unary, {"STAR": "*", "SLASH": "/"})
 
     def parse_unary():
         if peek()["type"] == "PLUS":
@@ -1304,6 +1448,8 @@ def parse(tokens, options=None):
         if peek()["type"] == "MINUS":
             advance()
             val = parse_unary()
+            if is_deferred(val):
+                return {"type": "Unary", "op": "-", "arg": val, "loc": val["loc"]}
             return {
                 "type": "Number",
                 "value": _make_number(-_to_js_number(to_number(val))),
@@ -1408,6 +1554,13 @@ def parse(tokens, options=None):
                 advance()
                 advance()
                 return {"type": "Number", "value": _make_number(math.pi), "loc": tok_loc(token)}
+            if (token["lexeme"] in ("rand", "randInt", "pick", "chance", "randColor", "choices")
+                    and t1 and t1.get("type") == "LPAREN"):
+                call = parse_call()
+                node = {"type": "Random", "fn": call["name"], "args": call["args"], "loc": call["loc"]}
+                if call.get("kwargs"):
+                    node["kwargs"] = call["kwargs"]
+                return node
             if (t1 is not None and t1.get("type") == "LPAREN") or has_call_after_dot(
                 state["current"]
             ):
@@ -1417,7 +1570,7 @@ def parse(tokens, options=None):
                 return {"type": "Chain", "chain": chain}
             advance()
             path = [token["lexeme"]]
-            while peek()["type"] == "DOT":
+            while peek()["type"] == "DOT" and not part_let_tail(state["current"]):
                 nxt = tok_at(state["current"] + 1)
                 if nxt is None:
                     break
@@ -1506,7 +1659,10 @@ def parse(tokens, options=None):
                 f"Expected expression after '=' {loc_suffix(t)}",
                 t,
             )
+        at = peek()
         obj[key] = parse_arg()
+        if key == "_id" and isinstance(obj[key], dict):
+            obj[key].setdefault("loc", tok_loc(at))
 
     return parse_program()
 

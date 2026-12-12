@@ -6,6 +6,8 @@
     "geometric",
     "pattern"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "uniformLayout": {
     "resolution": {
       "slot": 0,
@@ -82,6 +84,9 @@
         "mul": 5,
         "add": 6,
         "sub": 7
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "mask": {
@@ -97,6 +102,9 @@
         "bit3": 7,
         "bit2": 3,
         "bit1": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "scale": {
@@ -104,7 +112,10 @@
       "default": 50,
       "uniform": "scale",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "float",
@@ -112,7 +123,10 @@
       "uniform": "rotation",
       "min": -180,
       "max": 180,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "offsetX": {
       "type": "int",
@@ -120,7 +134,10 @@
       "uniform": "offsetX",
       "min": -256,
       "max": 256,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "offsetY": {
       "type": "int",
@@ -128,7 +145,10 @@
       "uniform": "offsetY",
       "min": -256,
       "max": 256,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
@@ -136,7 +156,10 @@
       "uniform": "seed",
       "min": 0,
       "max": 255,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -144,7 +167,10 @@
       "uniform": "speed",
       "min": -5,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "colorMode": {
       "type": "int",
@@ -154,6 +180,10 @@
         "mono": 0,
         "rgb": 1,
         "hsv": 2
+      },
+      "ui": {
+        "category": "color",
+        "control": "dropdown"
       }
     },
     "colorOffset": {
@@ -161,7 +191,11 @@
       "default": 7,
       "uniform": "colorOffset",
       "min": 0,
-      "max": 64
+      "max": 64,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
     }
   },
   "passes": [

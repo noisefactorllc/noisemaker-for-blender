@@ -2,7 +2,15 @@
   "pushConstants": [
     [
       "VEC2",
+      "fullResolution"
+    ],
+    [
+      "VEC2",
       "resolution"
+    ],
+    [
+      "VEC2",
+      "tileOffset"
     ],
     [
       "FLOAT",
@@ -29,36 +37,16 @@
       "shapeMode"
     ],
     [
-      "FLOAT",
-      "rotateX"
+      "VEC3",
+      "rotation"
+    ],
+    [
+      "VEC3",
+      "translation"
     ],
     [
       "FLOAT",
-      "rotateY"
-    ],
-    [
-      "FLOAT",
-      "rotateZ"
-    ],
-    [
-      "FLOAT",
-      "viewScale"
-    ],
-    [
-      "FLOAT",
-      "posX"
-    ],
-    [
-      "FLOAT",
-      "posY"
-    ],
-    [
-      "FLOAT",
-      "posZ"
-    ],
-    [
-      "FLOAT",
-      "fieldOfView"
+      "zoom"
     ],
     [
       "FLOAT",
@@ -75,6 +63,26 @@
     [
       "FLOAT",
       "focalDistance"
+    ],
+    [
+      "MAT4",
+      "viewMatrix"
+    ],
+    [
+      "MAT4",
+      "projectionMatrix"
+    ],
+    [
+      "FLOAT",
+      "viewTanHalfFov"
+    ],
+    [
+      "FLOAT",
+      "viewOrthoHeight"
+    ],
+    [
+      "FLOAT",
+      "aspect"
     ],
     [
       "FLOAT",
@@ -141,7 +149,9 @@
   ],
   "vertex": true,
   "uniformAliases": {},
-  "std140Bytes": 96,
-  "ubo": false,
-  "notes": []
+  "std140Bytes": 240,
+  "ubo": true,
+  "notes": [
+    "PUSH_OVER_128 (240B) — UBO (staged)"
+  ]
 }

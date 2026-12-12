@@ -6,6 +6,11 @@
     "geometric",
     "pattern"
   ],
+  "paramAliases": {
+    "tex": "colorTex"
+  },
+  "tiling": "none",
+  "tilingReason": "maps the full input image into each subdivided cell",
   "uniformLayout": {
     "resolution": {
       "slot": 0,
@@ -65,9 +70,14 @@
     }
   },
   "globals": {
-    "tex": {
+    "colorTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "mode": {
       "type": "int",
@@ -76,6 +86,9 @@
       "choices": {
         "binary": 0,
         "quad": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "depth": {
@@ -83,21 +96,30 @@
       "default": 5,
       "uniform": "depth",
       "min": 1,
-      "max": 6
+      "max": 6,
+      "ui": {
+        "control": "slider"
+      }
     },
     "density": {
       "type": "float",
       "default": 75,
       "uniform": "density",
       "min": 30,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 69,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "fill": {
       "type": "int",
@@ -110,6 +132,9 @@
         "square": 3,
         "arc": 4,
         "mixed": 5
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "outline": {
@@ -118,14 +143,21 @@
       "uniform": "outline",
       "min": 0,
       "max": 10,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "inputMix": {
       "type": "float",
       "default": 0,
       "uniform": "inputMix",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "input",
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -133,7 +165,10 @@
       "uniform": "speed",
       "min": 0,
       "max": 20,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "wrap": {
       "type": "int",
@@ -143,6 +178,10 @@
         "mirror": 0,
         "repeat": 1,
         "clamp": 2
+      },
+      "ui": {
+        "category": "input",
+        "control": "dropdown"
       }
     }
   },
@@ -151,7 +190,7 @@
       "name": "render",
       "program": "subdivide",
       "inputs": {
-        "inputTex": "tex"
+        "inputTex": "colorTex"
       },
       "outputs": {
         "fragColor": "outputTex"

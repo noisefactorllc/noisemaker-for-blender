@@ -7,27 +7,54 @@
     "edges",
     "artist"
   ],
+  "tiling": "overlap",
+  "samplingRadius": {
+    "sum": [
+      {
+        "param": "smoothness",
+        "scale": 0.15,
+        "add": 1,
+        "min": 1,
+        "max": 16
+      },
+      {
+        "param": "distortion",
+        "scale": 0.02,
+        "add": 1
+      }
+    ]
+  },
+  "loopLevel": "exact",
   "globals": {
     "detail": {
       "type": "float",
       "default": 40,
       "uniform": "detail",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "smoothness": {
       "type": "float",
       "default": 40,
       "uniform": "smoothness",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "distortion": {
       "type": "float",
       "default": 30,
       "uniform": "distortion",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

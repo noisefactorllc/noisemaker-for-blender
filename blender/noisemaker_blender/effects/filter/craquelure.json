@@ -7,34 +7,48 @@
     "edges",
     "artist"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "spacing": {
       "type": "float",
       "default": 40,
       "uniform": "spacing",
       "min": 5,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "depth": {
       "type": "float",
       "default": 50,
       "uniform": "depth",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "brightness": {
       "type": "float",
       "default": 50,
       "uniform": "brightness",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

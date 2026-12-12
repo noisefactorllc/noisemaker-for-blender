@@ -5,6 +5,8 @@
   "tags": [
     "noise"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "scale": {
       "type": "float",
@@ -27,6 +29,9 @@
       "choices": {
         "mono": 0,
         "rgb": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "dimensions": {
@@ -47,21 +52,30 @@
       "default": 0,
       "uniform": "warpIterations",
       "min": 0,
-      "max": 4
+      "max": 4,
+      "ui": {
+        "category": "warp"
+      }
     },
     "warpScale": {
       "type": "float",
       "default": 50,
       "uniform": "warpScale",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "warp"
+      }
     },
     "warpIntensity": {
       "type": "float",
       "default": 50,
       "uniform": "warpIntensity",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "warp"
+      }
     },
     "seed": {
       "type": "int",

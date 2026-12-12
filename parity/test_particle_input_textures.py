@@ -85,8 +85,10 @@ class ParticleInputTextureTests(unittest.TestCase):
                 self.assertEqual(agent["uniforms"]["diffuseActive"], 1)
 
     def test_life_defaults_particle_color_to_the_chained_input(self):
-        _, agent = agent_pass("life")
-        self.assertEqual(agent["inputs"]["inputTex"], "node_1_out")
+        graph, agent = agent_pass("life")
+        base = next(p for p in graph["passes"] if p["program"].endswith("_baseColor"))
+        self.assertEqual(base["inputs"]["inputTex"], "node_1_out")
+        self.assertEqual(agent["inputs"]["baseColorTex"], base["outputs"]["fragColor"])
         self.assertEqual(agent["uniforms"]["diffuseActive"], 0)
 
     def test_surface_globals_carry_no_uniform_spec_entry(self):
@@ -163,7 +165,7 @@ class ParticleInputTextureTests(unittest.TestCase):
         import json
         for name in ("flow", "dla", "physarum", "hydraulic", "heightGrid"):
             with self.subTest(effect=name):
-                defn = json.load(open(ROOT / "blender/noisemaker_blender/effects/points" / f"{name}.json"))
+                defn = json.loads((ROOT / "blender/noisemaker_blender/effects/points" / f"{name}.json").read_text())
                 keys = list(defn["globals"].keys())
                 self.assertIn("heightTex", keys)
                 self.assertLess(keys.index("heightTex"), keys.index("diffuseTex"))
@@ -177,21 +179,23 @@ class ParticleInputTextureTests(unittest.TestCase):
                    "buddhabrot", "flock", "physical", "lenia")
         for name in effects:
             with self.subTest(effect=name):
-                defn = json.load(open(ROOT / "blender/noisemaker_blender/effects/points" / f"{name}.json"))
+                defn = json.loads((ROOT / "blender/noisemaker_blender/effects/points" / f"{name}.json").read_text())
                 texture = defn["textures"]["global_%s_base_color" % name]
                 self.assertEqual(texture["format"], "rgba8")
                 self.assertEqual(texture["width"],
-                                 {"param": "stateSize", "inherit": True, "default": 256})
+                                 {"param": "stateSize", "default": 256})
                 self.assertEqual(texture["height"],
-                                 {"param": "stateSize", "inherit": True, "default": 256})
+                                 {"param": "stateSize", "default": 256})
                 agent = next(p for p in defn["passes"] if p["program"] in ("agent", "agentField"))
                 self.assertEqual(agent["drawBuffers"], 4)
                 self.assertEqual(agent["inputs"]["baseColorTex"], "global_%s_base_color" % name)
                 self.assertEqual(agent["outputs"]["outBaseColor"], "global_%s_base_color" % name)
                 frag_name = "agentField.frag" if name == "lenia" else "agent.frag"
-                frag = (ROOT / "blender/noisemaker_blender/shaders/effects/points" / name / frag_name).read_text()
-                self.assertIn("uniform sampler2D baseColorTex;", frag)
-                self.assertIn("layout(location = 3) out vec4 outBaseColor;", frag)
+                path = ROOT / "blender/noisemaker_blender/shaders/effects/points" / name / frag_name
+                frag = path.read_text()
+                descriptor = json.loads(path.with_suffix(".createinfo.json").read_text())
+                self.assertIn(["FLOAT_2D", "baseColorTex"], [s[1:] for s in descriptor["samplers"]])
+                self.assertIn([3, "VEC4", "outBaseColor"], descriptor["fragmentOut"])
                 self.assertIn("outBaseColor = keptBaseColor(", frag)
 
     def test_agent_base_color_graph_scope(self):

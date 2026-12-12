@@ -26,9 +26,22 @@ class RecordingBackend:
         pass
 
 
+def legacy_north_star():
+    original = (ROOT / "parity" / "programs" / "north_star.dsl").read_text()
+    return original.replace("\n", "\nshaders 1\n", 1)
+
+
 class ParticleStateSizeTests(unittest.TestCase):
+    def test_current_emitter_controls_billboard_allocation(self):
+        source = ("search synth, render\nnoise().pointsEmit(stateSize: x1024)"
+                  ".pointsBillboardRender().write(o0)\nrender(o0)")
+        graph = Graph(compile_graph(source))
+        backend = RecordingBackend()
+        FrameStepper(backend, graph)
+        self.assertEqual(backend.uniforms["stateSize_node_1"], 1024)
+
     def test_emitter_size_reaches_all_consumers_and_texture_setup(self):
-        source = (ROOT / "parity" / "programs" / "north_star.dsl").read_text()
+        source = legacy_north_star()
         graph = Graph(compile_graph(source))
         backend = RecordingBackend()
 
@@ -45,7 +58,7 @@ class ParticleStateSizeTests(unittest.TestCase):
         self.assertTrue(all(p["uniforms"]["stateSize"] == 256 for p in billboards))
 
     def test_render_session_allocates_authored_particle_state(self):
-        source = (ROOT / "parity" / "programs" / "north_star.dsl").read_text()
+        source = legacy_north_star()
         program = Program.from_graph(source, compile_graph(source))
 
         session = RenderSession(program, size=256, backend_factory=RecordingBackend)

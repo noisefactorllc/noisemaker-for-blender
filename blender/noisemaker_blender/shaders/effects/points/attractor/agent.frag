@@ -13,9 +13,6 @@ vec4 selectedDiffuse(vec2 uv) {
     return texelFetch(diffuseTex, pixel, 0);
 }
 
-uniform sampler2D baseColorTex;  // Agent color kept while a diffuse map is active
-layout(location = 3) out vec4 outBaseColor;
-
 // The agent's color without a diffuse map. baseColorTex keeps it (alpha > 0)
 // while a diffuse map is active and is cleared otherwise.
 vec4 baseColor(ivec2 coord, vec4 col) {

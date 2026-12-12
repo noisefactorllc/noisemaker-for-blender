@@ -7,6 +7,12 @@
     "noise",
     "artist"
   ],
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "cellSize",
+    "scale": 2
+  },
+  "loopLevel": "exact",
   "globals": {
     "mode": {
       "type": "int",
@@ -18,6 +24,9 @@
         "mezzoLines": 2,
         "mezzoStrokes": 3,
         "reticulation": 4
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "cellSize": {
@@ -25,21 +34,30 @@
       "default": 8,
       "uniform": "cellSize",
       "min": 3,
-      "max": 64
+      "max": 64,
+      "ui": {
+        "control": "slider"
+      }
     },
     "grainSize": {
       "type": "float",
       "default": 2,
       "uniform": "grainSize",
       "min": 0.5,
-      "max": 16
+      "max": 16,
+      "ui": {
+        "control": "slider"
+      }
     },
     "density": {
       "type": "float",
       "default": 50,
       "uniform": "density",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "paperColor": {
       "type": "color",
@@ -48,14 +66,20 @@
         0.96,
         0.9
       ],
-      "uniform": "paperColor"
+      "uniform": "paperColor",
+      "ui": {
+        "control": "color"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

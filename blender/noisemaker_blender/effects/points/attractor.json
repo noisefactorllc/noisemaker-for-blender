@@ -5,16 +5,40 @@
   "tags": [
     "sim"
   ],
+  "tiling": "none",
+  "tilingReason": "reads and writes shared particle state buffers",
+  "cooperatingGroups": [
+    {
+      "group": "particles",
+      "role": "reader-writer",
+      "resources": {
+        "global_xyz": "read-write",
+        "global_vel": "read-write",
+        "global_rgba": "read-write"
+      }
+    }
+  ],
+  "outputXyz": "global_xyz",
+  "outputVel": "global_vel",
+  "outputRgba": "global_rgba",
   "globals": {
     "diffuseTex": {
       "type": "surface",
       "default": "none",
-      "colorModeUniform": "diffuseActive"
+      "colorModeUniform": "diffuseActive",
+      "unset": "own",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "stateSize": {
       "type": "int",
       "default": 256,
-      "uniform": "stateSize"
+      "uniform": "stateSize",
+      "ui": {
+        "control": false
+      }
     },
     "attractor": {
       "type": "int",
@@ -28,6 +52,9 @@
         "halvorsen": 4,
         "chen": 5,
         "dadras": 6
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "speed": {
@@ -35,12 +62,18 @@
       "default": 1,
       "uniform": "speed",
       "min": 0.01,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "control": "slider"
+      }
     },
     "viewMode": {
       "type": "int",
       "default": 1,
-      "uniform": "viewMode"
+      "uniform": "viewMode",
+      "ui": {
+        "control": false
+      }
     }
   },
   "passes": [
@@ -83,12 +116,10 @@
     "global_attractor_base_color": {
       "width": {
         "param": "stateSize",
-        "inherit": true,
         "default": 256
       },
       "height": {
         "param": "stateSize",
-        "inherit": true,
         "default": 256
       },
       "format": "rgba8"

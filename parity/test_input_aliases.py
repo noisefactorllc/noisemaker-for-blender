@@ -25,8 +25,8 @@ class InputAliasAndMigrationTests(unittest.TestCase):
         )
 
     def test_migration_entries_and_draw_keys(self):
-        self.assertEqual(migration.MIGRATION_REVISION, 5)
-        self.assertEqual(len(migration.MIGRATION_ENTRIES), 55)
+        self.assertEqual(migration.MIGRATION_REVISION, 9)
+        self.assertEqual(len(migration.MIGRATION_ENTRIES), 84)
 
         # Effect moves preserve the original draw key.
         self.assertEqual(

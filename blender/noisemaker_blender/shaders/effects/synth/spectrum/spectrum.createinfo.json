@@ -36,7 +36,17 @@
   "uniformAliases": {},
   "std140Bytes": 64,
   "ubo": false,
-  "notes": [
-    "UNIFORM_ARRAY (audioSpectrum) — audio/media, skipped"
-  ]
+  "notes": [],
+  "uniformBlock": {
+    "struct": "NmAudio",
+    "instance": "nm_audio",
+    "source": "audioSpectrum",
+    "members": [
+      [
+        "vec4",
+        "audioSamples",
+        32
+      ]
+    ]
+  }
 }

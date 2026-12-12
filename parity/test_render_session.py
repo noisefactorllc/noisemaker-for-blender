@@ -44,6 +44,7 @@ class FakeBackend:
 
     def __init__(self, shaders_root, *, width, height):
         self.width, self.height = width, height
+        self.shaders_root = shaders_root
         self.size = width
         self.setup_count = self.executions = self.free_count = 0
         self.executed_passes = []
@@ -110,6 +111,25 @@ class RenderSessionTests(unittest.TestCase):
     def session(self, program=None, width=257, height=129):
         return api.open_session(program or self.program, width=width, height=height,
                                 backend_factory=FakeBackend)
+
+    def test_recompile_selects_current_and_legacy_shader_roots_per_program(self):
+        legacy = api.compile("search synth\nshaders 1\nnoise().write(o0)\nrender(o0)")
+        with self.session() as session:
+            default = session.backend.shaders_root
+            session.recompile(legacy)
+            self.assertEqual(Path(session.backend.shaders_root),
+                             Path(legacy.graph().data["legacyEdition"]["shadersRoot"]) / "effects")
+            session.recompile(self.program)
+            self.assertEqual(session.backend.shaders_root, default)
+
+    def test_audio_arrays_are_available_to_the_shader_on_the_requested_frame(self):
+        audio = {"waveform": [0.25] * 128, "spectrum": [0.75] * 128}
+        with self.session() as session:
+            session._render_at(0.5, 0, external_state={"audio": audio})
+            self.assertEqual(session.backend.last_engine["audioWaveform"], audio["waveform"])
+            self.assertEqual(session.backend.last_engine["audioSpectrum"], audio["spectrum"])
+            session._render_at(0.5, 1)
+            self.assertNotIn("audioSpectrum", session.backend.last_engine)
 
     def test_public_prepared_render_facade_is_cpu_importable(self):
         from noisemaker_blender.integration import render

@@ -88,6 +88,27 @@ class CaptureBackend:
 
 
 class AutomationRuntimeTests(unittest.TestCase):
+    def test_vector_bindings_resolve_in_their_own_range_without_mutation(self):
+        from noisemaker_blender.compiler import compile_graph
+        graph = compile_graph('search render\nmeshLoader().meshRender(rotation: vec3(4, osc(), 7)).write(o0)')
+        target = next(p for p in graph["passes"] if p["func"] == "meshRender")
+        spec = target["uniformSpecs"]["rotation"]
+        self.assertEqual(spec, {"type": "vec3", "min": [-180] * 3, "max": [180] * 3})
+        value = target["uniforms"]["rotation"]
+        self.assertEqual(value[1]["type"], "Oscillator")
+        ranges = {"min": [-1, 10, 0], "max": [1, 20, 1]}
+        self.assertEqual(resolve_uniform_value([4, oscillator(), 7], 0.25, ranges), [4, 15, 7])
+        self.assertEqual(resolve_uniform_value(value, 0.25, spec)[::2], [4, 7])
+        self.assertEqual(value[1]["type"], "Oscillator")
+
+    def test_integer_bindings_respect_edition_and_conditional_selectors(self):
+        spec = {"type": "int", "min": 0, "max": 5}
+        half = oscillator(min=0.5, max=0.5)
+        self.assertEqual(resolve_uniform_value(half, 0.25, spec), 3)
+        self.assertEqual(resolve_uniform_value(half, 0.25, spec, legacy=True), 2.5)
+        spec["legacyRound"] = True
+        self.assertEqual(resolve_uniform_value(half, 0.25, spec, legacy=True), 3)
+
     def test_simple_oscillator_scales_to_the_consumer_range(self):
         value = resolve_uniform_value(
             oscillator(), 0.25, {"min": 10, "max": 20}

@@ -7,6 +7,15 @@
     "edges",
     "artist"
   ],
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "smoothness",
+    "scale": 0.145,
+    "add": 1.5,
+    "min": 1.5,
+    "max": 16
+  },
+  "loopLevel": "exact",
   "globals": {
     "mode": {
       "type": "int",
@@ -16,6 +25,9 @@
         "basRelief": 0,
         "plaster": 1,
         "notePaper": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "smoothness": {
@@ -23,35 +35,50 @@
       "default": 30,
       "uniform": "smoothness",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "detail": {
       "type": "float",
       "default": 50,
       "uniform": "detail",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "lightAngle": {
       "type": "float",
       "default": 135,
       "uniform": "lightAngle",
       "min": -180,
-      "max": 180
+      "max": 180,
+      "ui": {
+        "control": "slider"
+      }
     },
     "balance": {
       "type": "float",
       "default": 50,
       "uniform": "balance",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "graininess": {
       "type": "float",
       "default": 30,
       "uniform": "graininess",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "inkColor": {
       "type": "color",
@@ -60,7 +87,10 @@
         0.1,
         0.1
       ],
-      "uniform": "inkColor"
+      "uniform": "inkColor",
+      "ui": {
+        "control": "color"
+      }
     },
     "paperColor": {
       "type": "color",
@@ -69,7 +99,10 @@
         0.94,
         0.88
       ],
-      "uniform": "paperColor"
+      "uniform": "paperColor",
+      "ui": {
+        "control": "color"
+      }
     }
   },
   "passes": [

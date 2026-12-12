@@ -7,6 +7,8 @@
     "geometric"
   ],
   "defaultProgram": "search synth3d, filter3d, render\n\nshape3d(speedA: -2, speedB: 2)\n.render3d(threshold: 0.75)\n.write(o0)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "outputTex3d": "volumeCache",
   "outputGeo": "geoBuffer",
   "globals": {
@@ -19,6 +21,9 @@
         "x32": 32,
         "x64": 64,
         "x128": 128
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "colorMode": {
@@ -27,6 +32,9 @@
       "choices": {
         "mono": 0,
         "rgb": 1
+      },
+      "ui": {
+        "control": false
       }
     },
     "loopAOffset": {
@@ -46,6 +54,23 @@
         "cylinder": 120,
         "cone": 130,
         "capsule": 140
+      },
+      "displayOrder": [
+        "Platonic Solids:",
+        "tetrahedron",
+        "cube",
+        "octahedron",
+        "dodecahedron",
+        "icosahedron",
+        "Other Primitives:",
+        "sphere",
+        "torus",
+        "cylinder",
+        "cone",
+        "capsule"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "loopBOffset": {
@@ -65,6 +90,23 @@
         "cylinder": 120,
         "cone": 130,
         "capsule": 140
+      },
+      "displayOrder": [
+        "Platonic Solids:",
+        "tetrahedron",
+        "cube",
+        "octahedron",
+        "dodecahedron",
+        "icosahedron",
+        "Other Primitives:",
+        "sphere",
+        "torus",
+        "cylinder",
+        "cone",
+        "capsule"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "loopAScale": {
@@ -72,14 +114,20 @@
       "default": 1,
       "uniform": "loopAScale",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "loopBScale": {
       "type": "float",
       "default": 1,
       "uniform": "loopBScale",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speedA": {
       "type": "int",
@@ -87,7 +135,10 @@
       "uniform": "speedA",
       "min": -5,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speedB": {
       "type": "int",
@@ -95,7 +146,10 @@
       "uniform": "speedB",
       "min": -5,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

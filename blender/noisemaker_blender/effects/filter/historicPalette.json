@@ -7,6 +7,8 @@
     "palette"
   ],
   "defaultProgram": "search filter, synth\n\nnoise(ridges: true, colorMode: mono)\n.historicPalette()\n.write(o0)",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
     "index": {
       "type": "int",
@@ -34,6 +36,32 @@
         "renaissance": 18,
         "surrealism": 19,
         "ukiyoe": 20
+      },
+      "displayOrder": [
+        "aboriginalDot",
+        "abstractExpressionism",
+        "artDeco",
+        "artNouveau",
+        "bauhaus",
+        "caveArt",
+        "chineseInk",
+        "dutchGoldenAge",
+        "fauvism",
+        "impressionism",
+        "indianMiniature",
+        "islamicGeometric",
+        "kenteCloth",
+        "maoriCarving",
+        "mexicanMuralism",
+        "minimalism",
+        "persianMiniature",
+        "popArt",
+        "renaissance",
+        "surrealism",
+        "ukiyoe"
+      ],
+      "ui": {
+        "control": "dropdown"
       }
     },
     "rotation": {
@@ -44,35 +72,50 @@
         "none": 0,
         "fwd": 1,
         "back": -1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "offset": {
-      "type": "float",
+      "type": "int",
       "default": 0,
       "uniform": "offset",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "repeat": {
       "type": "int",
       "default": 1,
       "uniform": "repeat",
       "min": 1,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "control": "slider"
+      }
     },
     "alpha": {
       "type": "float",
       "default": 1,
       "uniform": "alpha",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "smoothness": {
       "type": "float",
       "default": 0,
       "uniform": "smoothness",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

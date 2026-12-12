@@ -6,6 +6,8 @@
     "distort",
     "glitch"
   ],
+  "tiling": "none",
+  "tilingReason": "shifts scanlines horizontally by resolution-proportional UV offsets",
   "globals": {
     "mode": {
       "type": "int",
@@ -14,6 +16,9 @@
       "choices": {
         "scanline": 0,
         "vhs": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "timeOffset": {
@@ -21,28 +26,40 @@
       "default": 0,
       "uniform": "timeOffset",
       "min": -10,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "control": "slider"
+      }
     },
     "distortion": {
       "type": "float",
       "default": 1,
       "uniform": "distortion",
       "min": 0,
-      "max": 3
+      "max": 3,
+      "ui": {
+        "control": "slider"
+      }
     },
     "noise": {
       "type": "float",
       "default": 1,
       "uniform": "noise",
       "min": 0,
-      "max": 3
+      "max": 3,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "float",
       "default": 1,
       "uniform": "speed",
       "min": 0,
-      "max": 5
+      "max": 5,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

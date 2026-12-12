@@ -7,6 +7,12 @@
     "noise",
     "artist"
   ],
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "tileSize",
+    "scale": 2
+  },
+  "loopLevel": "exact",
   "globals": {
     "mode": {
       "type": "int",
@@ -15,6 +21,9 @@
       "choices": {
         "mosaic": 0,
         "shifted": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "tileSize": {
@@ -22,28 +31,40 @@
       "default": 32,
       "uniform": "tileSize",
       "min": 4,
-      "max": 128
+      "max": 128,
+      "ui": {
+        "control": "slider"
+      }
     },
     "groutWidth": {
       "type": "float",
       "default": 12,
       "uniform": "groutWidth",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "relief": {
       "type": "float",
       "default": 40,
       "uniform": "relief",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "maxOffset": {
       "type": "float",
       "default": 25,
       "uniform": "maxOffset",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "gapFill": {
       "type": "int",
@@ -53,6 +74,9 @@
         "background": 0,
         "inverse": 1,
         "unaltered": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "backgroundColor": {
@@ -62,14 +86,20 @@
         0.1,
         0.1
       ],
-      "uniform": "backgroundColor"
+      "uniform": "backgroundColor",
+      "ui": {
+        "control": "color"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

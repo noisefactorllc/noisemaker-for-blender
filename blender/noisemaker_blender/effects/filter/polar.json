@@ -5,6 +5,9 @@
   "tags": [
     "distort"
   ],
+  "tiling": "none",
+  "tilingReason": "transforms between Cartesian and polar coordinates across the full frame",
+  "loopLevel": "exact",
   "globals": {
     "mode": {
       "type": "int",
@@ -13,6 +16,9 @@
       "choices": {
         "polar": 0,
         "vortex": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "scale": {
@@ -20,31 +26,46 @@
       "default": 0,
       "uniform": "scale",
       "min": -2,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "control": "slider"
+      }
     },
     "rotation": {
       "type": "int",
       "default": 0,
       "uniform": "rotation",
       "min": -2,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
       "default": 0,
       "uniform": "speed",
       "min": -2,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "control": "slider"
+      }
     },
     "aspectLens": {
       "type": "boolean",
       "default": true,
-      "uniform": "aspectLens"
+      "uniform": "aspectLens",
+      "ui": {
+        "control": "checkbox"
+      }
     },
     "antialias": {
       "type": "boolean",
       "default": true,
-      "uniform": "antialias"
+      "uniform": "antialias",
+      "ui": {
+        "control": "checkbox"
+      }
     }
   },
   "passes": [

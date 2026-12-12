@@ -6,6 +6,7 @@
     "transform"
   ],
   "defaultProgram": "search filter, synth\n\ntestPattern()\n.scroll(speedX: 1, speedY: 1)\n.write(o0)",
+  "tiling": "exact",
   "globals": {
     "x": {
       "type": "float",
@@ -45,6 +46,9 @@
         "mirror": 0,
         "repeat": 1,
         "clamp": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     }
   },

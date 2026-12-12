@@ -44,6 +44,8 @@ const TIME = parseFloat(process.env.NM_GOLDEN_TIME || '0.25')
 const FRAMES = parseInt(process.env.NM_GOLDEN_FRAMES || '8', 10)
 const TIMESTEP = parseFloat(process.env.NM_GOLDEN_TIMESTEP || '0')
 const EXPORT_GRAPH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'tools', 'export-graph.mjs')
+const COVERAGE = process.env.NM_COVERAGE_PATH
+  ? JSON.parse(fs.readFileSync(process.env.NM_COVERAGE_PATH)) : {}
 const INPUT_BYTES = fs.readFileSync(new URL('./input-fixtures.json', import.meta.url))
 const INPUT_FIXTURES = JSON.parse(INPUT_BYTES)
 const INPUTS_SHA256 = crypto.createHash('sha256').update(INPUT_BYTES).digest('hex')
@@ -176,11 +178,19 @@ async function checkAuthority (cdp) {
 
 async function main () {
   const cdp = await CDP.connect(await getWsUrl())
+  // The same local origin serves current and legacy shaders in succession.
+  await cdp.send('Network.enable')
+  await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
   await cdp.send('Page.enable')
   await cdp.send('Page.navigate', { url: DEMO_URL })
   await waitFor(cdp, `!!window.__noisemakerRenderingPipeline && !!document.getElementById('dsl-editor')`)
   for (const it of PAIR) {
-    const bindings = INPUT_FIXTURES[it.name] || {}
+    const fixture = COVERAGE[it.name]
+    const bindings = fixture?.bindings ?? INPUT_FIXTURES[it.name] ?? {}
+    const bindingHash = fixture ? crypto.createHash('sha256').update(JSON.stringify(bindings)).digest('hex') : INPUTS_SHA256
+    if (fixture && (bindingHash !== fixture.bindingsSha256 || it.dslSha256 !== fixture.inputSha256)) {
+      throw new Error('coverage fixture hash mismatch: ' + it.name)
+    }
     if (Object.keys(bindings).length && WIDTH !== HEIGHT) {
       throw new Error('supplied parity inputs require square captures')
     }
@@ -192,26 +202,25 @@ async function main () {
     }
     // The renderer this golden is minted on, checked and recorded per golden.
     const renderer = await checkAuthority(cdp)
-    try { const g = await exportGraph(it.dsl); fs.writeFileSync(path.join(OUT, `${it.name}.graph.json`), JSON.stringify(g, null, 2) + '\n') } catch (e) { console.error(`[golden] ${it.name} GRAPH-FAIL ${e?.message || e}`) }
-    const baseId = await cdp.evaluate(`window.__noisemakerRenderingPipeline?.graph?.id ?? null`)
-    await cdp.evaluate(`(() => { const ed = document.getElementById('dsl-editor'); const run = document.getElementById('dsl-run-btn'); ed.value = ${JSON.stringify(it.dsl)}; ed.dispatchEvent(new Event('input', { bubbles: true })); run.click(); return true })()`)
-    await waitFor(cdp, `(() => {
-      const s = (document.getElementById('status')?.textContent || '').toLowerCase()
-      if (s.includes('error') || s.includes('failed')) throw new Error('DSL compile failed: ' + (document.getElementById('status')?.textContent || ''))
-      const p = window.__noisemakerRenderingPipeline
-      if (!(p && p.graph && p.graph.id !== ${JSON.stringify(baseId)} && p.isCompiling === false)) return false
-      if (!s.includes('compiled')) return false
-      if (window.__nmStableId === p.graph.id) { window.__nmStableCount = (window.__nmStableCount || 0) + 1 } else { window.__nmStableId = p.graph.id; window.__nmStableCount = 0 }
-      return window.__nmStableCount >= 1
-    })()`)
-    await cdp.evaluate(`(() => { if (window.__noisemakerSetPaused) window.__noisemakerSetPaused(true); return true })()`)
-    await cdp.evaluate(`(() => {
-      const r = window.__noisemakerCanvasRenderer; const p = window.__noisemakerRenderingPipeline
-      if (r && r.canvas) { r.canvas.width = ${WIDTH}; r.canvas.height = ${HEIGHT}; if (r.canvas.style) { r.canvas.style.width = ${WIDTH} + 'px'; r.canvas.style.height = ${HEIGHT} + 'px' } }
-      if (p && typeof r?.resize === 'function') {
-        r.resize(${WIDTH}, ${HEIGHT})
-        r.applyStepParameterValues(window.__noisemakerGetEffectParams())
-      }
+    const graph = await exportGraph(it.dsl)
+    fs.writeFileSync(path.join(OUT, `${it.name}.graph.json`), JSON.stringify(graph, null, 2) + '\n')
+    const effects = graph.passes.filter(p => p.namespace && p.func).map(p => p.namespace + '/' + p.func)
+    // Use the same dependency discovery and renderer as the demo. Compiling
+    // through the editor would request live microphone and MIDI devices.
+    await cdp.evaluate(`(async () => {
+      const { extractEffectNamesFromDsl } = await import('./lib/demo-ui.js')
+      const r = window.__noisemakerCanvasRenderer
+      window.__noisemakerSetPaused(true)
+      r.stop()
+      const dsl = ${JSON.stringify(it.dsl)}
+      const names = extractEffectNamesFromDsl(dsl, r.manifest).map(effect => effect.effectId)
+      const ids = [...new Set([...names, ...${JSON.stringify(effects)}])]
+        .filter(id => r.manifest[id] && !r.loadedEffects.has(id))
+      if (ids.length) await r.loadEffects(ids)
+      try { await r.compile(dsl) } catch (e) { throw new Error(JSON.stringify(e.diagnostics || e.message || e)) }
+      if (!r.pipeline?.graph || r.pipeline.isCompiling) throw new Error('DSL did not compile')
+      window.__noisemakerRenderingPipeline = r.pipeline
+      r.resize(${WIDTH}, ${HEIGHT})
       return true
     })()`)
     const res = await cdp.evaluate(`(async () => {
@@ -233,13 +242,20 @@ async function main () {
             if (backend?.textures?.get?.(readId) && backend?.textures?.get?.(writeId)) { surface.read = readId; surface.write = writeId }
           }
         }
+        p.resetSimulation?.()
         p.frameIndex = 0; p.lastTime = 0
         const bindings = ${JSON.stringify(bindings)}
         const declared = new Set(p.graph.passes.flatMap(pass => Object.values(pass.inputs || {})))
         for (const [binding, spec] of Object.entries(bindings)) {
           if (!declared.has(binding)) throw new Error('fixture supplies undeclared graph input: ' + binding)
           const pixels = new Float32Array(spec.pixels)
-          backend.uploadDataTexture(binding, pixels, spec.width, spec.height)
+          const surface = /^global_(o[0-9]+)$/.exec(binding)
+          if (surface) {
+            const { read, write } = p.surfaces.get(surface[1])
+            for (const id of [read, write]) backend.uploadDataTexture(id, pixels, spec.width, spec.height)
+          } else {
+            backend.uploadDataTexture(binding, pixels, spec.width, spec.height)
+          }
           const media = /^imageTex_step_([0-9]+)$/.exec(binding)
           if (media) window.__noisemakerCanvasRenderer.applyStepParameterValues({
             ['step_' + media[1]]: { imageSize: [spec.width, spec.height] }
@@ -285,7 +301,7 @@ async function main () {
     recordGolden(OUT, it.name, { referenceRevision: process.env.NM_GOLDEN_REF_REV || null, renderer,
       protocol: { ...(WIDTH === HEIGHT ? { size: WIDTH } : { width: WIDTH, height: HEIGHT }),
         time: TIME, frames: FRAMES, timestep: TIMESTEP,
-        ...(Object.keys(bindings).length ? { inputs_sha256: INPUTS_SHA256 } : {}) }, dslSha256: it.dslSha256 })
+        ...(Object.keys(bindings).length ? { inputs_sha256: bindingHash } : {}) }, dslSha256: it.dslSha256 })
     console.log('OK', it.name, width + 'x' + height, renderer)
   }
   console.log('DONE')

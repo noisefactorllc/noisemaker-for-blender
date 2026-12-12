@@ -99,6 +99,7 @@ class GoldenStateTests(unittest.TestCase):
         self.write()
         self.write(entry={"sha256": parity_summary.sha256(self.gold), "reference_revision": PIN,
                           "renderer": METAL,
+                          "harness_sha256": parity_summary.sha256(ROOT / "parity/golden-cdp.mjs"),
                           "protocol": {"size": 256, "time": 0.25, "frames": 8, "timestep": 0},
                           "dsl_sha256": parity_summary.sha256(self.dsl)})
         self.assertEqual(self.state(), "ok")
@@ -124,6 +125,14 @@ class GoldenStateTests(unittest.TestCase):
 
 
 class PinTests(unittest.TestCase):
+    def test_legacy_render_requires_authentic_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "wrong.tar.gz"
+            archive.write_bytes(b"unverified source")
+            with mock.patch.dict(os.environ, NM_LEGACY_ARCHIVE=str(archive)):
+                with self.assertRaisesRegex(ValueError, "v1.5.0"):
+                    parity_summary.extract_legacy(Path(tmp))
+
     def test_the_pin_is_a_full_commit_sha(self):
         self.assertRegex(parity_summary.pinned_revision(), re.compile(r"^[0-9a-f]{40}$"))
 
@@ -233,6 +242,8 @@ class MintAndGradeTests(unittest.TestCase):
         self.gold_dir.mkdir()
         self.cand_dir.mkdir()
         self.case = parity_summary.manifest_cases()[0]
+        self.inputs = self.work / "inputs"
+        self.routes = parity_summary.route_inputs(self.inputs)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -250,7 +261,7 @@ class MintAndGradeTests(unittest.TestCase):
         return subprocess.run([NODE, "--input-type=module", "-e", script, str(self.gold_dir), self.case,
                                parity_summary.pinned_revision(), renderer,
                                json.dumps(protocol or {"size": 256, "time": 0.25, "frames": 8, "timestep": 0}),
-                               parity_summary.sha256(ROOT / "parity" / "programs" / f"{self.case}.dsl")],
+                               parity_summary.sha256(self.inputs / f"{self.case}.dsl")],
                               capture_output=True, text=True, timeout=60)
 
     def grade(self, overrides=None, candidate_protocol=None, pixels=None):
@@ -285,10 +296,47 @@ class MintAndGradeTests(unittest.TestCase):
         self.assertEqual(pv["files"][self.case]["protocol"],
                          {"size": 256, "time": 0.25, "frames": 8, "timestep": 0})
         self.assertEqual(pv["files"][self.case]["dsl_sha256"],
-                         parity_summary.sha256(ROOT / "parity" / "programs" / f"{self.case}.dsl"))
+                         parity_summary.sha256(self.inputs / f"{self.case}.dsl"))
         run, counts = self.grade()
         self.assertEqual((counts["executed"], counts["exact"], counts["missing"]), (1, 1, 0), run.stdout)
         self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_migrated_native_inputs_are_accounted_for(self):
+        from noisemaker_blender.compiler import compile_graph
+        lanes = {}
+        covered = set()
+        for name, record in self.routes.items():
+            lane = record["lane"]
+            lanes.setdefault(lane, set()).add(name)
+            source = self.inputs / f"{name}.dsl"
+            if lane == "coverage":
+                self.assertEqual(record["dsl"], source.read_text())
+                self.assertNotIn("camera(", record["dsl"])
+                self.assertTrue(record["source"])
+                compile_graph(record["dsl"])
+                covered.update(parity_summary.effect_ids(source))
+            else:
+                raw = ROOT / "parity/programs" / f"{name}.dsl"
+                self.assertEqual(record["original"], raw.read_text())
+                self.assertEqual(record["originalSha256"], parity_summary.sha256(raw))
+                self.assertEqual(source.read_text(), record["migration"]["source"])
+                self.assertEqual("camera(" in source.read_text(), lane == "excluded-experimental")
+            if lane == "legacy":
+                edition = compile_graph(source.read_text())["legacyEdition"]
+                self.assertEqual(edition["resolvedVersion"], record["version"])
+                self.assertEqual(edition["noisemakerRevision"], record["revision"])
+        self.assertEqual(lanes["legacy"], {"cnd_splat", "cnd_noise3d", "cnd_moodscape", "cnd_caustic"})
+        self.assertEqual(len(lanes["excluded-experimental"]), 44)
+        self.assertEqual(len(lanes["stable"]), 338)
+        self.assertTrue({"render/meshRender", "render/pointsBillboardRender", "points/heightGrid",
+                         "synth3d/heightmap3d", "render/renderLandscape3d"} <= covered)
+
+    def test_informative_requires_rgb_variation(self):
+        image = self.work / "capture.png"
+        image.write_bytes(png_bytes(overrides={(0, 0): (128, 128, 128, 0)}))
+        self.assertFalse(parity_summary.informative(image))
+        image.write_bytes(png_bytes(overrides={(1, 0): (128, 0, 128, 255)}))
+        self.assertTrue(parity_summary.informative(image))
 
     def test_texture_fixture_bytes_are_part_of_the_capture_protocol(self):
         cases = parity_summary.manifest_cases()
@@ -375,6 +423,26 @@ class MintAndGradeTests(unittest.TestCase):
                 self.assertNotEqual(run.returncode, 0)
                 self.assertIn("invalid render protocol", run.stderr)
 
+    def test_grading_rejects_a_different_reference_harness(self):
+        self.assertEqual(self.record(METAL).returncode, 0)
+        path = self.gold_dir / "provenance.json"
+        metadata = json.loads(path.read_text())
+        entry = metadata["files"][self.case]
+        self.assertEqual(entry["harness_sha256"], parity_summary.sha256(ROOT / "parity/golden-cdp.mjs"))
+        entry["harness_sha256"] = "0" * 64
+        path.write_text(json.dumps(metadata))
+        run, counts = self.grade()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual((counts["executed"], counts["missing"]), (0, 1))
+
+    def test_blank_supplementary_render_fails_even_when_identical(self):
+        self.case = "authority-test-billboard"
+        self.assertEqual(self.record(METAL).returncode, 0)
+        run, counts = self.grade()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual((counts["fail"], counts["exact"]), (1, 0))
+        self.assertIn("uniform or blank supplemental capture", run.stdout)
+
     def test_grading_refuses_a_golden_for_another_fixture_revision(self):
         run = self.record(METAL)
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -445,7 +513,7 @@ class MintAndGradeTests(unittest.TestCase):
 
         output = io.StringIO()
         env = {"NM_PARITY_WORK": str(self.work), "NM_GOLDEN_AUTO": "1",
-               "NM_REFERENCE_ROOT": str(self.work)}
+               "NM_REFERENCE_ROOT": os.environ["NM_REFERENCE_ROOT"]}
         with mock.patch.dict(os.environ, env), \
              mock.patch.object(sys, "argv", ["parity-summary", "--reuse", self.case]), \
              mock.patch.object(parity_summary, "generate_goldens", side_effect=regenerate), \

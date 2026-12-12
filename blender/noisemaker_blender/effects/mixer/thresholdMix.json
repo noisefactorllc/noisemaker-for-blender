@@ -5,11 +5,21 @@
   "tags": [
     "blend"
   ],
-  "defaultProgram": "search mixer, synth\n\nnoise()\n.write(o0)\n\nsolid(color: #000000)\n.thresholdMix(tex: read(o0))\n.write(o1)\n",
+  "paramAliases": {
+    "tex": "blendTex"
+  },
+  "defaultProgram": "search mixer, synth\n\nnoise()\n.write(o0)\n\nsolid(color: #000000)\n.thresholdMix(blendTex: read(o0))\n.write(o1)\n",
+  "tiling": "exact",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "blendTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "mode": {
       "type": "int",
@@ -18,6 +28,9 @@
       "choices": {
         "luminance": 0,
         "rgb": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "quantize": {
@@ -25,7 +38,10 @@
       "default": 0,
       "uniform": "quantize",
       "min": 0,
-      "max": 8
+      "max": 8,
+      "ui": {
+        "control": "slider"
+      }
     },
     "mapSource": {
       "type": "int",
@@ -34,6 +50,9 @@
       "choices": {
         "sourceA": 0,
         "sourceB": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "threshold": {
@@ -41,56 +60,86 @@
       "default": 0.5,
       "uniform": "threshold",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "range": {
       "type": "float",
       "default": 0,
       "uniform": "range",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "thresholdR": {
       "type": "float",
       "default": 0.5,
       "uniform": "thresholdR",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "rgb",
+        "control": "slider"
+      }
     },
     "rangeR": {
       "type": "float",
       "default": 0,
       "uniform": "rangeR",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "rgb",
+        "control": "slider"
+      }
     },
     "thresholdG": {
       "type": "float",
       "default": 0.5,
       "uniform": "thresholdG",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "rgb",
+        "control": "slider"
+      }
     },
     "rangeG": {
       "type": "float",
       "default": 0,
       "uniform": "rangeG",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "rgb",
+        "control": "slider"
+      }
     },
     "thresholdB": {
       "type": "float",
       "default": 0.5,
       "uniform": "thresholdB",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "rgb",
+        "control": "slider"
+      }
     },
     "rangeB": {
       "type": "float",
       "default": 0,
       "uniform": "rangeB",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "category": "rgb",
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -99,7 +148,7 @@
       "program": "thresholdMix",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "blendTex"
       },
       "outputs": {
         "fragColor": "outputTex"

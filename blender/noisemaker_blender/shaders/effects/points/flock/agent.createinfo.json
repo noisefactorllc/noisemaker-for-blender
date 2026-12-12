@@ -78,11 +78,6 @@
       4,
       "FLOAT_2D",
       "baseColorTex"
-    ],
-    [
-      5,
-      "FLOAT_2D",
-      "inputTex"
     ]
   ],
   "fragmentOut": [
@@ -111,6 +106,6 @@
   "std140Bytes": 64,
   "ubo": false,
   "notes": [
-    "MRT (3) \u2014 staged"
+    "MRT (4) — staged"
   ]
 }

@@ -6,20 +6,29 @@
     "geometric",
     "noise"
   ],
+  "tiling": "none",
+  "tilingReason": "samples Voronoi cell centers whose spacing scales with full image resolution",
+  "loopLevel": "exact",
   "globals": {
     "scale": {
       "type": "int",
       "default": 50,
       "uniform": "scale",
       "min": 2,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "mode": {
       "type": "int",
@@ -30,6 +39,9 @@
         "edges": 1,
         "distance2": 2,
         "distance3": 3
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "edgeStrength": {
@@ -37,7 +49,10 @@
       "default": 0.15,
       "uniform": "edgeStrength",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "edgeColor": {
       "type": "color",
@@ -46,7 +61,10 @@
         0,
         0
       ],
-      "uniform": "edgeColor"
+      "uniform": "edgeColor",
+      "ui": {
+        "control": "color"
+      }
     },
     "borderWidth": {
       "type": "int",
@@ -55,7 +73,10 @@
       "define": "LP_BORDER",
       "min": 0,
       "max": 100,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "lightIntensity": {
       "type": "int",
@@ -64,14 +85,20 @@
       "define": "LP_LIGHT",
       "min": 0,
       "max": 100,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "alpha": {
       "type": "float",
       "default": 1,
       "uniform": "alpha",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -79,7 +106,10 @@
       "uniform": "speed",
       "min": 0,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

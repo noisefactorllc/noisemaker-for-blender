@@ -14,6 +14,7 @@ Checks, all in one real Blender session:
 
 Usage: blender --factory-startup --python blender/harness/test_integration.py
 """
+import json
 import os
 import sys
 import traceback
@@ -162,7 +163,9 @@ def run():
     # at any recipe (same backend+graph), so it's the definitive check that those paths are
     # wired right. Reference parity then follows transitively: A (bake==pipeline) + the corpus
     # scorecard (pipeline==goldens) + graph parity (compile_graph==export-graph).
-    CORPUS = os.path.join(REPO, "parity", "corpus")
+    CORPUS = os.environ["NM_INTEGRATION_INPUTS"]
+    with open(os.path.join(CORPUS, "routes.json")) as stream:
+        routes = json.load(stream)
     sweep = [
         # (name, frames, timestep, note)
         ("bRUa1g", 1, 0.0,       "multi-pass static (perlin->tetraCosine->lighting)"),
@@ -170,7 +173,9 @@ def run():
         ("MQ2ojg", 8, 0.0016667, "stateful reactionDiffusion (exercises frames+timestep)"),
     ]
     for name, fr, ts, note in sweep:
-        dpath = os.path.join(CORPUS, name + ".dsl")
+        if routes[name]["lane"] != "stable":
+            raise ValueError("integration requires an unmodified stable migration for " + name)
+        dpath = os.path.join(CORPUS, "ir", name + ".dsl")
         if not os.path.exists(dpath):
             fails.append("sweep %s: %s not found" % (name, dpath))
             continue

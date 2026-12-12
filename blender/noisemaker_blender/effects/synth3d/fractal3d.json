@@ -5,6 +5,8 @@
   "tags": [
     "3d"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "outputTex3d": "volumeCache",
   "outputGeo": "geoBuffer",
   "globals": {
@@ -17,6 +19,9 @@
         "x32": 32,
         "x64": 64,
         "x128": 128
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "type": {
@@ -28,6 +33,9 @@
         "mandelcube": 1,
         "juliaBulb": 2,
         "juliaCube": 3
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "power": {
@@ -35,42 +43,63 @@
       "default": 8,
       "uniform": "power",
       "min": 2,
-      "max": 16
+      "max": 16,
+      "ui": {
+        "control": "slider"
+      }
     },
     "iterations": {
       "type": "int",
       "default": 10,
       "uniform": "iterations",
       "min": 1,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "control": "slider"
+      }
     },
     "bailout": {
       "type": "float",
       "default": 2,
       "uniform": "bailout",
       "min": 1,
-      "max": 8
+      "max": 8,
+      "ui": {
+        "control": "slider"
+      }
     },
     "juliaX": {
       "type": "float",
       "default": 0,
       "uniform": "juliaX",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "julia",
+        "control": "slider"
+      }
     },
     "juliaY": {
       "type": "float",
       "default": 0,
       "uniform": "juliaY",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "julia",
+        "control": "slider"
+      }
     },
     "juliaZ": {
       "type": "float",
       "default": 0,
       "uniform": "juliaZ",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "julia",
+        "control": "slider"
+      }
     },
     "colorMode": {
       "type": "int",
@@ -80,6 +109,9 @@
         "mono": 0,
         "orbitTrap": 1,
         "iteration": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     }
   },

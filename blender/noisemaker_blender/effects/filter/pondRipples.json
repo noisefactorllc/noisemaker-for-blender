@@ -6,6 +6,9 @@
     "distort",
     "artist"
   ],
+  "tiling": "none",
+  "tilingReason": "displaces input coordinates by resolution-proportional radial ripple UV offsets",
+  "loopLevel": "exact",
   "globals": {
     "amount": {
       "type": "float",
@@ -13,14 +16,20 @@
       "uniform": "amount",
       "min": 0,
       "max": 100,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "ridges": {
       "type": "int",
       "default": 8,
       "uniform": "ridges",
       "min": 1,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -28,7 +37,10 @@
       "uniform": "speed",
       "min": -5,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "style": {
       "type": "int",
@@ -38,6 +50,9 @@
         "aroundCenter": 0,
         "outFromCenter": 1,
         "pondRipples": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "wrap": {
@@ -48,12 +63,18 @@
         "mirror": 0,
         "repeat": 1,
         "clamp": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "antialias": {
       "type": "boolean",
       "default": true,
-      "uniform": "antialias"
+      "uniform": "antialias",
+      "ui": {
+        "control": "checkbox"
+      }
     }
   },
   "passes": [

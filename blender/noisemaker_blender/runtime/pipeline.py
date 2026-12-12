@@ -523,22 +523,50 @@ def _evaluate_automation(
     return _scale_automation_value(value, value_range)
 
 
-def resolve_uniform_value(value, time, param_spec=None, external_state=None):
-    """Resolve oscillator, MIDI, or audio descriptors at normalized ``time``."""
+def resolve_uniform_value(value, time, param_spec=None, external_state=None, *, legacy=False):
+    """Resolve scalar bindings and independent vector components at normalized time."""
+    spec = param_spec or {}
+    if isinstance(value, (tuple, list)) and any(_automation_type(v) for v in value):
+        result = list(value)
+        for index, component in enumerate(value):
+            if _automation_type(component):
+                bounds = {}
+                for key in ("min", "max"):
+                    bound = spec.get(key)
+                    if isinstance(bound, (list, tuple)):
+                        bound = bound[index] if index < len(bound) else None
+                    bounds[key] = bound
+                result[index] = _evaluate_automation(component, time, bounds, external_state or {})
+        return result
     if not _automation_type(value):
         return value
-    return _evaluate_automation(value, time, param_spec, external_state or {})
+    resolved = _evaluate_automation(value, time, param_spec, external_state or {})
+    if spec.get("type") != "int":
+        return resolved
+    from ..compiler.discrete_int import coerce_discrete_int, round_discrete_canonical
+    if legacy:
+        return round_discrete_canonical(resolved) if spec.get("legacyRound") else resolved
+    ok, integer, _ = coerce_discrete_int(resolved, spec.get("min"), spec.get("max"))
+    if not ok:
+        raise ValueError("invalid discrete integer automation value: %s" % resolved)
+    return integer
 
 
-def _resolve_pass_uniforms(render_pass, time, external_state):
+def _resolve_pass_uniforms(render_pass, time, external_state, *, legacy=False):
     uniforms = render_pass.get("uniforms")
     if not uniforms:
         return render_pass
     specs = render_pass.get("uniformSpecs") or {}
     resolved = {
-        name: resolve_uniform_value(value, time, specs.get(name), external_state)
+        name: resolve_uniform_value(value, time, specs.get(name), external_state, legacy=legacy)
         for name, value in uniforms.items()
     }
+    if not legacy and render_pass.get("func") in ("renderLandscape3d", "pointsRender", "pointsBillboardRender"):
+        degrees = resolved.get("rotation")
+        if isinstance(degrees, (list, tuple)):
+            resolved["rotation"] = [d * math.pi / 180 for d in degrees]
+        elif type(degrees) in (int, float):
+            resolved["rotation"] = degrees * math.pi / 180
     if all(resolved[name] is value for name, value in uniforms.items()):
         return render_pass
     effective = dict(render_pass)
@@ -546,10 +574,24 @@ def _resolve_pass_uniforms(render_pass, time, external_state):
     return effective
 
 
-def default_engine(size, time, frame, delta_time=0.0, *, width=None, height=None):
+def default_engine(size, time, frame, delta_time=0.0, *, width=None, height=None, external_state=None):
     width = size if width is None else width
     height = size if height is None else height
-    return {
+    near, far = 0.1, 1000.0
+    tangent = math.tan(math.pi / 6)
+    focal = 1 / tangent
+    depth = 1 / (near - far)
+    engine = {
+        "viewPosition": [0.0, 0.0, 5.0],
+        "viewNear": near,
+        "viewFar": far,
+        "viewTanHalfFov": tangent,
+        "viewOrthoHeight": 2.0,
+        "viewMatrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -5, 1],
+        "projectionMatrix": [
+            focal / (width / height), 0, 0, 0, 0, focal, 0, 0,
+            0, 0, (far + near) * depth, -1, 0, 0, 2 * far * near * depth, 0,
+        ],
         "resolution": [float(width), float(height)],
         "fullResolution": [float(width), float(height)],
         "tileOffset": [0.0, 0.0],
@@ -569,6 +611,11 @@ def default_engine(size, time, frame, delta_time=0.0, *, width=None, height=None
         "renderScale": 1.0,
         "seed": 0,
     }
+    audio = _member(external_state, "audio")
+    if audio is not None:
+        engine["audioWaveform"] = _member(audio, "waveform")
+        engine["audioSpectrum"] = _member(audio, "spectrum")
+    return engine
 
 
 def collect_default_uniforms(graph):
@@ -830,7 +877,7 @@ def resolve_pass_viewport(pass_obj, width, height, cache_holder=None):
     return box
 
 
-def build_texture_pooling_plan(graph):
+def build_texture_pooling_plan(graph, held=()):
     """Mirror reference ``Pipeline.buildTexturePoolingPlan`` plus its
     viewport follow-up (upstream `95743621`).
 
@@ -896,7 +943,7 @@ def build_texture_pooling_plan(graph):
 
     groups = {}  # physicalId -> [virtualIds]
     for tex_id, physical_id in allocations.items():
-        if not physical_id or tex_id not in textures:
+        if not physical_id or tex_id not in textures or tex_id in held:
             continue
         # Global surfaces are double-buffered and never pooled
         if tex_id.startswith("global"):
@@ -1140,6 +1187,92 @@ def report_sink_error(error, sink):
         handler(error)
 
 
+class SimulationClock:
+    """Advance feedback passes on the reference engine's normalized time grid."""
+
+    def __init__(self, duration=10):
+        self.n = max(1, math.floor(60 * duration + 0.5))
+        self.previous = None
+        self.steps = 0
+
+    def advance(self, time):
+        if not math.isfinite(time):
+            return [], 0.0
+        if self.previous is not None and 0 <= self.previous - time <= 1e-6 / self.n:
+            return [], 0.0
+        target = math.floor(time * self.n + 1e-6)
+        delta = 0.0
+        due = 1
+        if self.previous is not None:
+            wrap = int(time < self.previous)
+            delta = wrap + (time - self.previous)
+            due = wrap * self.n + target - math.floor(self.previous * self.n + 1e-6)
+            if due < 0 or due > min(30, math.ceil(self.n / 2)) or delta < 0:
+                due, self.steps, delta = 1, 0, 0.0
+        self.previous = time
+        result = [((target - due + i + 1) % self.n / self.n, self.steps + i)
+                  for i in range(due)]
+        self.steps += due
+        return result, delta
+
+
+def simulation_passes(graph, width, height, defaults):
+    """Find read-before-write state, then include prior pass dependencies."""
+    if getattr(graph, "data", {}).get("legacyEdition"):
+        return set()
+
+    def covers(p, outputs):
+        viewport = p.get("viewport")
+        if not isinstance(viewport, dict) or viewport.get("x", 0) or viewport.get("y", 0):
+            return False
+        scoped = {**defaults, **(p.get("uniforms") or {})}
+        for axis, size in (("width", width), ("height", height)):
+            spec = viewport.get(axis, viewport.get(axis[0]))
+            if spec is None:
+                return False
+            extent = resolve_dimension(spec, size, scoped)
+            if any(t not in graph.textures or
+                   resolve_dimension(graph.textures[t].get(axis, "screen"), size, defaults) != extent
+                   for t in outputs):
+                return False
+        return bool(outputs)
+
+    def keys(bindings):
+        return {t for t in (bindings or {}).values() if isinstance(t, str)
+                and not (t.startswith("global_") and _global_surface_name(t) is None)}
+
+    reads, writes, early = [], [], {}
+    definite = set()
+    for i, p in enumerate(graph.passes):
+        inputs = keys(p.get("inputs"))
+        outputs = keys(p.get("outputs") or p.get("storageTextures"))
+        partial = (p.get("drawMode") or p.get("blend") or
+                   (p.get("viewport") and not p.get("clear") and not covers(p, outputs)))
+        if partial:
+            inputs.update(outputs)
+        reads.append(inputs)
+        writes.append(outputs)
+        for tid in inputs - definite:
+            early.setdefault(tid, set()).add(i)
+        if not partial and not p.get("conditions"):
+            definite.update(outputs)
+
+    state = set(early).intersection(set().union(*writes))
+    steps = {i for i, outputs in enumerate(writes) if outputs & state}
+    for tid in state:
+        steps.update(early[tid])
+    for i in reversed(range(len(writes))):
+        if i not in steps:
+            continue
+        for j in range(i):
+            if writes[j] & (reads[i] | writes[i]) or reads[j] & writes[i]:
+                steps.add(j)
+        for tid in (graph.passes[i].get("inputs") or {}).values():
+            if getattr(graph, "textures", {}).get(tid, {}).get("mipmaps"):
+                raise ValueError(f"simulation pass {i} samples mipmapped texture {tid}")
+    return steps
+
+
 class FrameStepper:
     """One-frame-at-a-time driver for the render loop in ``render``.
 
@@ -1169,6 +1302,8 @@ class FrameStepper:
         backend.setup(graph, self.defaults)
         self.width = getattr(backend, "width", backend.size)
         self.height = getattr(backend, "height", backend.size)
+        self.step_passes = simulation_passes(graph, self.width, self.height, self.defaults)
+        self.sim_clock = SimulationClock() if self.step_passes else None
         self.out_name = graph.render_surface  # surface name, e.g. "o1"
         if sink_manager is not None:
             if getattr(sink_manager, "_on_error", None) is None:
@@ -1185,6 +1320,32 @@ class FrameStepper:
                 "fps": 60,
             })
 
+    def _phase(self, tt, f, dt, simulation):
+        backend = self.backend
+        defaults = self.defaults
+        external_state = self.external_state
+        if self.sim_clock and callable(getattr(backend, "begin_phase", None)):
+            backend.begin_phase(simulation)
+        engine = default_engine(backend.size, tt, f, dt,
+                                width=self.width, height=self.height, external_state=external_state)
+        lookup = dict(engine)
+        lookup.update(defaults)
+        for i, p in enumerate(self.graph.passes):
+            if (i in self.step_passes) != simulation:
+                continue
+            if should_skip(p, lookup):
+                continue
+            effective_pass = _resolve_pass_uniforms(
+                p, tt, external_state or {}, legacy=bool(getattr(self.graph, "data", {}).get("legacyEdition")))
+            resolve_pass_viewport(effective_pass, self.width, self.height, cache_holder=p)
+            effective_lookup = dict(engine)
+            effective_lookup.update(effective_pass.get("uniforms") or {})
+            count = resolve_repeat_count(effective_pass, effective_lookup)
+            for _ in range(count):
+                backend.execute(effective_pass, self.graph, engine)
+                for tid in effective_pass.get("outputs", {}).values():
+                    backend.swap_after_write(tid)
+
     def step(self):
         """Render exactly one frame. True while another frame remains."""
         f = self.frame + 1
@@ -1194,29 +1355,16 @@ class FrameStepper:
         dt = 0.0 if (self.prev_tt is None) else (tt - self.prev_tt)
         self.prev_tt = tt
         backend = self.backend
-        defaults = self.defaults
         out_name = self.out_name
-        external_state = self.external_state
         if self.sink_manager is not None and callable(getattr(self.sink_manager, "should_defer_render", None)) and self.sink_manager.should_defer_render():
             self.frame = f
             return f + 1 < self.frames
-        engine = default_engine(backend.size, tt, f, dt,
-                                width=self.width, height=self.height)
-        lookup = dict(engine)
-        lookup.update(defaults)
         backend.frame_begin()
-        for p in self.graph.passes:
-            if should_skip(p, lookup):
-                continue
-            effective_pass = _resolve_pass_uniforms(p, tt, external_state or {})
-            resolve_pass_viewport(effective_pass, self.width, self.height, cache_holder=p)
-            effective_lookup = dict(engine)
-            effective_lookup.update(effective_pass.get("uniforms") or {})
-            count = resolve_repeat_count(effective_pass, effective_lookup)
-            for _ in range(count):
-                backend.execute(effective_pass, self.graph, engine)
-                for tid in effective_pass.get("outputs", {}).values():
-                    backend.swap_after_write(tid)
+        if self.sim_clock:
+            steps, dt = self.sim_clock.advance(tt)
+            for step_time, index in steps:
+                self._phase(step_time, index, 1 / self.sim_clock.n, True)
+        self._phase(tt, f, dt, False)
         if self.sink_manager is not None:
             timestamp = clock.perf_counter() * 1000.0
             self.sink_manager.submit(backend.frame_read[out_name], timestamp)

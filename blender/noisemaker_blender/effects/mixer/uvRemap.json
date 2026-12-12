@@ -6,11 +6,22 @@
     "blend",
     "distort"
   ],
-  "defaultProgram": "search mixer, synth\n\npattern()\n.write(o0)\n\nnoise(ridges: true)\n.uvRemap(tex: read(o0), scale: 25)\n.write(o1)",
+  "paramAliases": {
+    "tex": "uvTex"
+  },
+  "defaultProgram": "search mixer, synth\n\npattern()\n.write(o0)\n\nnoise(ridges: true)\n.uvRemap(uvTex: read(o0), scale: 25)\n.write(o1)",
+  "tiling": "none",
+  "tilingReason": "remaps arbitrary full-frame UV coordinates from the control texture",
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "uvTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "mapSource": {
       "type": "int",
@@ -19,6 +30,9 @@
       "choices": {
         "sourceA": 0,
         "sourceB": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "channel": {
@@ -29,6 +43,9 @@
         "redGreen": 0,
         "redBlue": 1,
         "greenBlue": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "scale": {
@@ -36,14 +53,20 @@
       "default": 100,
       "uniform": "scale",
       "min": 0,
-      "max": 200
+      "max": 200,
+      "ui": {
+        "control": "slider"
+      }
     },
     "offset": {
       "type": "float",
       "default": 0,
       "uniform": "offset",
       "min": -1,
-      "max": 1
+      "max": 1,
+      "ui": {
+        "control": "slider"
+      }
     },
     "wrap": {
       "type": "int",
@@ -53,6 +76,9 @@
         "clamp": 0,
         "mirror": 1,
         "repeat": 2
+      },
+      "ui": {
+        "control": "dropdown"
       }
     }
   },
@@ -62,7 +88,7 @@
       "program": "uvRemap",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "uvTex"
       },
       "outputs": {
         "fragColor": "outputTex"

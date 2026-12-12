@@ -5,6 +5,9 @@
   "tags": [
     "distort"
   ],
+  "tiling": "none",
+  "tilingReason": "applies whole-frame radial lens distortion and chromatic aberration",
+  "loopLevel": "exact",
   "globals": {
     "shape": {
       "type": "int",
@@ -18,6 +21,9 @@
         "octagon": 3,
         "square": 4,
         "triangle": 6
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "distortion": {
@@ -25,26 +31,40 @@
       "default": 0,
       "uniform": "distortion",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "aspectLens": {
       "type": "boolean",
       "default": false,
-      "uniform": "aspectLens"
+      "uniform": "aspectLens",
+      "ui": {
+        "control": "checkbox"
+      }
     },
     "loopScale": {
       "type": "float",
       "default": 100,
       "uniform": "loopScale",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "float",
       "default": 0,
       "uniform": "speed",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "animation",
+        "control": "slider"
+      }
     },
     "mode": {
       "type": "int",
@@ -53,6 +73,10 @@
       "choices": {
         "chromaticRgb": 0,
         "prismaticHsv": 1
+      },
+      "ui": {
+        "category": "aberration",
+        "control": "dropdown"
       }
     },
     "aberration": {
@@ -60,7 +84,11 @@
       "default": 50,
       "uniform": "aberration",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "aberration",
+        "control": "slider"
+      }
     },
     "blendMode": {
       "type": "int",
@@ -69,12 +97,20 @@
       "choices": {
         "add": 0,
         "alpha": 1
+      },
+      "ui": {
+        "category": "aberration",
+        "control": "dropdown"
       }
     },
     "modulate": {
       "type": "boolean",
       "default": false,
-      "uniform": "modulate"
+      "uniform": "modulate",
+      "ui": {
+        "category": "aberration",
+        "control": "checkbox"
+      }
     },
     "tint": {
       "type": "color",
@@ -83,49 +119,77 @@
         0,
         0
       ],
-      "uniform": "tint"
+      "uniform": "tint",
+      "ui": {
+        "category": "effect",
+        "control": "color"
+      }
     },
     "alpha": {
       "type": "float",
       "default": 0,
       "uniform": "alpha",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "effect",
+        "control": "slider"
+      }
     },
     "hueRotation": {
       "type": "float",
       "default": 0,
       "uniform": "hueRotation",
       "min": 0,
-      "max": 360
+      "max": 360,
+      "ui": {
+        "category": "aberration",
+        "control": "slider"
+      }
     },
     "hueRange": {
       "type": "float",
       "default": 0,
       "uniform": "hueRange",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "aberration",
+        "control": "slider"
+      }
     },
     "saturation": {
       "type": "float",
       "default": 0,
       "uniform": "saturation",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "aberration",
+        "control": "slider"
+      }
     },
     "passthru": {
       "type": "float",
       "default": 50,
       "uniform": "passthru",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "aberration",
+        "control": "slider"
+      }
     },
     "vignetteAmt": {
       "type": "float",
       "default": 0,
       "uniform": "vignetteAmt",
       "min": -100,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "category": "effect",
+        "control": "slider"
+      }
     }
   },
   "passes": [

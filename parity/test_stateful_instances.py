@@ -47,10 +47,10 @@ class RecordingBackend:
 SEARCH = "search synth, mixer, filter, render\n"
 
 PROGRAM_A = ("reactionDiffusion(zoom: x4)"
-             ".blendMode(tex: reactionDiffusion(zoom: x16)).write(o0)")
+             ".blendMode(blendTex: reactionDiffusion(zoom: x16)).write(o0)")
 PROGRAM_B = ("perlin()"
-             ".blendMode(tex: reactionDiffusion(zoom: x4))"
-             ".blendMode(tex: reactionDiffusion(zoom: x16)).write(o0)")
+             ".blendMode(blendTex: reactionDiffusion(zoom: x4))"
+             ".blendMode(blendTex: reactionDiffusion(zoom: x16)).write(o0)")
 PROGRAM_C = "perlin().watercolor().watercolor().write(o0)"
 
 
@@ -120,10 +120,10 @@ class StatefulInstanceTests(unittest.TestCase):
     def test_different_stateful_effects_size_from_their_own_zoom(self):
         for chain in (
             "reactionDiffusion(zoom: x4)"
-            ".blendMode(tex: cellularAutomata(zoom: x16)).write(o0)",
+            ".blendMode(blendTex: cellularAutomata(zoom: x16)).write(o0)",
             "perlin()"
-            ".blendMode(tex: reactionDiffusion(zoom: x4))"
-            ".blendMode(tex: cellularAutomata(zoom: x16)).write(o0)",
+            ".blendMode(blendTex: reactionDiffusion(zoom: x4))"
+            ".blendMode(blendTex: cellularAutomata(zoom: x16)).write(o0)",
         ):
             graph = build(chain)
             rd = instances(graph, "reactionDiffusion", "global_rd_state")
@@ -197,8 +197,8 @@ class StatefulInstanceTests(unittest.TestCase):
 
     def test_repeated_state_preserves_each_explicit_or_default_zoom(self):
         graph = build("reactionDiffusion(zoom: x4)"
-                      ".blendMode(tex: reactionDiffusion())"
-                      ".blendMode(tex: reactionDiffusion(zoom: x16)).write(o0)")
+                      ".blendMode(blendTex: reactionDiffusion())"
+                      ".blendMode(blendTex: reactionDiffusion(zoom: x16)).write(o0)")
         nodes = instances(graph, "reactionDiffusion", "global_rd_state")
         self.assertEqual(len({n["texture"] for n in nodes}), 3)
         zooms = [nodes[i]["passes"][0]["uniforms"][zoom_param(graph, nodes[i])]

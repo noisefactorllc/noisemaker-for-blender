@@ -6,10 +6,23 @@
     "blend",
     "blur"
   ],
+  "paramAliases": {
+    "tex": "depthTex"
+  },
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "sampleBias"
+  },
+  "loopLevel": "exact",
   "globals": {
-    "tex": {
+    "depthTex": {
       "type": "surface",
-      "default": "none"
+      "default": "none",
+      "unset": "black",
+      "ui": {
+        "category": "input",
+        "control": "surface"
+      }
     },
     "depthSource": {
       "type": "int",
@@ -18,6 +31,9 @@
       "choices": {
         "sourceA": 0,
         "sourceB": 1
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "focalDistance": {
@@ -25,21 +41,30 @@
       "default": 50,
       "uniform": "focalDistance",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "aperture": {
       "type": "float",
       "default": 4,
       "uniform": "aperture",
       "min": 1,
-      "max": 10
+      "max": 10,
+      "ui": {
+        "control": "slider"
+      }
     },
     "sampleBias": {
       "type": "float",
       "default": 12,
       "uniform": "sampleBias",
       "min": 2,
-      "max": 64
+      "max": 64,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [
@@ -48,7 +73,7 @@
       "program": "focusBlur",
       "inputs": {
         "inputTex": "inputTex",
-        "tex": "tex"
+        "tex": "depthTex"
       },
       "outputs": {
         "fragColor": "outputTex"

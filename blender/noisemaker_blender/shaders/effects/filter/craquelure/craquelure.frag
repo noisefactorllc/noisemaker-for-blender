@@ -134,7 +134,7 @@ vec2 voronoiF1F2(vec2 p, float jitter, int seedVal) {
     float second = 1e9;
     {
         vec2 cell = vec2(-1.0, -1.0);
-        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(cell), seedVal) - 0.5) * jitter;
+        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(-1, -1), seedVal) - 0.5) * jitter;
         float d = dot(pt - f, pt - f);
         if (d < best) {
             second = best;
@@ -145,7 +145,7 @@ vec2 voronoiF1F2(vec2 p, float jitter, int seedVal) {
     }
     {
         vec2 cell = vec2(0.0, -1.0);
-        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(cell), seedVal) - 0.5) * jitter;
+        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(0, -1), seedVal) - 0.5) * jitter;
         float d = dot(pt - f, pt - f);
         if (d < best) {
             second = best;
@@ -156,7 +156,7 @@ vec2 voronoiF1F2(vec2 p, float jitter, int seedVal) {
     }
     {
         vec2 cell = vec2(1.0, -1.0);
-        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(cell), seedVal) - 0.5) * jitter;
+        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(1, -1), seedVal) - 0.5) * jitter;
         float d = dot(pt - f, pt - f);
         if (d < best) {
             second = best;
@@ -167,7 +167,7 @@ vec2 voronoiF1F2(vec2 p, float jitter, int seedVal) {
     }
     {
         vec2 cell = vec2(-1.0, 0.0);
-        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(cell), seedVal) - 0.5) * jitter;
+        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(-1, 0), seedVal) - 0.5) * jitter;
         float d = dot(pt - f, pt - f);
         if (d < best) {
             second = best;
@@ -178,7 +178,7 @@ vec2 voronoiF1F2(vec2 p, float jitter, int seedVal) {
     }
     {
         vec2 cell = vec2(0.0, 0.0);
-        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(cell), seedVal) - 0.5) * jitter;
+        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(0, 0), seedVal) - 0.5) * jitter;
         float d = dot(pt - f, pt - f);
         if (d < best) {
             second = best;
@@ -189,7 +189,7 @@ vec2 voronoiF1F2(vec2 p, float jitter, int seedVal) {
     }
     {
         vec2 cell = vec2(1.0, 0.0);
-        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(cell), seedVal) - 0.5) * jitter;
+        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(1, 0), seedVal) - 0.5) * jitter;
         float d = dot(pt - f, pt - f);
         if (d < best) {
             second = best;
@@ -200,7 +200,7 @@ vec2 voronoiF1F2(vec2 p, float jitter, int seedVal) {
     }
     {
         vec2 cell = vec2(-1.0, 1.0);
-        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(cell), seedVal) - 0.5) * jitter;
+        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(-1, 1), seedVal) - 0.5) * jitter;
         float d = dot(pt - f, pt - f);
         if (d < best) {
             second = best;
@@ -211,7 +211,7 @@ vec2 voronoiF1F2(vec2 p, float jitter, int seedVal) {
     }
     {
         vec2 cell = vec2(0.0, 1.0);
-        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(cell), seedVal) - 0.5) * jitter;
+        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(0, 1), seedVal) - 0.5) * jitter;
         float d = dot(pt - f, pt - f);
         if (d < best) {
             second = best;
@@ -222,7 +222,7 @@ vec2 voronoiF1F2(vec2 p, float jitter, int seedVal) {
     }
     {
         vec2 cell = vec2(1.0, 1.0);
-        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(cell), seedVal) - 0.5) * jitter;
+        vec2 pt = cell + 0.5 + (hash22(gi + ivec2(1, 1), seedVal) - 0.5) * jitter;
         float d = dot(pt - f, pt - f);
         if (d < best) {
             second = best;

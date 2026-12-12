@@ -6,13 +6,22 @@
     "noise",
     "artist"
   ],
+  "tiling": "overlap",
+  "samplingRadius": {
+    "param": "radius",
+    "add": 1
+  },
+  "loopLevel": "exact",
   "globals": {
     "radius": {
       "type": "float",
       "default": 12,
       "uniform": "radius",
       "min": 1,
-      "max": 25
+      "max": 25,
+      "ui": {
+        "control": "slider"
+      }
     },
     "mode": {
       "type": "int",
@@ -24,6 +33,9 @@
         "lightenOnly": 2,
         "anisotropic": 3,
         "clumped": 4
+      },
+      "ui": {
+        "control": "dropdown"
       }
     },
     "smoothness": {
@@ -31,14 +43,20 @@
       "default": 0,
       "uniform": "smoothness",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 1,
       "uniform": "seed",
       "min": 1,
-      "max": 100
+      "max": 100,
+      "ui": {
+        "control": "slider"
+      }
     }
   },
   "passes": [

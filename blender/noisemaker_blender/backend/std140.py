@@ -38,15 +38,15 @@ def _pack_discrete_int(value, name: str) -> int:
 # 4-byte uint but MSL bool is 1 byte, so declaring int avoids the cross-compiler ambiguity;
 # the bare-name #define then expands a bool field to `(nm_ub.x != 0)` (a real bool expr).
 _ALIGN = {"FLOAT": 4, "INT": 4, "BOOL": 4, "VEC2": 8, "VEC3": 16, "VEC4": 16,
-          "IVEC2": 8, "IVEC3": 16, "IVEC4": 16}
+          "IVEC2": 8, "IVEC3": 16, "IVEC4": 16, "MAT3": 16, "MAT4": 16}
 # SIZE: a vec3 occupies 16 bytes here, NOT std140's 12. Blender's GLSL->MSL maps vec3 -> Metal
 # `float3`, which is 16 bytes — so a scalar following a vec3 lands at +16, not +12. Using 12
 # (textbook std140) silently shifts every field after the first vec3->scalar boundary (verified
 # the hard way: noise's `wrap`/palette params read from the wrong offset — spike_ubo4.py).
 _SIZE = {"FLOAT": 4, "INT": 4, "BOOL": 4, "VEC2": 8, "VEC3": 16, "VEC4": 16,
-         "IVEC2": 8, "IVEC3": 16, "IVEC4": 16}
+         "IVEC2": 8, "IVEC3": 16, "IVEC4": 16, "MAT3": 48, "MAT4": 64}
 _GLSL = {"FLOAT": "float", "INT": "int", "BOOL": "int", "VEC2": "vec2", "VEC3": "vec3",
-         "VEC4": "vec4", "IVEC2": "ivec2", "IVEC3": "ivec3", "IVEC4": "ivec4"}
+         "VEC4": "vec4", "IVEC2": "ivec2", "IVEC3": "ivec3", "IVEC4": "ivec4", "MAT3": "mat3", "MAT4": "mat4"}
 
 STRUCT_NAME = "NmUniforms"
 INSTANCE = "nm_ub"
@@ -630,6 +630,13 @@ def pack(fields, values):
         elif ctype in ("VEC2", "VEC3", "VEC4"):
             for i, c in enumerate(vector_components(v, int(ctype[-1]), allow_hex=True, name=name)[0]):
                 _struct.pack_into("<f", buf, off + 4 * i, 0.0 if c is None else float(c))
+        elif ctype in ("MAT3", "MAT4"):
+            width = int(ctype[-1])
+            if isinstance(v, (str, bytes)) or len(v) != width * width:
+                raise ValueError(f"{name} expects a flat column-major {ctype}")
+            for column in range(width):
+                values_in_column = v[column * width:(column + 1) * width]
+                _struct.pack_into(f"<{width}f", buf, off + 16 * column, *values_in_column)
         elif ctype in ("IVEC2", "IVEC3", "IVEC4"):
             for i, c in enumerate(vector_components(v, int(ctype[-1]), name=name)[0]):
                 _struct.pack_into("<i", buf, off + 4 * i, 0 if c is None else _pack_discrete_int(c, name))
@@ -649,6 +656,18 @@ def block_struct_source(blk):
     """GLSL struct typedef for an explicit std140 block: `struct <Struct> { <type> <name>[N]; … };`."""
     body = "".join("  %s %s%s;\n" % (t, n, ("[%d]" % c) if c else "") for t, n, c in blk["members"])
     return "struct %s {\n%s};\n" % (blk["struct"], body)
+
+
+def pack_audio(block, uniforms):
+    name = block["source"]
+    count = block["members"][0][2] * 4
+    samples = uniforms.get(name)
+    if samples is None:
+        return np.zeros(count, dtype=np.float32)
+    data = np.asarray(samples, dtype=np.float32)
+    if data.shape != (count,):
+        raise ValueError(f"{name} expects {count} audio samples")
+    return np.ascontiguousarray(data)
 
 
 def pack_with_layout(uniforms, layout, slots):

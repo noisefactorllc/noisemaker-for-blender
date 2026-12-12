@@ -5,6 +5,8 @@
   "tags": [
     "noise"
   ],
+  "tiling": "exact",
+  "loopLevel": "exact",
   "uniformLayout": {
     "resolution": {
       "slot": 0,
@@ -49,33 +51,48 @@
       "default": 16,
       "uniform": "scale",
       "min": 0.5,
-      "max": 20
+      "max": 20,
+      "ui": {
+        "control": "slider"
+      }
     },
     "octaves": {
       "type": "int",
       "default": 1,
       "define": "OCTAVES",
       "min": 1,
-      "max": 3
+      "max": 3,
+      "ui": {
+        "control": "slider"
+      }
     },
     "seed": {
       "type": "int",
       "default": 0,
       "uniform": "seed",
       "min": 0,
-      "max": 1000
+      "max": 1000,
+      "ui": {
+        "control": "slider"
+      }
     },
     "ridges": {
       "type": "boolean",
       "default": true,
-      "define": "RIDGES"
+      "define": "RIDGES",
+      "ui": {
+        "control": "checkbox"
+      }
     },
     "intensity": {
       "type": "float",
       "default": 1,
       "uniform": "intensity",
       "min": 0,
-      "max": 2
+      "max": 2,
+      "ui": {
+        "control": "slider"
+      }
     },
     "speed": {
       "type": "int",
@@ -83,7 +100,10 @@
       "uniform": "speed",
       "min": 0,
       "max": 5,
-      "zero": 0
+      "zero": 0,
+      "ui": {
+        "control": "slider"
+      }
     },
     "outputMode": {
       "type": "int",
@@ -95,6 +115,9 @@
         "flowZ": 2,
         "full": 3,
         "magnitude": 4
+      },
+      "ui": {
+        "control": "dropdown"
       }
     }
   },

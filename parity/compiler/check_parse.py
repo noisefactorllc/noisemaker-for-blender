@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(ADDON))                   # .../blender (pare
 from noisemaker_blender.compiler.lexer import lex            # noqa: E402
 from noisemaker_blender.compiler.parser import parse         # noqa: E402
 
-CORPUS = os.path.join(PARITY, "corpus")
+CORPUS = os.path.join(PARITY, "out", "compiler-inputs", "ir")
 OUT = os.path.join(PARITY, "out")
 
 

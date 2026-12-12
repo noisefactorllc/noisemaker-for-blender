@@ -61,7 +61,7 @@ def run():
     sample_every = int(os.environ.get("NM_SAMPLE_EVERY", "0"))
     jobs = json.loads(os.environ["NM_JOBS"])
     bindings = json.loads(os.environ.get("NM_INPUT_BINDINGS", "{}"))
-    shaders_root = os.path.join(ADDON, "shaders", "effects")
+    default_root = os.path.join(ADDON, "shaders", "effects")
     for job in jobs:
         try:
             # "dsl" job -> compile the DSL to a graph in-process (in-Blender Python compiler,
@@ -70,6 +70,7 @@ def run():
                 graph = graph_loader.Graph(compile_graph(open(job["dsl"]).read()))
             else:
                 graph = graph_loader.load(job["graph"])
+            shaders_root = graph.shader_effects(default_root)
             sample_idx = (set(range(sample_every - 1, frames, sample_every)) | {frames - 1}
                           if sample_every else None)
             if width != height:

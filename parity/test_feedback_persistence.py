@@ -23,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
 
+from noisemaker_blender.runtime import pipeline
 from noisemaker_blender.runtime.pipeline import feedback_surface_plan  # noqa: E402
 
 
@@ -124,6 +125,64 @@ class FeedbackSurfacePlanTests(unittest.TestCase):
         self.assertEqual(feedback, set())
         self.assertEqual(persistent, set())
         self.assertEqual(feedback_surface_plan(_Graph([])), (set(), set()))
+
+
+class SimulationTests(unittest.TestCase):
+    def test_grid_wrap_pause_and_jump(self):
+        clock = pipeline.SimulationClock()
+        self.assertEqual(clock.advance(599 / 600)[0], [(599 / 600, 0)])
+        self.assertEqual(clock.advance(599 / 600), ([], 0))
+        steps, delta = clock.advance(1 / 600)
+        self.assertEqual(steps, [(0, 1), (1 / 600, 2)])
+        self.assertAlmostEqual(delta, 2 / 600)
+        self.assertEqual(clock.advance(0.5), ([(0.5, 0)], 0))
+        self.assertEqual(clock.advance(0.5 - 1e-10), ([], 0))
+
+    def test_read_before_write_includes_upstream_dependencies_only(self):
+        graph = _Graph([
+            _pass(outputs={"out": "source"}),
+            _pass(outputs={"out": "unrelated"}),
+            _pass(inputs={"state": "global_state", "src": "source"}, outputs={"out": "cache"}),
+            _pass(inputs={"src": "cache"}, outputs={"out": "global_state"}),
+            _pass(inputs={"src": "global_state"}, outputs={"out": "global_o0"}),
+        ])
+        self.assertEqual(pipeline.simulation_passes(graph, 64, 64, {}), {0, 2, 3})
+        graph.textures["source"] = {"mipmaps": True}
+        with self.assertRaisesRegex(ValueError, "mipmapped"):
+            pipeline.simulation_passes(graph, 64, 64, {})
+
+    def test_viewport_and_partial_writes(self):
+        writer = dict(_pass(outputs={"out": "atlas"}), viewport={"width": 16, "height": 256})
+        graph = _Graph([writer], {"atlas": {"width": 16, "height": 256}})
+        self.assertEqual(pipeline.simulation_passes(graph, 64, 64, {}), set())
+        writer["viewport"]["width"] = 8
+        self.assertEqual(pipeline.simulation_passes(graph, 64, 64, {}), {0})
+        writer["clear"] = True
+        self.assertEqual(pipeline.simulation_passes(graph, 64, 64, {}), set())
+        writer["blend"] = "add"
+        self.assertEqual(pipeline.simulation_passes(graph, 64, 64, {}), {0})
+
+    def test_paused_render_runs_only_draw_and_catchup_replays_each_step(self):
+        from unittest.mock import Mock
+        graph = _Graph([
+            _pass(inputs={"src": "global_state"}, outputs={"out": "global_state"}),
+            _pass(inputs={"src": "global_state"}, outputs={"out": "global_o0"}),
+        ])
+        graph.render_surface = "o0"
+        calls = []
+        backend = Mock(size=64, width=64, height=64, max_texture_size=None)
+        backend.execute.side_effect = lambda p, g, e: calls.append(
+            (p["outputs"]["out"], e["frame"], e["time"], e["deltaTime"]))
+        stepper = pipeline.FrameStepper(backend, graph, time=0, frames=3)
+        stepper.step()
+        stepper.step()
+        stepper.timestep = 1 / 600
+        stepper.step()
+        self.assertEqual(calls, [
+            ("global_state", 0, 0, 1 / 600), ("global_o0", 0, 0, 0),
+            ("global_o0", 1, 0, 0), ("global_state", 1, 1 / 600, 1 / 600),
+            ("global_state", 2, 2 / 600, 1 / 600), ("global_o0", 2, 2 / 600, 2 / 600),
+        ])
 
 
 if __name__ == "__main__":

@@ -38,7 +38,27 @@
     ],
     [
       "VEC3",
-      "cameraPosition"
+      "rotation"
+    ],
+    [
+      "VEC3",
+      "translation"
+    ],
+    [
+      "FLOAT",
+      "zoom"
+    ],
+    [
+      "MAT4",
+      "viewMatrix"
+    ],
+    [
+      "VEC3",
+      "viewPosition"
+    ],
+    [
+      "FLOAT",
+      "viewTanHalfFov"
     ],
     [
       "VEC3",
@@ -105,10 +125,10 @@
     ]
   ],
   "uniformAliases": {},
-  "std140Bytes": 176,
+  "std140Bytes": 272,
   "ubo": true,
   "notes": [
     "MRT (2) — staged",
-    "PUSH_OVER_128 (176B) — UBO path (staged)"
+    "PUSH_OVER_128 (272B) — UBO path (staged)"
   ]
 }
