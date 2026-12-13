@@ -192,6 +192,59 @@ class InputBindingTests(unittest.TestCase):
             self.assertEqual(media["uniforms"]["imageSize"], [3, 2])
             self.assertEqual(media["uniforms"]["inputPremultiplied"], 1)
 
+    def test_element_id_media_and_text_inputs_validate_bind_and_survive_reposition(self):
+        from noisemaker_blender.runtime.inputs import input_kind
+
+        program = api.compile(
+            'search synth, filter\n'
+            'media(_id: "hero").text(_id: "title", text: "Hi").write(o0)\n'
+            'render(o0)'
+        )
+        image_key = "id_hero@synth.media_imageTex"
+        text_key = "id_title@filter.text_textTex"
+        self.assertEqual(input_kind(image_key), "image")
+        self.assertEqual(input_kind(text_key), "text")
+        self.assertEqual(input_kind("id_outer/hero@synth.media_imageTex"), "image")
+        self.assertEqual(input_kind("id_hero@user.custom_media_imageTex"), "image")
+        self.assertIsNone(input_kind("id_sim@synth.cellularAutomata_state"))
+
+        with api.open_session(program, width=16, height=8,
+                              backend_factory=RecordingBackend) as session:
+            self.assertEqual(session.inputs.required, {
+                image_key: "image",
+                text_key: "text",
+            })
+            session.bind_input(image_key, lambda request: InputFrame(
+                object(), 5, 4, "hero-img", alpha_mode="premultiplied"))
+            session.bind_input(text_key, lambda request: InputFrame(
+                object(), 16, 8, "title-txt"))
+            session.evaluate(api.FrameRequest(frame=1))
+            media = next(item for item in session.backend.executed_passes
+                         if item.get("func") == "media")
+            self.assertEqual(media["uniforms"]["imageSize"], [5, 4])
+            self.assertEqual(media["uniforms"]["inputPremultiplied"], 1)
+            self.assertEqual(set(session.backend.external_inputs), {image_key, text_key})
+
+            # Moving the keyed media/text steps to higher step indices keeps the
+            # same binding names and preserves bound host providers on live edit.
+            moved = api.compile(
+                'search synth, filter\n'
+                'noise().write(o1)\n'
+                'media(_id: "hero").text(_id: "title", text: "Hi").write(o0)\n'
+                'render(o0)'
+            )
+            session.recompile(moved)
+            self.assertEqual(session.inputs.required, {
+                image_key: "image",
+                text_key: "text",
+            })
+            session.evaluate(api.FrameRequest(frame=2))
+            moved_media = next(item for item in session.backend.executed_passes
+                               if item.get("func") == "media")
+            self.assertEqual(moved_media["uniforms"]["imageSize"], [5, 4])
+            self.assertEqual(moved_media["uniforms"]["inputPremultiplied"], 1)
+            self.assertEqual(set(session.backend.external_inputs), {image_key, text_key})
+
     def test_shader_regeneration_preserves_host_premultiplied_media_path(self):
         converter = Path(__file__).resolve().parents[1] / "tools/convert-shaders-blender.mjs"
         source = """uniform sampler2D imageTex;

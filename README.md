@@ -178,7 +178,8 @@ A program that uses `media()`, `text()`, `meshLoader()` or `meshRender()` declar
 and `session.inputs.required` maps each declared name to its kind (`image`, `text` or `mesh`). An
 image or text input is named `imageTex_step_<N>` or `textTex_step_<N>`, where N counts every
 call in the program from 0, `write` calls included, and a call passed as an argument counts before
-the call that takes it. A mesh input
+the call that takes it (or `id_<identity>@<op>_imageTex` / `id_<identity>@<op>_textTex` when the
+step carries `_id:`). A mesh input
 is a pair, `global_mesh0_positions_chain_<n>` and `global_mesh0_normals_chain_<n>`, where n is the
 chain's position in the program, counted from 0. Read the exact names from
 `session.inputs.required`, and bind each one before you evaluate:

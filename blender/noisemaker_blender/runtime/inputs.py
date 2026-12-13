@@ -4,7 +4,9 @@ from dataclasses import dataclass
 import re
 
 
-_MEDIA = re.compile(r"^(imageTex|textTex)_step_\d+$")
+_MEDIA = re.compile(
+    r"^(?:(imageTex|textTex)_step_\d+|id_[^@\s]+(?:@[^@\s]+)*@[A-Za-z0-9_./]+_(imageTex|textTex))$"
+)
 _MESH = re.compile(r"^global_mesh\d+_(positions|normals|uvs)(?:_chain_\d+|_id_.+)?$")
 
 
@@ -52,7 +54,8 @@ class InputFrame:
 def input_kind(tex_id):
     match = _MEDIA.fullmatch(tex_id)
     if match:
-        return "image" if match.group(1) == "imageTex" else "text"
+        tex_name = match.group(1) or match.group(2)
+        return "image" if tex_name == "imageTex" else "text"
     if _MESH.fullmatch(tex_id):
         return "mesh"
     return None
