@@ -100,10 +100,6 @@ class ParticleInputTextureTests(unittest.TestCase):
         # Upstream 27a2b58f + 2.x ALIAS_EOL_DATE: fieldTex stays accepted as a
         # deprecated alias for heightTex until 2028-06-01; the validator
         # rewrites it and warns S007.
-        # The alias registry is a runtime-registration path (canvas.js), not
-        # part of the compile() golden contract (the oracle's bootstrap never
-        # registers aliases), so compile() reports the alias as unknown (S001)
-        # exactly like the reference compile() does.
         for effect in ("flow", "dla", "physarum"):
             with self.subTest(effect=effect):
                 aliased = compile(
@@ -112,12 +108,13 @@ class ParticleInputTextureTests(unittest.TestCase):
                     f"noise(seed: 2).pointsEmit().{effect}(fieldTex: read(o1)).write(o0)\n"
                     f"render(o0)"
                 )
-                self.assertTrue(
-                    any(d.get("code") == "S001" and "fieldTex" in d.get("message", "")
-                        for d in aliased["diagnostics"]),
+                self.assertEqual(
+                    [(d.get("code"), d.get("severity")) for d in aliased["diagnostics"]],
+                    [("S007", "warning")],
                     aliased["diagnostics"],
                 )
-                self.assertFalse(any(d.get("code") == "S007" for d in aliased["diagnostics"]))
+                self.assertIn("'fieldTex'", aliased["diagnostics"][0]["message"])
+                self.assertIn("'heightTex'", aliased["diagnostics"][0]["message"])
                 canonical = compile(
                     f"search synth, render, points\n"
                     f"noise(seed: 1).write(o1)\n"
@@ -131,8 +128,18 @@ class ParticleInputTextureTests(unittest.TestCase):
                 aliased_graph = compile_graph(
                     f"search synth, render, points\n"
                     f"noise(seed: 1).write(o1)\n"
+                    f"noise(seed: 2).pointsEmit().{effect}(fieldTex: read(o1)).write(o0)\n"
+                    f"render(o0)"
+                )
+                canonical_graph = compile_graph(
+                    f"search synth, render, points\n"
+                    f"noise(seed: 1).write(o1)\n"
                     f"noise(seed: 2).pointsEmit().{effect}(heightTex: read(o1)).write(o0)\n"
                     f"render(o0)"
+                )
+                self.assertEqual(
+                    {k: v for k, v in aliased_graph.items() if k not in ("id", "source")},
+                    {k: v for k, v in canonical_graph.items() if k not in ("id", "source")},
                 )
                 agents = [p for p in aliased_graph["passes"]
                           if str(p.get("effectKey") or "").endswith("." + effect)

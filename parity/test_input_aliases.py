@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender"))
 
-from noisemaker_blender.compiler import lang_data, migration, ops, registry  # noqa: E402
+from noisemaker_blender.compiler import compile, compile_graph, lang_data, migration, ops, registry  # noqa: E402
 
 
 class InputAliasAndMigrationTests(unittest.TestCase):
@@ -105,7 +105,8 @@ class InputAliasAndMigrationTests(unittest.TestCase):
 
     def test_catalogue_aliases_register_on_the_build_and_edition_paths(self):
         ops.rebuild()
-        self.assertEqual(ops.get_param_aliases("mixer.alphaMask"), {})
+        self.assertEqual(ops.get_param_aliases("mixer.alphaMask"), {"tex": "blendTex"})
+        self.assertEqual(ops.get_param_aliases("filter.lighting"), {"heightMap": "heightTex"})
         self.assertEqual(ops.get_param_aliases("alphaMask"), {})
 
         tables = ops.build_edition_tables(registry.all_effects())
@@ -115,6 +116,48 @@ class InputAliasAndMigrationTests(unittest.TestCase):
             warnings = ops.resolve_param_aliases("mixer.alphaMask", kwargs)
         self.assertEqual(kwargs, {"blendTex": {"kind": "output", "name": "o0"}})
         self.assertEqual(len(warnings), 1)
+
+    def test_old_input_names_compile_as_canonical_on_default_path(self):
+        ops.rebuild()
+        cases = (
+            ("mixer", "alphaMask", "tex", "blendTex", "o0"),
+            ("mixer", "blendMode", "tex", "blendTex", "read(o0)"),
+            ("mixer", "distortion", "tex", "displacementTex", "read(o0)"),
+            ("mixer", "focusBlur", "tex", "depthTex", "read(o0)"),
+            ("filter", "lighting", "heightMap", "heightTex", "read(o0)"),
+        )
+        for ns, func, old_name, new_name, surface_expr in cases:
+            with self.subTest(effect=f"{ns}.{func}", alias=old_name):
+                old_dsl = (
+                    f"search synth, {ns}\n"
+                    f"noise(seed: 1).write(o0)\n"
+                    f"gradient(seed: 1).{func}({old_name}: {surface_expr}).write(o1)\n"
+                    f"render(o1)\n"
+                )
+                canonical_dsl = (
+                    f"search synth, {ns}\n"
+                    f"noise(seed: 1).write(o0)\n"
+                    f"gradient(seed: 1).{func}({new_name}: {surface_expr}).write(o1)\n"
+                    f"render(o1)\n"
+                )
+                compiled = compile(old_dsl)
+                self.assertEqual(
+                    [(d.get("code"), d.get("severity")) for d in compiled["diagnostics"]],
+                    [("S007", "warning")],
+                    compiled["diagnostics"],
+                )
+                self.assertIn(f"'{old_name}'", compiled["diagnostics"][0]["message"])
+                self.assertIn(f"'{new_name}'", compiled["diagnostics"][0]["message"])
+                self.assertIn("2028-06-01", compiled["diagnostics"][0]["message"])
+                old_graph = {
+                    k: v for k, v in compile_graph(old_dsl).items()
+                    if k not in ("id", "source")
+                }
+                canonical_graph = {
+                    k: v for k, v in compile_graph(canonical_dsl).items()
+                    if k not in ("id", "source")
+                }
+                self.assertEqual(old_graph, canonical_graph)
 
 
 if __name__ == "__main__":

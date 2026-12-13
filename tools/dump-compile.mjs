@@ -41,6 +41,7 @@ const EFFECTS_DIR = join(REFERENCE_ROOT, 'shaders', 'effects')
 // ---------------------------------------------------------------------------
 async function bootstrapReference () {
   const mod = await importStableReference(REFERENCE_ROOT, SRC_INDEX)
+  const { registerParamAliases } = await import(new URL('lang/paramAliases.js', pathToFileURL(SRC_INDEX)).href)
   const {
     compile, registerEffect, registerOp, registerStarterOps,
     mergeIntoEnums, stdEnums, sanitizeEnumName
@@ -113,6 +114,7 @@ async function bootstrapReference () {
         }
       })
       if (registerOp) registerOp(`${namespace}.${func}`, { name: func, args })
+      if (instance.paramAliases) registerParamAliases(`${namespace}.${func}`, instance.paramAliases)
 
       const isStarter = !((instance.passes || []).some(p =>
         p.inputs && Object.values(p.inputs).some(v =>

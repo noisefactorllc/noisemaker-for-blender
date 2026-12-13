@@ -97,13 +97,7 @@ def build_edition_tables(definitions: list[dict]) -> dict:
     _merge_choice_tree(enums_tree, _deepcopy_tree(STD_ENUMS))
     param_aliases: dict[str, dict] = {}
     for definition in definitions:
-        _register_effect_into(definition, ops_map, starter_ops, enums_tree)
-        aliases = definition.get("paramAliases")
-        if isinstance(aliases, dict) and aliases:
-            func = definition.get("func")
-            namespace = definition.get("namespace")
-            if func and namespace:
-                param_aliases["%s.%s" % (namespace, func)] = dict(aliases)
+        _register_effect_into(definition, ops_map, starter_ops, enums_tree, param_aliases)
     return {
         "ops": ops_map,
         "starter_ops": starter_ops,
@@ -220,6 +214,7 @@ def _register_effect_into(
     ops_map: dict[str, dict],
     starter_ops: set[str],
     enums_tree: dict[str, dict],
+    param_aliases: dict[str, dict] | None = None,
 ) -> None:
     """Port of ``registerEffectWithRuntime`` + ``registerStarterOpForEffect`` into target tables."""
     namespace = definition.get("namespace")
@@ -275,10 +270,16 @@ def _register_effect_into(
         if namespace != "user":
             starter_ops.add(func)
 
+    # --- parameter aliases ----------------------------------------------------
+    if param_aliases is not None:
+        aliases = definition.get("paramAliases")
+        if isinstance(aliases, dict) and aliases:
+            param_aliases[op_key] = dict(aliases)
+
 
 def _register_effect(definition: dict) -> None:
     """Port of ``registerEffectWithRuntime`` + ``registerStarterOpForEffect``."""
-    _register_effect_into(definition, _OPS, _STARTER_OPS, _ENUMS)
+    _register_effect_into(definition, _OPS, _STARTER_OPS, _ENUMS, _PARAM_ALIASES)
 
 
 def _build(force: bool = False) -> None:
