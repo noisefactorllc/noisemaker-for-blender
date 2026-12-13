@@ -33,6 +33,15 @@ def _number(value, operator):
     return float(value)
 
 
+def _js_truthy(value):
+    """JavaScript truthiness, for the operand-returning && and ||."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value == value and value != 0
+    return bool(value)
+
+
 def _truthy(value, operator):
     """A boolean operand; non-boolean operands are rejected, not coerced."""
     if isinstance(value, bool):
@@ -141,14 +150,14 @@ class _Parser:
         value = self.logical_and()
         while self.accept("||"):
             right = self.logical_and()
-            value = _truthy(value, "||") or _truthy(right, "||")
+            value = value if _js_truthy(value) else right
         return value
 
     def logical_and(self):
         value = self.equality()
         while self.accept("&&"):
             right = self.equality()
-            value = _truthy(value, "&&") and _truthy(right, "&&")
+            value = right if _js_truthy(value) else value
         return value
 
     def equality(self):

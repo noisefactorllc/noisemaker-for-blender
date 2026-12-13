@@ -187,7 +187,10 @@ class FuncExpressionTests(unittest.TestCase):
     def test_numeric_comparisons_return_booleans(self):
         self.assertIs(evaluate("frame > 2", {"frame": 3}), True)
         # Truthiness of a numeric operand is JavaScript truthiness.
-        self.assertIs(evaluate("frame && 1", {"frame": 3}), True)
+        self.assertEqual(evaluate("frame && 1", {"frame": 3}), 1)
+        self.assertEqual(evaluate("() => 0 || 5", {}), 5)
+        self.assertEqual(evaluate("() => 2 && 5", {}), 5)
+        self.assertEqual(evaluate("() => frame && 0", {"frame": 3}), 0)
         self.assertIs(evaluate("frame === 3", {"frame": 3.0}), True)
         self.assertIs(evaluate("frame !== 3", {"frame": 4}), True)
 
