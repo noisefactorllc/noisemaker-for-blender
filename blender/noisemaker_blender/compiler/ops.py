@@ -95,13 +95,20 @@ def build_edition_tables(definitions: list[dict]) -> dict:
     starter_ops: set[str] = set()
     enums_tree: dict[str, dict] = {}
     _merge_choice_tree(enums_tree, _deepcopy_tree(STD_ENUMS))
+    param_aliases: dict[str, dict] = {}
     for definition in definitions:
         _register_effect_into(definition, ops_map, starter_ops, enums_tree)
+        aliases = definition.get("paramAliases")
+        if isinstance(aliases, dict) and aliases:
+            func = definition.get("func")
+            namespace = definition.get("namespace")
+            if func and namespace:
+                param_aliases["%s.%s" % (namespace, func)] = dict(aliases)
     return {
         "ops": ops_map,
         "starter_ops": starter_ops,
         "enums": enums_tree,
-        "param_aliases": {},
+        "param_aliases": param_aliases,
         "effect_aliases": {},
     }
 

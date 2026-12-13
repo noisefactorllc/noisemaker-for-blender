@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender"))
 
-from noisemaker_blender.compiler import lang_data, migration, ops  # noqa: E402
+from noisemaker_blender.compiler import lang_data, migration, ops, registry  # noqa: E402
 
 
 class InputAliasAndMigrationTests(unittest.TestCase):
@@ -102,6 +102,19 @@ class InputAliasAndMigrationTests(unittest.TestCase):
         warnings2 = ops.resolve_param_aliases("filter.lighting", both)
         self.assertEqual(both, {"heightTex": "read(o2)"})
         self.assertEqual(len(warnings2), 1)
+
+    def test_catalogue_aliases_register_on_the_build_and_edition_paths(self):
+        ops.rebuild()
+        self.assertEqual(ops.get_param_aliases("mixer.alphaMask"), {})
+        self.assertEqual(ops.get_param_aliases("alphaMask"), {})
+
+        tables = ops.build_edition_tables(registry.all_effects())
+        self.assertEqual(tables["param_aliases"]["mixer.alphaMask"], {"tex": "blendTex"})
+        with ops.with_edition_tables(tables):
+            kwargs = {"tex": {"kind": "output", "name": "o0"}}
+            warnings = ops.resolve_param_aliases("mixer.alphaMask", kwargs)
+        self.assertEqual(kwargs, {"blendTex": {"kind": "output", "name": "o0"}})
+        self.assertEqual(len(warnings), 1)
 
 
 if __name__ == "__main__":
