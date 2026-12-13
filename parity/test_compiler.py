@@ -1902,13 +1902,15 @@ class NonFiniteNumericTests(unittest.TestCase):
         arr_let = compile("search synth\nlet a = [1 / 0, -0]\nnoise(scaleX: a).write(o0)\nrender(o0)")
         arr = self._step_arg(arr_let, "synth.noise", "scaleX")
         self.assertEqual(arr, [None, 0])
-        self.assertGreater(math.copysign(1.0, arr[1]), 0)
+        # An eager copy keeps the negative zero its source held.
+        self.assertLess(math.copysign(1.0, arr[1]), 0)
         self.assertEqual(arr_let["diagnostics"], [])
 
         vec_let = compile("search synth\nlet v = vec2(1 / 0, -0)\nmedia(imageSize: v).write(o0)\nrender(o0)")
         vec = self._step_arg(vec_let, "synth.media", "imageSize")
         self.assertEqual(vec, [None, 0])
-        self.assertGreater(math.copysign(1.0, vec[1]), 0)
+        # The vector's copied component likewise keeps the signed zero.
+        self.assertLess(math.copysign(1.0, vec[1]), 0)
         self.assertEqual(vec_let["diagnostics"], [])
 
         # Control: let-bound non-finite on boolean (null !== 0 -> True) and color (S002 [Number])
@@ -1919,6 +1921,14 @@ class NonFiniteNumericTests(unittest.TestCase):
         color_let = compile("search synth\nlet x = 1 / 0\nsolid(color: x).write(o0)\nrender(o0)")
         self.assertEqual(color_let["diagnostics"][0]["code"], "S002")
         self.assertEqual(color_let["diagnostics"][0]["identifier"], "[Number]")
+
+    def test_let_bound_negative_zero_keeps_its_sign(self):
+        """The eager copy preserves a negative zero the source AST held."""
+        result = compile("search synth\nlet z = -0\nnoise(hueRange: z).write(o0)\nrender(o0)")
+        val = self._step_arg(result, "synth.noise", "hueRange")
+        self.assertEqual(val["_varRef"], "z")
+        self.assertLess(math.copysign(1.0, val["value"]), 0)
+        self.assertEqual(result["diagnostics"], [])
 
     def test_let_non_finite_define_promotion_rejects_int_with_s016(self):
         from noisemaker_blender.compiler import CompilationError, compile_graph

@@ -139,6 +139,43 @@ if [[ -n "${NM_CHANGED_FILES:-}" && -n "${NM_CHANGED_FILES//[[:space:]]/}" ]]; t
   fi
 fi
 
+# --- sharding (NM_SHARD_COUNT / NM_SHARD_INDEX) --------------------------------
+# The supervisor runs one invocation per shard when .nm-test-shards names a
+# count, so that the whole selection runs in bounded time. Unset both variables
+# and the entrypoint runs the whole selection as before. Modules, gates and the
+# PNG harness are partitioned by position, so every shard covers a disjoint
+# slice and their union is the full selection.
+shard_count=0
+shard_index=0
+if [[ -n "${NM_SHARD_COUNT:-}" || -n "${NM_SHARD_INDEX:-}" ]]; then
+  [[ "${NM_SHARD_COUNT:-}" =~ ^[0-9]+$ ]] || fail "NM_SHARD_COUNT must be a number"
+  [[ "${NM_SHARD_INDEX:-}" =~ ^[0-9]+$ ]] || fail "NM_SHARD_INDEX must be a number"
+  shard_count="$NM_SHARD_COUNT"
+  shard_index="$NM_SHARD_INDEX"
+  (( shard_count >= 2 && shard_count <= 8 )) \
+    || fail "NM_SHARD_COUNT must be between 2 and 8 (got $shard_count)"
+  (( shard_index >= 0 && shard_index < shard_count )) \
+    || fail "NM_SHARD_INDEX must be below NM_SHARD_COUNT (got $shard_index of $shard_count)"
+  printf 'shard:  %d of %d\n' "$shard_index" "$shard_count"
+fi
+sharded=0
+if (( shard_count > 1 )); then sharded=1; fi
+# The compiler gates cost more than a test slice in the supervisor's runtime,
+# so the trailing shards take gates and the leading shards take tests.
+test_shards="$shard_count"
+if (( sharded )); then
+  # Trailing shards take gate slices and each regenerate only the golden kinds
+  # those gates read; the leading shards take test slices.
+  gate_shards=3
+  if (( shard_count - gate_shards < 1 )); then gate_shards=$(( shard_count - 1 )); fi
+  test_shards=$(( shard_count - gate_shards ))
+fi
+if (( sharded )) && [[ -f .nm-test-shards ]]; then
+  declared="$(tr -d '[:space:]' < .nm-test-shards)"
+  [[ "$declared" == "$shard_count" ]] \
+    || fail ".nm-test-shards declares $declared shards, but NM_SHARD_COUNT is $shard_count"
+fi
+
 # --- 1. unittest suites --------------------------------------------------------
 # Every suite runs even after an earlier one fails; the exit status reflects all.
 failed=()
@@ -159,14 +196,22 @@ fi
 
 step "parity/test_*.py (unittest)"
 if (( run_all )); then
-if ! "$vpy" - "$repo/parity" "$work/unit.summary" <<'PY'
+if ! NM_TEST_SHARDS="$test_shards" "$vpy" - "$repo/parity" "$work/unit.summary" <<'PY'
 import collections
+import os
 import pathlib
 import sys
 import unittest
 
 start = pathlib.Path(sys.argv[1])
-suite = unittest.defaultTestLoader.discover(str(start), pattern="test_*.py")
+loader = unittest.defaultTestLoader
+count = int(os.environ.get("NM_TEST_SHARDS") or 0)
+index = int(os.environ.get("NM_SHARD_INDEX") or 0)
+expected = sorted(p.stem for p in start.glob("test_*.py"))
+full = None
+if count > 1:
+    # A shard imports only its own suites, so it needs the suite path itself.
+    sys.path.insert(0, str(start))
 
 
 def flatten(s):
@@ -177,14 +222,24 @@ def flatten(s):
             yield t
 
 
+if count > 1:
+    # One suite slice per test shard; their union is every suite of the
+    # selection. Slicing by suite keeps each shard from importing the whole
+    # selection, which is the bulk of a shard's fixed cost.
+    stems = [m for i, m in enumerate(expected) if i % count == index and index < count]
+    suite = unittest.TestSuite(loader.loadTestsFromNames(stems)) if stems else unittest.TestSuite()
+else:
+    suite = full = loader.discover(str(start), pattern="test_*.py")
+
+
 def ids(items):
     """Distinct test ids; a failing subtest counts against its parent test."""
     return {getattr(t, "test_case", t).id() for t in items}
 
 
 per_module = collections.Counter(type(t).__module__ for t in flatten(suite))
-expected = sorted(p.stem for p in start.glob("test_*.py"))
-empty = [m for m in expected if per_module.get(m, 0) == 0]
+empty = [] if count > 1 else [m for m in expected if per_module.get(m, 0) == 0]
+needs_tests = count <= 1 or index < count
 
 result = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(suite)
 
@@ -205,7 +260,7 @@ print(line)
 pathlib.Path(sys.argv[2]).write_text(line + "\n")
 if empty:
     print("suites that loaded no tests: %s" % ", ".join(empty))
-if result.testsRun == 0 or not_passed or empty or not result.wasSuccessful():
+if (needs_tests and result.testsRun == 0) or not_passed or empty or not result.wasSuccessful():
     sys.exit(1)
 PY
 then
@@ -214,7 +269,18 @@ fi
 summary+=("$(cat "$work/unit.summary" 2>/dev/null || echo 'unit: no result')")
 else
   if (( ${#unit_selection[@]} )); then
-    if ! "$vpy" - "$repo" "$work/unit.summary" "${unit_selection[@]}" <<'PY'
+    selected=("${unit_selection[@]}")
+    if (( sharded )); then
+      # One slice of the selected suites per shard; their union is the selection.
+      slice=()
+      for i in "${!selected[@]}"; do
+        if (( i % shard_count == shard_index )); then slice+=("${selected[$i]}"); fi
+      done
+      selected=()
+      if (( ${#slice[@]} )); then selected=("${slice[@]}"); fi
+    fi
+    if (( ${#selected[@]} )); then
+    if ! "$vpy" - "$repo" "$work/unit.summary" "${selected[@]}" <<'PY'
 import pathlib
 import sys
 import unittest
@@ -245,7 +311,10 @@ if result.testsRun == 0 or not_passed or not result.wasSuccessful():
     sys.exit(1)
 PY
     then
-      failed+=("${unit_selection[*]}")
+      failed+=("${selected[*]}")
+    fi
+    else
+      summary+=("unit-selected: no suite in this shard of the selection")
     fi
     summary+=("$(cat "$work/unit.summary" 2>/dev/null || echo 'unit: no result')")
   else
@@ -254,7 +323,8 @@ PY
 fi
 
 # --- 2. stdlib PNG decoder ---------------------------------------------------
-if (( run_all || run_pngread )); then
+# One shard runs the harness; the calls are independent, so a single run covers it.
+if (( run_all || run_pngread )) && (( ! sharded || shard_index == 0 )); then
 step "blender/harness/test_pngread.py"
 status=0
 out="$("$vpy" blender/harness/test_pngread.py 2>&1)" || status=$?
@@ -266,7 +336,34 @@ summary+=("test_pngread: $(grep -c '^  OK ' <<<"$out" || true) OK, $(grep -c '^ 
 fi
 
 # --- 3. DSL compiler parity gates --------------------------------------------
-if (( run_all )) || (( ${#gate_selection[@]} > 0 )); then
+gate_list=(lex parse compile expanded graph)
+if (( ! run_all )); then gate_list=("${gate_selection[@]}"); fi
+if (( sharded )); then
+  # Trailing shards each regenerate the goldens and run their gate slice:
+  # lex+parse, compile, expanded+graph. The leading shards take test slices.
+  if (( shard_index >= test_shards )); then
+    gi=$(( shard_index - test_shards ))
+    case "$gi" in
+      0) want=(lex parse) ;;
+      1) want=(compile) ;;
+      *) want=(expanded graph) ;;
+    esac
+    selected=("${gate_list[@]}")
+    gate_list=()
+    for g in "${want[@]}"; do
+      for s in "${selected[@]}"; do
+        if [[ "$s" == "$g" ]]; then gate_list+=("$s"); fi
+      done
+    done
+    if (( ${#selected[@]} )) && (( ${#gate_list[@]} == 0 )); then
+      echo "gate shard $shard_index selected no gate" >&2
+      exit 1
+    fi
+  else
+    gate_list=()
+  fi
+fi
+if (( ${#gate_list[@]} )); then
 step "parity/compiler/check_*.py against the reference compiler"
 # The goldens are written into a scratch copy so the checkout's parity/out/
 # is left alone.
@@ -275,10 +372,19 @@ mkdir -p "$gates/blender" "$gates/parity"
 cp -R blender/noisemaker_blender "$gates/blender/"
 cp -R tools "$gates/"
 cp -R parity/compiler parity/corpus parity/regen-compiler-goldens.sh "$gates/parity/"
-NM_REFERENCE_ROOT="$ref" bash "$gates/parity/regen-compiler-goldens.sh"
+# Regenerate only the golden kinds the selected gates read.
+regen_kinds=""
+for gate in "${gate_list[@]}"; do
+  case "$gate" in
+    lex) regen_kinds+=" tokens" ;;
+    parse) regen_kinds+=" ast" ;;
+    compile) regen_kinds+=" compile" ;;
+    expanded) regen_kinds+=" expanded" ;;
+    graph) regen_kinds+=" graph" ;;
+  esac
+done
+NM_REGEN_KINDS="$regen_kinds" NM_REFERENCE_ROOT="$ref" bash "$gates/parity/regen-compiler-goldens.sh"
 
-gate_list=(lex parse compile expanded graph)
-(( run_all )) || gate_list=("${gate_selection[@]}")
 for gate in "${gate_list[@]}"; do
   status=0
   out="$("$vpy" "$gates/parity/compiler/check_$gate.py" 2>&1)" || status=$?

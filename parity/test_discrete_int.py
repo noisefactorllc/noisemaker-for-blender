@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import struct
 import sys
@@ -13,6 +14,12 @@ if _BLENDER_DIR not in sys.path:
     sys.path.insert(0, _BLENDER_DIR)
 
 from noisemaker_blender.backend import std140
+from noisemaker_blender.runtime.func_expr import FuncExpressionError, evaluate
+from noisemaker_blender.runtime.pipeline import (
+    _resolve_pass_uniforms,
+    default_engine,
+    resolve_uniform_value,
+)
 from noisemaker_blender.compiler.compile import compile as compile_dsl
 from noisemaker_blender.compiler.discrete_int import (
     DISCRETE_INT_LIMIT,
@@ -53,6 +60,18 @@ class DiscreteIntTests(unittest.TestCase):
         self.assertEqual(coerce_discrete_int(16777216, -100, 100), (False, None, False))
         self.assertEqual(coerce_discrete_int(-16777216, -100, 100), (False, None, False))
 
+        # An evaluated frame value is checked after clamping, because only the
+        # clamped result is uploaded.
+        self.assertEqual(
+            coerce_discrete_int(-DISCRETE_INT_LIMIT, -10, None, True), (True, -10, True)
+        )
+        self.assertEqual(
+            coerce_discrete_int(DISCRETE_INT_LIMIT, None, None, True), (False, None, False)
+        )
+        self.assertEqual(
+            coerce_discrete_int(float("inf"), None, 10, True), (False, None, False)
+        )
+
     def test_validator_rounds_int_and_emits_s016_on_overflow(self):
         res_round = compile_dsl("search synth\nnoise(seed: 2.5, octaves: 3).write(o0)\nrender(o0)\n")
         self.assertEqual(res_round["diagnostics"], [])
@@ -82,6 +101,127 @@ class DiscreteIntTests(unittest.TestCase):
             std140.pack([("INT", "a")], {"a": 16777216})
         with self.assertRaises(ValueError):
             std140.pack([("INT", "a")], {"a": -16777216})
+
+
+class StoredIntFrameFunctionTests(unittest.TestCase):
+    """A stored int Func or seed binding resolves each frame (reference 50d8877f)."""
+
+    spec = {"type": "int", "min": 1, "max": 10}
+
+    def test_frame_binding_resolves_with_a_clamp_after_evaluation(self):
+        binding = {"fn": {"_state": "frame"}, "min": 1, "max": 10}
+        self.assertEqual(
+            resolve_uniform_value(binding, 0, self.spec, frame_state={"frame": 3}), 3
+        )
+        # The evaluated value is clamped before the exact-range check.
+        self.assertEqual(
+            resolve_uniform_value(
+                binding, 0, self.spec, frame_state={"frame": DISCRETE_INT_LIMIT}
+            ),
+            10,
+        )
+        self.assertEqual(binding, {"fn": {"_state": "frame"}, "min": 1, "max": 10})
+
+    def test_authored_function_resolves_against_the_frame_state(self):
+        cases = [
+            ("() => frame + 0.5", {"frame": 3}, 4),
+            ("seed", {"seed": 5}, 5),
+            ("() => seed + 1", {"seed": 5}, 6),
+        ]
+        for source, state, expected in cases:
+            binding = {"fn": {"_func_src": source}, "min": 1, "max": 10}
+            self.assertEqual(
+                resolve_uniform_value(binding, 0, self.spec, frame_state=state),
+                expected,
+                source,
+            )
+
+    def test_legacy_edition_keeps_the_stored_binding(self):
+        binding = {"fn": {"_state": "frame"}, "min": 1, "max": 10}
+        self.assertIs(
+            resolve_uniform_value(binding, 0, self.spec, legacy=True,
+                                  frame_state={"frame": 3}),
+            binding,
+        )
+
+    def test_a_non_int_spec_keeps_the_stored_binding(self):
+        wrapper = {"fn": {"_func_src": "zoom * 8"}, "min": 1, "max": 64}
+        self.assertIs(
+            resolve_uniform_value(wrapper, 0, {"type": "unit"}, frame_state={"zoom": 4}),
+            wrapper,
+        )
+
+    def test_an_allocation_size_uniform_keeps_the_authored_value(self):
+        wrapper = {"fn": {"_func_src": "128"}, "min": 1, "max": 4096}
+        for extra in ({"inheritsStateSize": True},
+                      {"scopedParams": {"stateSize": 128}}):
+            render_pass = {
+                "uniforms": {"stateSize": wrapper},
+                "uniformSpecs": {"stateSize": {"type": "int", "min": 1, "max": 4096}},
+            }
+            render_pass.update(extra)
+            effective = _resolve_pass_uniforms(
+                render_pass, 0, {}, frame_state={"frame": 3}
+            )
+            self.assertIs(effective["uniforms"]["stateSize"], wrapper, extra)
+
+
+class FuncExpressionTests(unittest.TestCase):
+    """The stored-expression evaluator follows JavaScript numeric semantics."""
+
+    def test_arithmetic_matches_javascript_numbers(self):
+        self.assertEqual(evaluate("7 % 3", {}), 1.0)
+        self.assertEqual(evaluate("-7 % 3", {}), -1.0)
+        self.assertEqual(evaluate("7 / 2", {}), 3.5)
+        self.assertTrue(math.isnan(evaluate("(-8) ** 0.5", {})))
+        self.assertTrue(math.isnan(evaluate("() => 0 / 0", {})))
+        self.assertEqual(evaluate("() => -1 / 0", {}), -math.inf)
+
+    def test_comparisons_reject_non_numeric_operands(self):
+        # Boolean operands are rejected by the numeric operators, and a string
+        # literal is not part of the accepted grammar.
+        for source in ("frame == true", "frame + true", "1 < 'a'"):
+            with self.assertRaises(FuncExpressionError, msg=source):
+                evaluate(source, {"frame": 3})
+
+    def test_numeric_comparisons_return_booleans(self):
+        self.assertIs(evaluate("frame > 2", {"frame": 3}), True)
+        # Truthiness of a numeric operand is JavaScript truthiness.
+        self.assertIs(evaluate("frame && 1", {"frame": 3}), True)
+        self.assertIs(evaluate("frame === 3", {"frame": 3.0}), True)
+        self.assertIs(evaluate("frame !== 3", {"frame": 4}), True)
+
+    def test_an_unknown_identifier_is_rejected(self):
+        with self.assertRaises(FuncExpressionError):
+            evaluate("zoom * 8", {"frame": 3})
+
+
+class ProgramSeedPlumbingTests(unittest.TestCase):
+    """The compiled program seed reaches the frame state the pipeline resolves against."""
+
+    def test_the_frame_engine_carries_the_program_seed(self):
+        engine = default_engine(256, 0.0, 3, seed=5)
+        self.assertEqual(engine["seed"], 5)
+        self.assertEqual(engine["callSeed"], 5)
+        binding = {"fn": {"_state": "seed"}, "min": 1, "max": 10}
+        spec = {"type": "int", "min": 1, "max": 10}
+        self.assertEqual(resolve_uniform_value(binding, 0, spec, frame_state=engine), 5)
+        authored = {"fn": {"_func_src": "() => seed + 1"}, "min": 1, "max": 10}
+        self.assertEqual(resolve_uniform_value(authored, 0, spec, frame_state=engine), 6)
+
+    def test_the_compiled_seed_reaches_the_program(self):
+        import noisemaker_blender.api as api
+        program = api.compile("search synth, filter\nseed 5\nsolid().seamless(repeat: seed).write(o0)\nrender(o0)\n")
+        self.assertEqual(program.seed, 5)
+
+
+    def test_compile_graph_yields_the_seed_for_the_bake_path(self):
+        from noisemaker_blender.compiler import compile_graph
+        source = ("search synth, filter\nseed 5\n"
+                  "solid().seamless(repeat: seed).write(o0)\nrender(o0)\n")
+        graph, seed = compile_graph(source, with_seed=True)
+        self.assertEqual(seed, 5)
+        self.assertEqual(graph, compile_graph(source))
 
 
 if __name__ == "__main__":

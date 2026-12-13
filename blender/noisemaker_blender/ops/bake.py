@@ -119,6 +119,7 @@ class _BakeJob:
 
     def __init__(self, op, context):
         self.error = None
+        self.seed = 0
         st = getattr(context.scene, "noisemaker", None)
         self.settings = st
 
@@ -135,7 +136,7 @@ class _BakeJob:
         self.requested_name = op.image_name or (st.image_name if st else "") or "Noisemaker"
 
         try:
-            compiled_graph = compile_graph(src)
+            compiled_graph, self.seed = compile_graph(src, with_seed=True)
             graph = graph_loader.Graph(compiled_graph)
         except (CompilationError, ExpansionError) as e:
             self.error = "DSL compile failed: %s" % e
@@ -150,7 +151,7 @@ class _BakeJob:
             self.backend = GpuBackend(graph.shader_effects(_SHADERS_ROOT), self.size)
             self.stepper = pipeline.FrameStepper(
                 self.backend, graph, time=self.time, frames=self.frames,
-                timestep=self.timestep)
+                timestep=self.timestep, seed=self.seed)
         except Exception as e:
             self.error = "Render failed: %s" % e
 

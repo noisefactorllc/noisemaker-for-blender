@@ -205,7 +205,7 @@ def _or(value, default):
     return value if value else default
 
 
-def compile_graph(source, options=None):
+def compile_graph(source, options=None, *, with_seed=False):
     """Compile DSL ``source`` into the NORMALIZED render graph dict.
 
     Equivalent to ``normalizeGraph(compileGraph(source))`` -- i.e. the exact
@@ -238,7 +238,10 @@ def compile_graph(source, options=None):
     if options is None:
         options = {}
 
+    compiled_seed = {"value": 0}
+
     def _assemble(compilation_result):
+        compiled_seed["value"] = compilation_result.get("seed") or 0
         diagnostics = compilation_result.get("diagnostics") or []
         if diagnostics:
             errors = [d for d in diagnostics if d.get("severity") == "error"]
@@ -296,10 +299,11 @@ def compile_graph(source, options=None):
             "shadersRoot": edition["shadersRoot"],
             "effectsDir": edition["effectsDir"],
         }
-        return normalized
+        return (normalized, compiled_seed["value"]) if with_seed else normalized
 
     compilation_result = validate(ast)
-    return _assemble(compilation_result)
+    normalized = _assemble(compilation_result)
+    return (normalized, compiled_seed["value"]) if with_seed else normalized
 
 
 # ---------------------------------------------------------------------------

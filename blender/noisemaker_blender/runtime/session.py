@@ -34,12 +34,13 @@ class Program:
 
     source: str
     _serialized_graph: str
+    seed: int = 0
 
     @classmethod
-    def from_graph(cls, source, graph):
+    def from_graph(cls, source, graph, seed=0):
         if not isinstance(source, str):
             raise TypeError("program source must be a string")
-        return cls(source, json.dumps(graph, sort_keys=True, separators=(",", ":")))
+        return cls(source, json.dumps(graph, sort_keys=True, separators=(",", ":")), int(seed or 0))
 
     def graph(self):
         return Graph(json.loads(self._serialized_graph))
@@ -434,7 +435,8 @@ class RenderSession:
     def _render_at(self, time, frame, delta_time=0.0, external_state=None,
                    parameter_overrides=None):
         engine = pipeline.default_engine(self.width, time, frame, delta_time,
-                                         width=self.width, height=self.height, external_state=external_state)
+                                         width=self.width, height=self.height, external_state=external_state,
+                                         seed=getattr(self.program, "seed", 0))
         lookup = dict(engine)
         lookup.update(pipeline.collect_default_uniforms(self.graph))
         self._gpu_mutated = True
@@ -443,7 +445,8 @@ class RenderSession:
             if pipeline.should_skip(render_pass, lookup):
                 continue
             effective = pipeline._resolve_pass_uniforms(
-                render_pass, time, external_state or {}, legacy=bool(self.graph.data.get("legacyEdition")))
+                render_pass, time, external_state or {},
+                legacy=bool(self.graph.data.get("legacyEdition")), frame_state=engine)
             overrides = (parameter_overrides or {}).get(id(render_pass))
             if overrides:
                 effective = dict(effective)

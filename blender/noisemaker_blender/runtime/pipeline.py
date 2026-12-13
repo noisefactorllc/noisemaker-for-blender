@@ -523,7 +523,38 @@ def _evaluate_automation(
     return _scale_automation_value(value, value_range)
 
 
-def resolve_uniform_value(value, time, param_spec=None, external_state=None, *, legacy=False):
+_NOT_A_FRAME_FUNCTION = object()
+
+
+def _frame_function_value(value, frame_state):
+    """A stored int Func/seed binding's value at this frame, or a sentinel.
+
+    The reference validator stores an int argument as ``{fn, min, max}`` and the
+    reference pipeline evaluates it each frame against the global uniforms
+    (``isRuntimeIntegerFunction`` / ``value.fn(globalUniforms)``).
+    """
+    if not isinstance(value, dict):
+        return _NOT_A_FRAME_FUNCTION
+    fn = value.get("fn")
+    if not isinstance(fn, dict):
+        return _NOT_A_FRAME_FUNCTION
+    state = frame_state or {}
+    if "_state" in fn:
+        name = fn["_state"]
+        if name in state:
+            return state[name]
+        if name == "seed" and "callSeed" in state:
+            return state["callSeed"]
+        from .func_expr import FuncExpressionError
+        raise FuncExpressionError("frame state does not hold %r" % name)
+    if "_func_src" in fn:
+        from .func_expr import evaluate
+        return evaluate(fn["_func_src"], state)
+    return _NOT_A_FRAME_FUNCTION
+
+
+def resolve_uniform_value(value, time, param_spec=None, external_state=None, *, legacy=False,
+                          resolve_frame_function=True, frame_state=None):
     """Resolve scalar bindings and independent vector components at normalized time."""
     spec = param_spec or {}
     if isinstance(value, (tuple, list)) and any(_automation_type(v) for v in value):
@@ -538,6 +569,16 @@ def resolve_uniform_value(value, time, param_spec=None, external_state=None, *, 
                     bounds[key] = bound
                 result[index] = _evaluate_automation(component, time, bounds, external_state or {})
         return result
+    if resolve_frame_function and not legacy and spec.get("type") == "int":
+        frame_value = _frame_function_value(value, frame_state)
+        if frame_value is not _NOT_A_FRAME_FUNCTION:
+            from ..compiler.discrete_int import coerce_discrete_int
+            ok, integer, _ = coerce_discrete_int(
+                frame_value, spec.get("min"), spec.get("max"), validate_clamped_result=True
+            )
+            if not ok:
+                raise ValueError("invalid discrete integer frame value: %s" % (frame_value,))
+            return integer
     if not _automation_type(value):
         return value
     resolved = _evaluate_automation(value, time, param_spec, external_state or {})
@@ -552,13 +593,34 @@ def resolve_uniform_value(value, time, param_spec=None, external_state=None, *, 
     return integer
 
 
-def _resolve_pass_uniforms(render_pass, time, external_state, *, legacy=False):
+def _texture_size_binding(render_pass, name):
+    """True when a uniform sets an allocation size, not a rendered value.
+
+    The reference leaves these at their authored value: texture sizing uses the
+    scoped default at allocation, and an inheriting pass must keep the size the
+    texture actually has.
+    """
+    scoped = render_pass.get("scopedParams")
+    if isinstance(scoped, dict) and name in scoped:
+        return True
+    if name == "stateSize" and render_pass.get("inheritsStateSize"):
+        return True
+    if name == "volumeSize" and render_pass.get("inheritsVolumeSize"):
+        return True
+    return False
+
+
+def _resolve_pass_uniforms(render_pass, time, external_state, *, legacy=False, frame_state=None):
     uniforms = render_pass.get("uniforms")
     if not uniforms:
         return render_pass
     specs = render_pass.get("uniformSpecs") or {}
     resolved = {
-        name: resolve_uniform_value(value, time, specs.get(name), external_state, legacy=legacy)
+        name: resolve_uniform_value(
+            value, time, specs.get(name), external_state, legacy=legacy,
+            resolve_frame_function=not _texture_size_binding(render_pass, name),
+            frame_state=frame_state,
+        )
         for name, value in uniforms.items()
     }
     if not legacy and render_pass.get("func") in ("renderLandscape3d", "pointsRender", "pointsBillboardRender"):
@@ -574,7 +636,8 @@ def _resolve_pass_uniforms(render_pass, time, external_state, *, legacy=False):
     return effective
 
 
-def default_engine(size, time, frame, delta_time=0.0, *, width=None, height=None, external_state=None):
+def default_engine(size, time, frame, delta_time=0.0, *, width=None, height=None, external_state=None,
+                   seed=0):
     width = size if width is None else width
     height = size if height is None else height
     near, far = 0.1, 1000.0
@@ -609,7 +672,10 @@ def default_engine(size, time, frame, delta_time=0.0, *, width=None, height=None
         "aspectInv": 1.0 / (float(width) / float(height)),
         "invFullResolution": [1.0 / float(width), 1.0 / float(height)],
         "renderScale": 1.0,
-        "seed": 0,
+        # A stored int `seed` binding resolves against the program seed, as the
+        # reference binds callSeed into the global uniforms.
+        "seed": int(seed),
+        "callSeed": int(seed),
     }
     audio = _member(external_state, "audio")
     if audio is not None:
@@ -1283,7 +1349,7 @@ class FrameStepper:
     """
 
     def __init__(self, backend, graph, time=0.25, frames=1, timestep=0.0, samples=None,
-                 sink_manager=None, external_state=None):
+                 sink_manager=None, external_state=None, seed=0):
         max_texture_size = getattr(backend, "max_texture_size", None)
         if callable(max_texture_size):
             _clamp_graph_volume_sizes(graph, max_texture_size())
@@ -1295,6 +1361,7 @@ class FrameStepper:
         self.samples = samples
         self.sink_manager = sink_manager
         self.external_state = external_state
+        self.seed = seed                    # program seed for stored int bindings
         self.sampled = {}
         self.frame = -1                     # last completed frame index
         self.prev_tt = None
@@ -1327,7 +1394,8 @@ class FrameStepper:
         if self.sim_clock and callable(getattr(backend, "begin_phase", None)):
             backend.begin_phase(simulation)
         engine = default_engine(backend.size, tt, f, dt,
-                                width=self.width, height=self.height, external_state=external_state)
+                                width=self.width, height=self.height, external_state=external_state,
+                                seed=self.seed)
         lookup = dict(engine)
         lookup.update(defaults)
         for i, p in enumerate(self.graph.passes):
@@ -1336,7 +1404,7 @@ class FrameStepper:
             if should_skip(p, lookup):
                 continue
             effective_pass = _resolve_pass_uniforms(
-                p, tt, external_state or {}, legacy=bool(getattr(self.graph, "data", {}).get("legacyEdition")))
+                p, tt, external_state or {}, legacy=bool(getattr(self.graph, "data", {}).get("legacyEdition")), frame_state=engine)
             resolve_pass_viewport(effective_pass, self.width, self.height, cache_holder=p)
             effective_lookup = dict(engine)
             effective_lookup.update(effective_pass.get("uniforms") or {})

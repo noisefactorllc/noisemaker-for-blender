@@ -62,7 +62,8 @@ def _instance_values(instance, program):
 def compile(source):
     """Compile DSL into an immutable graph snapshot."""
     from .compiler import compile_graph
-    return Program.from_graph(source, compile_graph(source))
+    graph, seed = compile_graph(source, with_seed=True)
+    return Program.from_graph(source, graph, seed)
 
 
 def open_session(program, *, size=None, width=None, height=None,

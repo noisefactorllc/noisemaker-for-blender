@@ -1,10 +1,11 @@
 """Exact IEEE-754 single-precision discrete integer contract helpers.
 
 Every integer parameter carries exact values in ``(-2^24, 2^24)`` so GPU
-``float``/``int`` uniform transport never loses precision. Fractional values
-round with JavaScript ``Math.round`` (half toward +infinity: ``-2.5 -> -2``,
-``2.5 -> 3``) before clamping into ``[min, max]``, and canonicalize ``-0.0``
-to ``0``.
+``float``/``int`` uniform transport never loses precision. Authored numeric
+inputs are checked before clamping. Evaluated frame values are checked after
+rounding and clamping because only the result is uploaded. Both paths round
+with JavaScript ``Math.round`` (half toward +infinity: ``-2.5 -> -2``,
+``2.5 -> 3``), clamp into ``[min, max]``, and canonicalize ``-0.0`` to ``0``.
 """
 
 from __future__ import annotations
@@ -42,12 +43,16 @@ def coerce_discrete_int(
     raw,
     minimum=None,
     maximum=None,
+    validate_clamped_result: bool = False,
 ) -> tuple[bool, int | None, bool]:
     """Validate, round, and clamp a discrete integer value.
 
     Returns ``(ok, value, clamped)``:
-      * ``ok=False, value=None`` when ``raw`` is non-finite or either
-        ``abs(raw) >= 2^24`` or ``abs(round(raw)) >= 2^24``.
+      * ``ok=False, value=None`` when ``raw`` is non-finite, or when the
+        transported value reaches ``2^24``. An authored input is checked
+        before and after rounding; an evaluated frame value
+        (``validate_clamped_result``) is checked only after clamping, because
+        only the clamped result is uploaded.
       * Otherwise ``ok=True``, ``value`` is the rounded+clamped ``int``, and
         ``clamped`` is True iff clamping altered the rounded value.
     """
@@ -57,14 +62,17 @@ def coerce_discrete_int(
         raw_num = float(raw)
     else:
         return (False, None, False)
-    if not math.isfinite(raw_num) or abs(raw_num) >= DISCRETE_INT_LIMIT:
+    if not math.isfinite(raw_num):
         return (False, None, False)
     rounded = round_discrete_canonical(raw_num)
-    if abs(rounded) >= DISCRETE_INT_LIMIT:
+    if (not validate_clamped_result
+            and (abs(raw_num) >= DISCRETE_INT_LIMIT or abs(rounded) >= DISCRETE_INT_LIMIT)):
         return (False, None, False)
     clamped_val = rounded
     if minimum is not None and clamped_val < minimum:
         clamped_val = int(minimum) if float(minimum).is_integer() else round_discrete_canonical(float(minimum))
     if maximum is not None and clamped_val > maximum:
         clamped_val = int(maximum) if float(maximum).is_integer() else round_discrete_canonical(float(maximum))
+    if abs(clamped_val) >= DISCRETE_INT_LIMIT:
+        return (False, None, False)
     return (True, 0 if clamped_val == 0 else int(clamped_val), clamped_val != rounded)

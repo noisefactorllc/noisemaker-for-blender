@@ -377,8 +377,7 @@ def validate(ast):
         if isinstance(node, float):
             if math.isnan(node) or math.isinf(node):
                 return None
-            if node == 0.0 and math.copysign(1.0, node) < 0:
-                return 0
+            # A negative zero keeps its sign, as the source AST held it.
             return node
         if isinstance(node, list):
             return [None if item is _UNDEF else clone(item) for item in node]
