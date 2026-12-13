@@ -191,8 +191,18 @@ class FuncExpressionTests(unittest.TestCase):
         self.assertEqual(evaluate("() => 0 || 5", {}), 5)
         self.assertEqual(evaluate("() => 2 && 5", {}), 5)
         self.assertEqual(evaluate("() => frame && 0", {"frame": 3}), 0)
+        # JavaScript evaluates the right operand only when it can change the result.
+        self.assertEqual(evaluate("() => 1 || missing", {}), 1)
+        self.assertEqual(evaluate("() => 0 && missing", {}), 0)
+        self.assertEqual(evaluate("() => 0 ? missing : 7", {}), 7)
         self.assertIs(evaluate("frame === 3", {"frame": 3.0}), True)
         self.assertIs(evaluate("frame !== 3", {"frame": 4}), True)
+
+    def test_logical_operators_evaluate_the_reachable_operand(self):
+        # Each of these must still read the operand that JavaScript evaluates.
+        for source in ("() => 1 && missing", "() => 0 || missing", "() => 1 ? missing : 7"):
+            with self.assertRaises(FuncExpressionError, msg=source):
+                evaluate(source, {})
 
     def test_an_unknown_identifier_is_rejected(self):
         with self.assertRaises(FuncExpressionError):

@@ -111,6 +111,26 @@ class _Parser:
         self.tokens = tokens
         self.state = state
         self.index = 0
+        self.suppress = 0
+
+    def _skip(self, parse):
+        """Parse an operand that JavaScript never evaluates."""
+        self.suppress += 1
+        try:
+            parse()
+        finally:
+            self.suppress -= 1
+        return 0.0
+
+    def _num(self, value, operator):
+        if self.suppress:
+            return 0.0
+        return _number(value, operator)
+
+    def _op(self, operation, *args):
+        if self.suppress:
+            return 0.0
+        return operation(*args)
 
     def peek(self):
         return self.tokens[self.index] if self.index < len(self.tokens) else (None, None)
@@ -140,24 +160,33 @@ class _Parser:
     def ternary(self):
         test = self.logical_or()
         if self.accept("?"):
-            yes = self.ternary()
+            if _js_truthy(test) and not self.suppress:
+                yes = self.ternary()
+                self.expect(":")
+                self._skip(self.ternary)
+                return yes
+            self._skip(self.ternary)
             self.expect(":")
             no = self.ternary()
-            return yes if test else no
+            return no if not self.suppress else 0.0
         return test
 
     def logical_or(self):
         value = self.logical_and()
         while self.accept("||"):
-            right = self.logical_and()
-            value = value if _js_truthy(value) else right
+            if _js_truthy(value) or self.suppress:
+                self._skip(self.logical_and)
+            else:
+                value = self.logical_and()
         return value
 
     def logical_and(self):
         value = self.equality()
         while self.accept("&&"):
-            right = self.equality()
-            value = right if _js_truthy(value) else value
+            if not _js_truthy(value) or self.suppress:
+                self._skip(self.equality)
+            else:
+                value = self.equality()
         return value
 
     def equality(self):
@@ -167,7 +196,7 @@ class _Parser:
             if kind == "op" and token in ("==", "===", "!=", "!=="):
                 self.index += 1
                 right = self.relational()
-                equal = _number(value, token) == _number(right, token)
+                equal = self._num(value, token) == self._num(right, token)
                 value = (not equal) if token.startswith("!") else equal
             else:
                 return value
@@ -179,8 +208,8 @@ class _Parser:
             if kind == "op" and token in ("<", "<=", ">", ">="):
                 self.index += 1
                 right = self.additive()
-                left = _number(value, token)
-                other = _number(right, token)
+                left = self._num(value, token)
+                other = self._num(right, token)
                 if token == "<":
                     value = left < other
                 elif token == "<=":
@@ -199,8 +228,8 @@ class _Parser:
             if kind == "op" and token in ("+", "-"):
                 self.index += 1
                 right = self.multiplicative()
-                value = _number(value, token) + _number(right, token) if token == "+" \
-                    else _number(value, token) - _number(right, token)
+                value = self._num(value, token) + self._num(right, token) if token == "+" \
+                    else self._num(value, token) - self._num(right, token)
             else:
                 return value
 
@@ -212,24 +241,26 @@ class _Parser:
                 self.index += 1
                 right = self.unary()
                 if token == "*":
-                    value = _number(value, token) * _number(right, token)
+                    value = self._num(value, token) * self._num(right, token)
                 elif token == "/":
-                    value = _divide(value, right)
+                    value = self._op(_divide, value, right)
                 else:
-                    value = _remainder(value, right)
+                    value = self._op(_remainder, value, right)
             else:
                 return value
 
     def unary(self):
         if self.accept("-"): return -self.unary()
         if self.accept("+"): return +self.unary()
-        if self.accept("!"): return not _truthy(self.unary(), "!")
+        if self.accept("!"):
+            operand = self.unary()
+            return not _truthy(operand, "!") if not self.suppress else 0.0
         return self.power()
 
     def power(self):
         value = self.primary()
         if self.accept("**"):
-            return _power(value, self.unary())
+            return self._op(_power, value, self.unary())
         return value
 
     def primary(self):
@@ -248,6 +279,8 @@ class _Parser:
                     raise FuncExpressionError("expected a member name after '.'")
                 name = "%s.%s" % (name, member)
             if name not in self.state:
+                if self.suppress:
+                    return 0.0
                 raise FuncExpressionError("expression reads %r, which the frame state does not hold" % name)
             return self.state[name]
         if kind == "op" and token == "(":
