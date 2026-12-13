@@ -539,12 +539,14 @@ def _frame_function_value(value, frame_state):
     if not isinstance(fn, dict):
         return _NOT_A_FRAME_FUNCTION
     state = frame_state or {}
+    if state.get("seed") is None:
+        seed = fn.get("_call_seed", state.get("callSeed"))
+        if seed is not None:
+            state = dict(state, seed=seed)
     if "_state" in fn:
         name = fn["_state"]
         if name in state:
             return state[name]
-        if name == "seed" and "callSeed" in state:
-            return state["callSeed"]
         from .func_expr import FuncExpressionError
         raise FuncExpressionError("frame state does not hold %r" % name)
     if "_func_src" in fn:
@@ -672,9 +674,7 @@ def default_engine(size, time, frame, delta_time=0.0, *, width=None, height=None
         "aspectInv": 1.0 / (float(width) / float(height)),
         "invFullResolution": [1.0 / float(width), 1.0 / float(height)],
         "renderScale": 1.0,
-        # A stored int `seed` binding resolves against the program seed, as the
-        # reference binds callSeed into the global uniforms.
-        "seed": int(seed),
+        # Reserve seed for a host override. Older bindings fall back to the program seed.
         "callSeed": int(seed),
     }
     audio = _member(external_state, "audio")

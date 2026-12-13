@@ -1147,7 +1147,7 @@ def validate(ast):
                 _resolve_args(
                     spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
                     process_chain, push_diag, resolve_enum, substitute, get_starter_info,
-                    symbols, authored_inputs, legacy_1x=is_legacy_1x, bind_draw=bind_draw,
+                    symbols, authored_inputs, call_seed=call_seed, legacy_1x=is_legacy_1x, bind_draw=bind_draw,
                 )
                 if inherit:
                     for index, parameter in enumerate(spec_args):
@@ -1366,7 +1366,7 @@ def _js_string(value):
 def _resolve_args(
     spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
     process_chain, push_diag, resolve_enum, substitute, get_starter_info, symbols,
-    authored_inputs=None, legacy_1x=False, bind_draw=None,
+    authored_inputs=None, *, call_seed, legacy_1x=False, bind_draw=None,
 ):
     def call_to_surface(node):
         if not node or not isinstance(node, dict):
@@ -1468,7 +1468,8 @@ def _resolve_args(
         elif def_type == "string":
             _resolve_string(def_, node, args, arg_key, op_name, original, push_diag)
         else:
-            _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_enum, legacy_1x=legacy_1x)
+            _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_enum,
+                             call_seed=call_seed, legacy_1x=legacy_1x)
         i += 1
 
 
@@ -1801,7 +1802,8 @@ def _resolve_string(def_, node, args, arg_key, op_name, original, push_diag):
     args[arg_key] = value
 
 
-def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_enum, legacy_1x=False):
+def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_enum, *,
+                     call_seed, legacy_1x=False):
     default = def_.get("default")
     if node and node.get("type") == "String":
         push_diag("S001", node, "String literal not allowed for numeric parameter '%s' - strings are only valid for type: \"string\" parameters" % def_["name"])
@@ -1839,6 +1841,8 @@ def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_e
             value = {"_varRef": node["_varRef"], "value": value}
     elif node and node.get("type") == "Func":
         value = {"fn": {"_func_src": node.get("src")}, "min": def_.get("min"), "max": def_.get("max")}
+        if not legacy_1x and def_.get("type") == "int":
+            value["fn"]["_call_seed"] = call_seed
     elif node and node.get("type") in _AUTOMATION_FIELDS:
         value = _compile_automation_descriptor(node, resolve_enum, push_diag)
     elif node and node.get("type") == "Member":
@@ -1858,6 +1862,8 @@ def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_e
     elif (node and node.get("type") == "Ident" and node.get("name") in _STATE_VALUES
             and not _is_own_choice(def_, node["name"], resolve_enum)):
         value = {"fn": {"_state": node["name"]}, "min": def_.get("min"), "max": def_.get("max")}
+        if not legacy_1x and def_.get("type") == "int" and node["name"] == "seed":
+            value["fn"]["_call_seed"] = call_seed
     elif node and node.get("type") == "Ident" and def_.get("enum"):
         prefix = normalize_member_path(def_["enum"])
         path = (list(prefix) + [node["name"]]) if prefix else [node["name"]]

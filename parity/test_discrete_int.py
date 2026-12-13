@@ -214,13 +214,28 @@ class ProgramSeedPlumbingTests(unittest.TestCase):
 
     def test_the_frame_engine_carries_the_program_seed(self):
         engine = default_engine(256, 0.0, 3, seed=5)
-        self.assertEqual(engine["seed"], 5)
+        self.assertNotIn("seed", engine)
         self.assertEqual(engine["callSeed"], 5)
         binding = {"fn": {"_state": "seed"}, "min": 1, "max": 10}
         spec = {"type": "int", "min": 1, "max": 10}
         self.assertEqual(resolve_uniform_value(binding, 0, spec, frame_state=engine), 5)
         authored = {"fn": {"_func_src": "() => seed + 1"}, "min": 1, "max": 10}
         self.assertEqual(resolve_uniform_value(authored, 0, spec, frame_state=engine), 6)
+
+    def test_frame_functions_bind_the_call_seed_unless_the_host_supplies_one(self):
+        from noisemaker_blender.compiler import compile_graph
+        for expression in ("() => seed", "seed"):
+            for override, expected in (("", 7), (", _seed: 3", 3)):
+                with self.subTest(expression=expression, override=override):
+                    source = ("search synth\nseed 7\n"
+                              f"noise(octaves: {expression}{override}).write(o0)\nrender(o0)\n")
+                    graph, seed = compile_graph(source, with_seed=True)
+                    render_pass = graph["passes"][0]
+                    engine = default_engine(256, 0.0, 0, seed=seed)
+                    for state, value in ((engine, expected), (dict(engine, seed=5), 5)):
+                        resolved = _resolve_pass_uniforms(render_pass, 0, {}, frame_state=state)
+                        self.assertEqual(resolved["uniforms"]["octaves"], value)
+                    self.assertNotIn("seed", engine)
 
     def test_the_compiled_seed_reaches_the_program(self):
         import noisemaker_blender.api as api
