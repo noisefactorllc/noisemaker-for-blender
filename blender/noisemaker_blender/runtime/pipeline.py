@@ -595,21 +595,44 @@ def resolve_uniform_value(value, time, param_spec=None, external_state=None, *, 
     return integer
 
 
-def _texture_size_binding(render_pass, name):
-    """True when a uniform sets an allocation size, not a rendered value.
+def _resolve_graph_texture_size_functions(graph, seed=0):
+    """Evaluate each scoped integer function once before sizing the textures."""
+    if getattr(graph, "data", {}).get("legacyEdition"):
+        return
+    resolved = {}
+    for render_pass in graph.passes:
+        uniforms = render_pass.get("uniforms") or {}
+        specs = render_pass.get("uniformSpecs") or {}
+        for name, scope in (render_pass.get("scopedParams") or {}).items():
+            if not scope or _inherits_size(render_pass, name):
+                continue
+            spec = specs.get(name) or {}
+            value = uniforms.get(name)
+            if (spec.get("type") != "int" or not isinstance(value, dict)
+                    or not isinstance(value.get("fn"), dict)):
+                continue
+            if scope not in resolved:
+                size = resolve_uniform_value(value, 0, spec, frame_state={"callSeed": seed})
+                resolved[scope] = (name, size)
+            uniforms[name] = uniforms[scope] = resolved[scope][1]
 
-    The reference leaves these at their authored value: texture sizing uses the
-    scoped default at allocation, and an inheriting pass must keep the size the
-    texture actually has.
-    """
-    scoped = render_pass.get("scopedParams")
-    if isinstance(scoped, dict) and name in scoped:
-        return True
-    if name == "stateSize" and render_pass.get("inheritsStateSize"):
-        return True
-    if name == "volumeSize" and render_pass.get("inheritsVolumeSize"):
-        return True
-    return False
+    for scope, (name, size) in resolved.items():
+        for render_pass in graph.passes:
+            uniforms = render_pass.get("uniforms") or {}
+            if scope in uniforms:
+                uniforms[scope] = size
+                if name in uniforms and _inherits_size(render_pass, name):
+                    uniforms[name] = size
+
+
+def _inherits_size(render_pass, name):
+    return ((name == "stateSize" and render_pass.get("inheritsStateSize", False)) or
+            (name == "volumeSize" and render_pass.get("inheritsVolumeSize", False)))
+
+
+def _texture_size_binding(render_pass, name):
+    """Keep the allocated size throughout the frame loop."""
+    return name in (render_pass.get("scopedParams") or {}) or _inherits_size(render_pass, name)
 
 
 def _resolve_pass_uniforms(render_pass, time, external_state, *, legacy=False, frame_state=None):
@@ -836,9 +859,7 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
         if spec.get("param") is not None:
             val = uniforms.get(spec["param"], spec.get("default", spec.get("paramDefault", 64)))
             if not _finite_dimension_number(val):
-                # Func wrappers and other nonnumeric authored values are not
-                # evaluated by the runtime. Use the texture spec's existing
-                # numeric default so backends never allocate a NaN size.
+                # Fall back for legacy wrappers and other nonnumeric values.
                 if _finite_dimension_number(spec.get("default")):
                     val = spec["default"]
                 else:
@@ -1350,6 +1371,7 @@ class FrameStepper:
 
     def __init__(self, backend, graph, time=0.25, frames=1, timestep=0.0, samples=None,
                  sink_manager=None, external_state=None, seed=0):
+        _resolve_graph_texture_size_functions(graph, seed)
         max_texture_size = getattr(backend, "max_texture_size", None)
         if callable(max_texture_size):
             _clamp_graph_volume_sizes(graph, max_texture_size())

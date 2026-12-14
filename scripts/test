@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Engine-free test entrypoint: every suite that runs without Blender or a GPU.
+# Test entrypoint for the engine-free suites and the GPU texture-size regression.
 #
 #   1. parity/test_*.py                 unittest suites, in a numpy + Pillow venv
 #   2. blender/harness/test_pngread.py  stdlib PNG decoder
@@ -12,7 +12,7 @@
 #
 # Any failure, error or skipped test fails the run. The remaining
 # blender/harness/test_*.py scripts need Blender itself (see
-# .github/workflows/tests.yml); this script never runs or downloads Blender.
+# .github/workflows/tests.yml). This script does not download Blender.
 #
 # Needs bash, git, node, python3 >= 3.11 and network access. It prefers a
 # Python 3.13 interpreter (Blender 5.1's) when one is available; set
@@ -339,11 +339,13 @@ summary+=("test_pngread: $(grep -c '^  OK ' <<<"$out" || true) OK, $(grep -c '^ 
 fi
 
 # --- 2b. GPU render regression (needs a Blender with a display) --------------
-# pointsEmit(stateSize: () => 128) must bind and render without an error. This
-# draws with the GPU, so it runs only on a host that offers a Blender binary and
-# a display; the engine-free binding guard in parity/test_particle_state_size.py
-# covers the same regression where no GUI context exists.
-if (( ! sharded || shard_index == 0 )) && [[ -n "${BLENDER:-}" && -n "${DISPLAY:-}" ]] \
+# macOS uses the logged-in user's graphical session without an X11 DISPLAY.
+display="${DISPLAY:-}"
+if [[ "$OSTYPE" == darwin* ]] && launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+  display=macOS
+  BLENDER="${BLENDER:-${NM_BLENDER:-/Applications/Blender.app/Contents/MacOS/Blender}}"
+fi
+if (( ! sharded || shard_index == 0 )) && [[ -n "${BLENDER:-}" && -n "$display" ]] \
    && have "$BLENDER" && "$BLENDER" --version >/dev/null 2>&1; then
 step "blender/harness/test_function_state_size_render.py"
 status=0

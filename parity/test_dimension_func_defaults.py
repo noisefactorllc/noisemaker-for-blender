@@ -1,8 +1,6 @@
 """Func-wrapper texture-dimension fallbacks (upstream ba20f72c).
 
-Func wrappers and other nonnumeric uniform values are not evaluated by the
-runtime: dimension specs must fall back to their authored numeric defaults
-instead of allocating a NaN-sized texture.
+Dimension lookup uses numeric defaults for any wrappers left after setup.
 """
 
 import sys

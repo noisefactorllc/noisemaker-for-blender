@@ -166,6 +166,7 @@ class RenderSession:
         validate_execution(graph)
         if parameters:
             self._apply_parameters(graph, parameters)
+        pipeline._resolve_graph_texture_size_functions(graph, getattr(program, "seed", 0))
         backend = self._backend_factory(graph.shader_effects(self._shaders_root), width=width, height=height)
         try:
             max_texture_size = getattr(backend, "max_texture_size", None)

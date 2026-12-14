@@ -464,6 +464,8 @@ def _normalize_pass(pass_, programs, define_map):
         out["stepIndex"] = pass_["stepIndex"]
     if "inheritsVolumeSize" in pass_:
         out["inheritsVolumeSize"] = pass_["inheritsVolumeSize"]
+    if "inheritsStateSize" in pass_:
+        out["inheritsStateSize"] = pass_["inheritsStateSize"]
     out["scopedParams"] = pass_.get("scopedParams") or None
 
     return out

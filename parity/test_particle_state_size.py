@@ -5,6 +5,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender"))
@@ -67,12 +68,49 @@ class ParticleStateSizeTests(unittest.TestCase):
 
         self.assertEqual(session.backend.uniforms["stateSize_node_2"], 1024)
 
-    def test_function_valued_state_size_binds_without_raising(self):
-        # The runtime never evaluates a function-valued stateSize for texture
-        # sizing, so the compiled pass keeps its function wrapper. The
-        # reference binds that wrapper anyway: Math.round(mapping) is NaN and
-        # WebGL's uniform1i turns NaN into 0. The binding must do the same
-        # instead of raising TypeError on the wrapper.
+    def test_function_size_is_evaluated_once_per_scope_before_allocation(self):
+        from noisemaker_blender.runtime import func_expr, pipeline
+        source = ("search synth\nreactionDiffusion(zoom: () => 3.5, seed: 1)"
+                  ".write(o0)\nrender(o0)")
+        program = Program.from_graph(source, compile_graph(source))
+        with patch.object(func_expr, "evaluate", wraps=func_expr.evaluate) as evaluate:
+            session = RenderSession(program, size=128, backend_factory=RecordingBackend)
+            self.assertEqual(session.backend.uniforms["zoom_chain_0"], 4)
+            consumers = [p for p in session.graph.passes if "zoom" in p.get("uniforms", {})]
+            self.assertGreater(len(consumers), 1)
+            for render_pass in consumers:
+                self.assertEqual(render_pass["uniforms"]["zoom"], 4)
+                for frame in (1, 2):
+                    effective = pipeline._resolve_pass_uniforms(render_pass, 0, {}, frame_state={"frame": frame})
+                    self.assertEqual(effective["uniforms"]["zoom"], 4)
+            self.assertEqual(evaluate.call_count, 1)
+            RenderSession(program, size=256, backend_factory=RecordingBackend)
+            self.assertEqual(evaluate.call_count, 2)
+
+    def test_function_volume_is_resolved_before_device_clamp_and_inherited(self):
+        source = ("search synth3d, render\nnoise3d(volumeSize: () => 128, seed: 1)"
+                  ".render3d().write(o0)\nrender(o0)")
+        graph = Graph(compile_graph(source))
+        backend = RecordingBackend()
+        backend.max_texture_size = lambda: 4096
+        FrameStepper(backend, graph)
+        self.assertEqual(backend.uniforms["volumeSize_chain_0"], 64)
+        for render_pass in graph.passes:
+            uniforms = render_pass.get("uniforms", {})
+            if "volumeSize" in uniforms:
+                self.assertEqual(uniforms["volumeSize"], 64)
+                self.assertEqual(uniforms["volumeSize_chain_0"], 64)
+
+    def test_nonfinite_size_fails_before_setup(self):
+        source = ("search synth\nreactionDiffusion(zoom: () => 1 / 0)"
+                  ".write(o0)\nrender(o0)")
+        graph = Graph(compile_graph(source))
+        backend = RecordingBackend()
+        with self.assertRaisesRegex(ValueError, "invalid discrete integer"):
+            FrameStepper(backend, graph)
+        self.assertFalse(hasattr(backend, "uniforms"))
+
+    def test_function_valued_state_size_binds_the_allocated_integer(self):
         source = (
             "search synth, filter, render, points, mixer\n"
             "perlin(scale: 35, colorMode: rgb).write(o1)\n"
@@ -89,18 +127,20 @@ class ParticleStateSizeTests(unittest.TestCase):
                     if p.get("func") == "pointsEmit" and p.get("progName") == "init")
         self.assertEqual(emit["uniforms"]["stateSize"], wrapper)
 
-        # Texture sizes stay at the spec default, as the reference allocates
-        # them (parity/test_particle_input_textures.py:227).
-        from noisemaker_blender.runtime.pipeline import (
-            _resolve_pass_uniforms, resolve_dimension)
-        state = next(spec for spec in graph["textures"].values()
-                     if spec["width"]["param"] == emit["scopedParams"]["stateSize"])
-        self.assertEqual(state["width"]["default"], 256)
-        self.assertEqual(resolve_dimension(
-            state["width"], 128, {emit["scopedParams"]["stateSize"]: wrapper}), 256)
-
+        from noisemaker_blender.runtime.pipeline import _resolve_pass_uniforms, resolve_dimension
+        backend = RecordingBackend()
+        FrameStepper(backend, Graph(graph))
+        scope = emit["scopedParams"]["stateSize"]
+        state = graph["textures"]["global_xyz_node_4"]
+        self.assertEqual(resolve_dimension(state["width"], 128, backend.uniforms), 128)
+        for render_pass in graph["passes"]:
+            uniforms = render_pass.get("uniforms", {})
+            if scope in uniforms:
+                self.assertEqual(uniforms[scope], 128)
+                if "stateSize" in uniforms:
+                    self.assertEqual(uniforms["stateSize"], 128)
         effective = _resolve_pass_uniforms(emit, 0.0, {})
-        self.assertIs(effective["uniforms"]["stateSize"], emit["uniforms"]["stateSize"])
+        self.assertEqual(effective["uniforms"]["stateSize"], 128)
 
         saved = {
             key: sys.modules.get(key)
@@ -155,7 +195,7 @@ class ParticleStateSizeTests(unittest.TestCase):
             shader = FakeShader()
             backend._bind_inputs(shader, desc, {}, dict(effective["uniforms"]),
                                  emit["inputs"], graph)
-            self.assertEqual(shader.ints["stateSize"], 0)
+            self.assertEqual(shader.ints["stateSize"], 128)
         finally:
             for key, prev in saved.items():
                 if prev is None:

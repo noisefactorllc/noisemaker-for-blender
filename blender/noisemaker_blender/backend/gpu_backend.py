@@ -73,15 +73,7 @@ def _preserve_gpu_state():
 
 
 def _unresolved_function(value):
-    """True for a function-valued uniform wrapper the runtime leaves as is.
-
-    A sizing parameter such as ``stateSize: () => 128`` compiles to
-    ``{"fn": {...}, "min": ..., "max": ...}`` and the runtime does not
-    evaluate it, because the reference allocates texture sizes from the
-    scoped default. The reference still binds the wrapper: JavaScript's
-    ``Math.round(mapping)`` is NaN and WebGL's ``uniform1i`` converts NaN
-    to 0.
-    """
+    """Recognize a wrapper left unresolved by the legacy runtime."""
     return isinstance(value, dict) and value.get("fn") is not None
 
 
@@ -506,13 +498,7 @@ class GpuBackend:
                     value = [0.0 if c is None else float(c) for c in list(value)]
                 shader.uniform_float(name, value)
             elif ctype == "INT":
-                # A function-valued texture-size parameter (e.g. pointsEmit's
-                # `stateSize: () => 128`) reaches the binding unresolved: the
-                # runtime never evaluates a sizing function, so the compiled
-                # value is a dict like {"fn": {...}, "min": 64, "max": 2048}.
-                # The reference binds it through Math.round(mapping), which is
-                # NaN, and WebGL's uniform1i converts NaN to 0. Coerce the
-                # same way instead of raising TypeError on the wrapper.
+                # WebGL's uniform1i converts Math.round(wrapper) (NaN) to zero.
                 shader.uniform_int(name, 0 if _unresolved_function(value) else int(value))
             elif ctype in ("IVEC2", "IVEC3", "IVEC4"):
                 shader.uniform_int(name, [0 if x is None else int(x) for x in value])

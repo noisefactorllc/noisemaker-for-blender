@@ -283,6 +283,7 @@ function normalizePass (pass, programs, defineMap) {
   out.nodeId = pass.nodeId ?? null
   if (pass.stepIndex !== undefined) out.stepIndex = pass.stepIndex
   if (pass.inheritsVolumeSize !== undefined) out.inheritsVolumeSize = pass.inheritsVolumeSize
+  if (pass.inheritsStateSize !== undefined) out.inheritsStateSize = pass.inheritsStateSize
   out.scopedParams = pass.scopedParams || null
 
   return out

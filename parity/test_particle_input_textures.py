@@ -225,12 +225,9 @@ class ParticleInputTextureTests(unittest.TestCase):
         self.assertEqual(graph["textures"][f"global_flow_base_color_{expected_scope}"]["width"]["param"], "stateSize_node_3")
 
     def test_base_color_memory_sizes_like_pointsEmit_when_stateSize_is_a_function(self):
-        # Upstream 12751c78..32d8d3e6: the runtime does not evaluate a
-        # function-valued stateSize, so each texture falls back to its spec's
-        # default. pointsEmit's state textures fall back to 256; the base
-        # color memory is an attachment of the same agent pass, so it must
-        # fall back to the same size (WebGPU rejects mismatched attachments).
-        from noisemaker_blender.runtime.pipeline import resolve_dimension
+        from noisemaker_blender.runtime.graph_loader import Graph
+        from noisemaker_blender.runtime.pipeline import (
+            _resolve_graph_texture_size_functions, collect_default_uniforms, resolve_dimension)
         for name in ("flow", "dla", "physarum", "hydraulic", "attractor",
                      "buddhabrot", "flock", "physical", "lenia"):
             with self.subTest(effect=name):
@@ -248,16 +245,12 @@ class ParticleInputTextureTests(unittest.TestCase):
                     else f"global_{name}_base_color_node_1"
                 )
                 memory = specs[mem_key]
-                wrapper = {"fn": {"_func_src": "128"}}
-                state_size = resolve_dimension(state["width"], 512, {})
-                memory_size = resolve_dimension(memory["width"], 512,
-                                                {"stateSize_node_1": wrapper})
-                self.assertEqual(state_size, 256)
-                self.assertEqual(memory_size, state_size,
-                                 "memory %d does not match agent state %d"
-                                 % (memory_size, state_size))
-                self.assertEqual(resolve_dimension(memory["height"], 512, {}),
-                                 resolve_dimension(state["height"], 512, {}))
+                runtime_graph = Graph(graph)
+                _resolve_graph_texture_size_functions(runtime_graph)
+                uniforms = collect_default_uniforms(runtime_graph)
+                for axis in ("width", "height"):
+                    self.assertEqual(resolve_dimension(state[axis], 512, uniforms), 128)
+                    self.assertEqual(resolve_dimension(memory[axis], 512, uniforms), 128)
 
 
 if __name__ == "__main__":
