@@ -5,13 +5,10 @@
  */
 
 void main() {
-    vec2 globalCoord = gl_FragCoord.xy + tileOffset;
-    ivec2 texSize = textureSize(inputTex, 0);
-    vec2 resolution = vec2(texSize);
-    vec2 uv = globalCoord / fullResolution;
-    vec2 texelSize = 1.0 / resolution;
+    vec2 texSize = vec2(textureSize(inputTex, 0));
+    float stepPx = amount * renderScale;
     
-    vec4 origColor = nmTex(inputTex, gl_FragCoord.xy / vec2(textureSize(inputTex, 0)));
+    vec4 origColor = nmTex(inputTex, gl_FragCoord.xy / texSize);
     
     // Sharpen nm_kernel
     // -1  0 -1
@@ -23,20 +20,20 @@ void main() {
     nm_kernel[6] = -1.0; nm_kernel[7] = 0.0; nm_kernel[8] = -1.0;
     
     vec2 offsets[9];
-    offsets[0] = vec2(-texelSize.x, -texelSize.y);
-    offsets[1] = vec2(0.0, -texelSize.y);
-    offsets[2] = vec2(texelSize.x, -texelSize.y);
-    offsets[3] = vec2(-texelSize.x, 0.0);
+    offsets[0] = vec2(-stepPx, -stepPx);
+    offsets[1] = vec2(0.0, -stepPx);
+    offsets[2] = vec2(stepPx, -stepPx);
+    offsets[3] = vec2(-stepPx, 0.0);
     offsets[4] = vec2(0.0, 0.0);
-    offsets[5] = vec2(texelSize.x, 0.0);
-    offsets[6] = vec2(-texelSize.x, texelSize.y);
-    offsets[7] = vec2(0.0, texelSize.y);
-    offsets[8] = vec2(texelSize.x, texelSize.y);
+    offsets[5] = vec2(stepPx, 0.0);
+    offsets[6] = vec2(-stepPx, stepPx);
+    offsets[7] = vec2(0.0, stepPx);
+    offsets[8] = vec2(stepPx, stepPx);
     
     vec3 conv = vec3(0.0);
     
     for (int i = 0; i < 9; i++) {
-        vec3 texSample = nmTex(inputTex, ((uv + offsets[i] * amount * renderScale) * fullResolution - tileOffset) / vec2(textureSize(inputTex, 0))).rgb;
+        vec3 texSample = nmTex(inputTex, (gl_FragCoord.xy + offsets[i]) / texSize).rgb;
         conv += texSample * nm_kernel[i];
     }
     

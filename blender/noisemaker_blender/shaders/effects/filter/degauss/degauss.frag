@@ -197,7 +197,7 @@ float compute_noise_value(
 
     float value = clamp(base_noise * 0.5 + 0.5, 0.0, 1.0);
 
-    if (speed != 0.0 && time != 0.0) {
+    if (speed != 0.0) {
         vec3 time_seed = vec3(
             base_seed.x + 54.0,
             base_seed.y + 82.0,
@@ -210,7 +210,10 @@ float compute_noise_value(
         ));
         float time_value = clamp(time_noise * 0.5 + 0.5, 0.0, 1.0);
         float scaled_time = periodic_value(time, time_value) * speed;
-        value = clamp01(periodic_value(scaled_time, value));
+        float warped = clamp01(periodic_value(scaled_time, value));
+        float anchor_s = sin(angle * 0.5);
+        float anchor = anchor_s * anchor_s;
+        value = value + (warped - value) * anchor;
     }
 
     return clamp01(value);
@@ -357,6 +360,7 @@ void main() {
     vec2 globalCoordVec = vec2(float(global_id.x), float(global_id.y)) + tileOffset;
     uvec2 coord = uvec2(globalCoordVec);
 
+    float loop_time = fract(time);
     float red = warped_channel_value(
         0u,
         coord,
@@ -366,7 +370,7 @@ void main() {
         freq,
         clampedDisplacement,
         mask,
-        time,
+        loop_time,
         speed
     );
     float green = warped_channel_value(
@@ -378,7 +382,7 @@ void main() {
         freq,
         clampedDisplacement,
         mask,
-        time,
+        loop_time,
         speed
     );
     float blue = warped_channel_value(
@@ -390,7 +394,7 @@ void main() {
         freq,
         clampedDisplacement,
         mask,
-        time,
+        loop_time,
         speed
     );
     float alpha = clamp01(original.w);

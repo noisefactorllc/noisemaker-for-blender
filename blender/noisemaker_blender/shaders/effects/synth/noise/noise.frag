@@ -355,7 +355,7 @@ float simplexRaw(vec2 st, vec2 freq, float s) {
 }
 
 float simplexValue(vec2 st, vec2 freq, float s, float blend) {
-    return fma(cos((map(simplexRaw(st, freq, s), -1.0, 1.0, 0.0, 1.0) - blend) * TAU), 0.5, 0.5);
+    return periodicFunction(map(simplexRaw(st, freq, s), -1.0, 1.0, 0.0, 1.0) - blend);
 }
 #endif
 
@@ -689,12 +689,18 @@ void main() {
     }
 #endif
 
+#if NOISE_TYPE == 10 && LOOP_OFFSET == 300
+    float phase = map(simplexRaw(centered, lf, float(seed) + 50.0), -1.0, 1.0, 0.0, 1.0);
+    float weight = speed < 0.0 ? 0.5 : -0.5;
+    float t = fma(cos(phase * TAU), weight, fract(time) + weight);
+#else
     float t = 1.0;
     if (speed < 0.0) {
         t = fract(time) + offset(st, lf);
     } else {
         t = fract(time) - offset(st, lf);
     }
+#endif
     float blend = periodicFunction(t) * abs(speed) * 0.01;
 
     color.rgb = multires(centered, freq, octaves, float(seed), blend);

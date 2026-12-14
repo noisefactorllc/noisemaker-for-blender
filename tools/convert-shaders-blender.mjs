@@ -510,11 +510,11 @@ function transpileVertFrag (vertSrc, fragSrc) {
 // Reference commit a0d8ea14/77e45a5e now `clamp(...)`s that output natively, so the host override
 // is no longer needed; the generic transform carries the reference clamp through verbatim.)
 const PROGRAM_OVERRIDES = {
-  // In Metal a self-initializer reads the uninitialized local. Keep the GLSL uniform reads.
-  'filter/crt/crt': source => {
-    const aliases = '    float time = time;\n    float speed = speed;\n'
-    if (!source.includes(aliases)) throw new Error('CRT uniform aliases changed')
-    return source.replace(aliases, '')
+  // Metal needs a scalar for each vector comparison in this compound condition.
+  'filter/texture/texture': source => {
+    const condition = 'tileOffset == vec2(0.0) && globalDims == dims'
+    if (source.split(condition).length !== 2) throw new Error('Texture full-frame test changed')
+    return source.replace(condition, 'all(equal(tileOffset, vec2(0.0))) && all(equal(globalDims, dims))')
   },
   // WebGL2 culls back faces on effect mesh draws. Keep the editor's cull state intact.
   'render/meshRender/render': source => {
@@ -564,11 +564,22 @@ const PROGRAM_OVERRIDES = {
     }`)).join('\n')
     return frag.replace(before, after)
   },
-  // Preserve the cosine bias in the simplex loop offset before it drives the phase.
+  // Match ANGLE's phase rounding before a downstream gradient samples the noise.
   'synth/noise/noise': source => {
-    const before = 'return periodicFunction(map(simplexRaw(st, freq, s), -1.0, 1.0, 0.0, 1.0) - blend);'
+    const before = `    float t = 1.0;
+    if (speed < 0.0) {
+        t = fract(time) + offset(st, lf);
+    } else {
+        t = fract(time) - offset(st, lf);
+    }`
     if (source.split(before).length !== 2) throw new Error('simplex loop offset no longer matches reference source')
-    return source.replace(before, 'return fma(cos((map(simplexRaw(st, freq, s), -1.0, 1.0, 0.0, 1.0) - blend) * TAU), 0.5, 0.5);')
+    return source.replace(before, `#if NOISE_TYPE == 10 && LOOP_OFFSET == 300
+    float phase = map(simplexRaw(centered, lf, float(seed) + 50.0), -1.0, 1.0, 0.0, 1.0);
+    float weight = speed < 0.0 ? 0.5 : -0.5;
+    float t = fma(cos(phase * TAU), weight, fract(time) + weight);
+#else
+${before}
+#endif`)
   },
   // Keep OKLab lightness as a dot product before the vertex shader floors the scatter destination.
   'filter/wormhole/deposit.vert': source => {

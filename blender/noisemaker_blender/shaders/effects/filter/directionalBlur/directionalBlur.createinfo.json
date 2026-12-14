@@ -5,6 +5,10 @@
       "resolution"
     ],
     [
+      "VEC2",
+      "tileOffset"
+    ],
+    [
       "FLOAT",
       "angle"
     ],
@@ -28,7 +32,7 @@
     ]
   ],
   "uniformAliases": {},
-  "std140Bytes": 16,
+  "std140Bytes": 32,
   "ubo": false,
   "notes": []
 }

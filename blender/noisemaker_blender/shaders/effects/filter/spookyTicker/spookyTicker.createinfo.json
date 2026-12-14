@@ -1,6 +1,14 @@
 {
   "pushConstants": [
     [
+      "VEC2",
+      "tileOffset"
+    ],
+    [
+      "VEC2",
+      "fullResolution"
+    ],
+    [
       "FLOAT",
       "renderScale"
     ],
@@ -40,7 +48,7 @@
     ]
   ],
   "uniformAliases": {},
-  "std140Bytes": 32,
+  "std140Bytes": 48,
   "ubo": false,
   "notes": []
 }
