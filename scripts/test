@@ -3,6 +3,9 @@
 #
 #   1. parity/test_*.py                 unittest suites, in a numpy + Pillow venv
 #   2. blender/harness/test_pngread.py  stdlib PNG decoder
+#   2b. blender/harness/test_function_state_size_render.py
+#        GPU render regression, only where a Blender binary and a display are
+#        present (parity/test_particle_state_size.py keeps the engine-free guard)
 #   3. parity/compiler/check_{lex,parse,compile,expanded,graph}.py
 #        DSL compiler parity against goldens that the reference JS compiler
 #        produces at the reference revision pinned in parity/reference-revision
@@ -333,6 +336,28 @@ if (( status != 0 )) || grep -q 'SKIP' <<<"$out" || ! grep -qx 'PNGREAD PASS' <<
   failed+=("blender/harness/test_pngread.py")
 fi
 summary+=("test_pngread: $(grep -c '^  OK ' <<<"$out" || true) OK, $(grep -c '^  FAIL ' <<<"$out" || true) FAIL, $(grep -c 'SKIP' <<<"$out" || true) SKIP")
+fi
+
+# --- 2b. GPU render regression (needs a Blender with a display) --------------
+# pointsEmit(stateSize: () => 128) must bind and render 12 frames. This draws
+# with the GPU, so it runs only on a host that offers a Blender binary and a
+# display; the engine-free binding guard in parity/test_particle_state_size.py
+# covers the same regression where no GUI context exists.
+if (( ! sharded || shard_index == 0 )) && [[ -n "${BLENDER:-}" && -n "${DISPLAY:-}" ]] \
+   && have "$BLENDER" && "$BLENDER" --version >/dev/null 2>&1; then
+step "blender/harness/test_function_state_size_render.py"
+status=0
+out="$("$BLENDER" --factory-startup --python-exit-code 1 \
+      --python blender/harness/test_function_state_size_render.py 2>&1)" || status=$?
+printf '%s\n' "$out"
+if (( status != 0 )) || ! grep -q '^STATE SIZE RENDER PASS' <<<"$out"; then
+  failed+=("blender/harness/test_function_state_size_render.py")
+  summary+=("stateSize render: FAIL")
+else
+  summary+=("stateSize render: PASS")
+fi
+else
+  summary+=("stateSize render: skipped (no Blender GUI host)")
 fi
 
 # --- 3. DSL compiler parity gates --------------------------------------------

@@ -143,6 +143,9 @@ class ParticleStateSizeTests(unittest.TestCase):
                 def uniform_sampler(self, name, tex):
                     pass
 
+                def uniform_block(self, name, ubo):
+                    pass
+
             desc = json.loads(
                 (ROOT / "blender/noisemaker_blender/shaders/effects/render/pointsEmit"
                  "/init.createinfo.json").read_text(encoding="utf-8"))
