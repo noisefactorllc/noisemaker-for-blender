@@ -3,14 +3,18 @@
 A function-valued stateSize is never evaluated for texture sizing, and the
 GPU backend must bind the unresolved wrapper the way the reference does
 instead of raising TypeError. This script renders the program from the gap
-report for 12 frames at 128x128 and requires a non-blank last frame.
+report and requires a non-blank last frame.
 
 Needs a GUI GPU context: run it from scripts/test on a host with a display,
 or directly with a Blender that has a window. A --background run has no GPU
 context and is refused.
+
+The pass line records the Blender version, the GPU renderer and the source
+revision so a run is bound to the engine and commit that produced it.
 """
 import json
 import os
+import subprocess
 import sys
 import traceback
 from pathlib import Path
@@ -53,10 +57,33 @@ def render_last_frame():
     }
 
 
+def host_info():
+    revision = "unknown"
+    try:
+        revision = subprocess.run(
+            ["git", "-C", REPO, "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=30).stdout.strip() or "unknown"
+    except Exception:
+        pass
+    renderer = "unknown"
+    try:
+        import gpu
+        renderer = gpu.platform.renderer_get()
+    except Exception:
+        pass
+    return {
+        "blender": bpy.app.version_string,
+        "platform": sys.platform,
+        "renderer": renderer,
+        "source": revision,
+    }
+
+
 def run():
     try:
         assert not bpy.app.background, \
             "the stateSize render needs a GUI GPU context, not --background"
+        print("STATE SIZE RENDER HOST " + json.dumps(host_info()), flush=True)
         result = render_last_frame()
         nonblank = result["alpha_nonzero"] > 0 and result["color_varied"]
         print("STATE SIZE RENDER RESULT " + json.dumps(result), flush=True)

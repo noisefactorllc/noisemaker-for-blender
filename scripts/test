@@ -339,9 +339,9 @@ summary+=("test_pngread: $(grep -c '^  OK ' <<<"$out" || true) OK, $(grep -c '^ 
 fi
 
 # --- 2b. GPU render regression (needs a Blender with a display) --------------
-# pointsEmit(stateSize: () => 128) must bind and render 12 frames. This draws
-# with the GPU, so it runs only on a host that offers a Blender binary and a
-# display; the engine-free binding guard in parity/test_particle_state_size.py
+# pointsEmit(stateSize: () => 128) must bind and render without an error. This
+# draws with the GPU, so it runs only on a host that offers a Blender binary and
+# a display; the engine-free binding guard in parity/test_particle_state_size.py
 # covers the same regression where no GUI context exists.
 if (( ! sharded || shard_index == 0 )) && [[ -n "${BLENDER:-}" && -n "${DISPLAY:-}" ]] \
    && have "$BLENDER" && "$BLENDER" --version >/dev/null 2>&1; then
