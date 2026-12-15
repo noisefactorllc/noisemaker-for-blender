@@ -79,7 +79,11 @@ def run():
     jobs = json.loads(os.environ["NM_JOBS"])
     bindings = json.loads(os.environ.get("NM_INPUT_BINDINGS", "{}"))
     if jobs and not bpy.app.background:
-        run_gap028_report(os.path.dirname(jobs[0]["out"]))
+        enabled = os.environ.get(
+            "NM_STATE_SIZE_RENDER",
+            "1" if os.environ.get("NM_REFERENCE_ROOT") else "0")
+        if enabled == "1":
+            run_gap028_report(os.path.dirname(jobs[0]["out"]))
     default_root = os.path.join(ADDON, "shaders", "effects")
     for job in jobs:
         try:

@@ -20,6 +20,7 @@ Exit code 0 = within tolerance, 1 = divergence, 2 = bad input.
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -131,8 +132,19 @@ def main() -> int:
 
     if args.report:
         state_size = args.report.parent / "stateSizeRender.report.json"
+        requires_state_size = bool(os.environ.get("NM_REFERENCE_ROOT")
+                                   or os.environ.get("NM_STATE_SIZE_RENDER"))
         if state_size.exists():
             report["state_size_render"] = json.loads(state_size.read_text())
+            if not report["state_size_render"].get("passed"):
+                passed = False
+        elif requires_state_size:
+            report["state_size_render"] = {
+                "passed": False,
+                "error": "missing stateSizeRender.report.json",
+            }
+            passed = False
+        report["passed"] = passed
 
     status = "PASS" if passed else "FAIL"
     print(f"[{status}] {report['name']}: max-abs-diff={max_diff:.3f} "
