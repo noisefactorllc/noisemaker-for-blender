@@ -67,6 +67,7 @@ def render_gap028():
         raise AssertionError(f"gap028: expected size {SIZE}, got {result['size']}")
     if result["alpha_nonzero"] == 0 or not result["color_varied"]:
         raise AssertionError("gap028: blank last frame")
+    return result
 
 
 def render_last_frame(source, texture, frames):
@@ -134,6 +135,7 @@ def run():
     return None
 
 
-if bpy.app.background:
-    raise RuntimeError("run without --background: this script draws with the GPU")
-bpy.app.timers.register(run, first_interval=0.5)
+if __name__ == "__main__":
+    if bpy.app.background:
+        raise RuntimeError("run without --background: this script draws with the GPU")
+    bpy.app.timers.register(run, first_interval=0.5)

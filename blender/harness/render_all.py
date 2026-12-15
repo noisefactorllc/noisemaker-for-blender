@@ -26,6 +26,7 @@ from noisemaker_blender.backend.gpu_backend import GpuBackend          # noqa: E
 from noisemaker_blender.runtime import graph_loader, pipeline, pngio   # noqa: E402
 from noisemaker_blender.runtime.session import Program, RenderSession  # noqa: E402
 from noisemaker_blender.compiler import compile_graph                  # noqa: E402
+from test_function_state_size_render import host_info, render_gap028  # noqa: E402
 
 
 def render_rectangular(graph, shaders_root, width, height, time, frames, timestep, samples):
@@ -47,6 +48,22 @@ def render_rectangular(graph, shaders_root, width, height, time, frames, timeste
         return captured if samples is not None else session.backend.read_surface(graph.render_surface)
 
 
+def run_gap028_report(out_dir):
+    report = {"host": host_info(), "passed": False}
+    print("STATE SIZE RENDER HOST " + json.dumps(report["host"]), flush=True)
+    try:
+        report["result"] = render_gap028()
+        report["passed"] = True
+        print("STATE SIZE RENDER PASS", flush=True)
+    except Exception as e:
+        report["error"] = repr(e)
+        raise
+    finally:
+        with open(os.path.join(out_dir, "stateSizeRender.report.json"), "w") as handle:
+            json.dump(report, handle, indent=2)
+            handle.write("\n")
+
+
 def run():
     size = int(os.environ.get("NM_SIZE", "256"))
     width = int(os.environ.get("NM_WIDTH", size))
@@ -61,6 +78,8 @@ def run():
     sample_every = int(os.environ.get("NM_SAMPLE_EVERY", "0"))
     jobs = json.loads(os.environ["NM_JOBS"])
     bindings = json.loads(os.environ.get("NM_INPUT_BINDINGS", "{}"))
+    if jobs and not bpy.app.background:
+        run_gap028_report(os.path.dirname(jobs[0]["out"]))
     default_root = os.path.join(ADDON, "shaders", "effects")
     for job in jobs:
         try:

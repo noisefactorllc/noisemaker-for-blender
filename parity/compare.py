@@ -129,6 +129,11 @@ def main() -> int:
         "passed": passed,
     }
 
+    if args.report:
+        state_size = args.report.parent / "stateSizeRender.report.json"
+        if state_size.exists():
+            report["state_size_render"] = json.loads(state_size.read_text())
+
     status = "PASS" if passed else "FAIL"
     print(f"[{status}] {report['name']}: max-abs-diff={max_diff:.3f} "
           f"mean-abs-diff={mean_diff:.4f} ssim={ssim:.5f} "
