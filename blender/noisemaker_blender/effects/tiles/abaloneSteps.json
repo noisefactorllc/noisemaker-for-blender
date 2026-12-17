@@ -1,0 +1,103 @@
+{
+  "name": "Abalone Steps",
+  "namespace": "tiles",
+  "func": "abaloneSteps",
+  "tags": [
+    "geometric"
+  ],
+  "defaultProgram": "search tiles\n\nabaloneSteps().write(o0)\nrender(o0)",
+  "tiling": "exact",
+  "loopLevel": "exact",
+  "globals": {
+    "zoom": {
+      "type": "float",
+      "default": 1,
+      "uniform": "zoom",
+      "min": 0.35,
+      "max": 3,
+      "ui": {
+        "category": "view",
+        "control": "slider"
+      }
+    },
+    "angle": {
+      "type": "float",
+      "default": 0,
+      "uniform": "angle",
+      "min": 0,
+      "max": 1,
+      "ui": {
+        "category": "view",
+        "control": "slider"
+      }
+    },
+    "phase": {
+      "type": "float",
+      "default": 0,
+      "uniform": "phase",
+      "min": 0,
+      "max": 1,
+      "ui": {
+        "category": "view",
+        "control": "slider"
+      }
+    },
+    "shape": {
+      "type": "float",
+      "default": 0.5,
+      "uniform": "shape",
+      "min": 0,
+      "max": 1,
+      "ui": {
+        "category": "geometry",
+        "control": "slider"
+      }
+    },
+    "relief": {
+      "type": "float",
+      "default": 0.68,
+      "uniform": "relief",
+      "min": 0,
+      "max": 1,
+      "ui": {
+        "category": "geometry",
+        "control": "slider"
+      }
+    },
+    "motion": {
+      "type": "float",
+      "default": 0.72,
+      "uniform": "motion",
+      "min": 0,
+      "max": 1,
+      "ui": {
+        "category": "motion",
+        "control": "slider"
+      }
+    },
+    "hue": {
+      "type": "float",
+      "default": 0,
+      "uniform": "hue",
+      "min": 0,
+      "max": 1,
+      "ui": {
+        "category": "color",
+        "control": "slider"
+      }
+    }
+  },
+  "passes": [
+    {
+      "name": "render",
+      "program": "tileAbaloneSteps",
+      "inputs": {},
+      "outputs": {
+        "fragColor": "outputTex"
+      },
+      "uniforms": {},
+      "blend": false
+    }
+  ],
+  "textures": {}
+}

@@ -43,6 +43,7 @@ const OUT_DIR = process.env.NM_OUT_DIR
 
 const NAMESPACES = [
   'classicNoisedeck', 'filter', 'filter3d', 'mixer', 'points', 'render', 'synth', 'synth3d',
+  'tiles',
 ]
 
 // GLSL type -> (createInfo type, std140 size bytes, std140 align bytes)

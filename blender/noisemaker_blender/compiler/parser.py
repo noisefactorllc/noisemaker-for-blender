@@ -67,6 +67,7 @@ VALID_NAMESPACES = (
     "points",
     "synth3d",
     "filter3d",
+    "tiles",
     "user",
 )
 _VALID_NAMESPACES_SET = frozenset(VALID_NAMESPACES)

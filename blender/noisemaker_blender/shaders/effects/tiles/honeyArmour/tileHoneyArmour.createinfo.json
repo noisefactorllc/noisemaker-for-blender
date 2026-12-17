@@ -1,0 +1,56 @@
+{
+  "pushConstants": [
+    [
+      "VEC2",
+      "fullResolution"
+    ],
+    [
+      "VEC2",
+      "tileOffset"
+    ],
+    [
+      "FLOAT",
+      "time"
+    ],
+    [
+      "FLOAT",
+      "zoom"
+    ],
+    [
+      "FLOAT",
+      "angle"
+    ],
+    [
+      "FLOAT",
+      "phase"
+    ],
+    [
+      "FLOAT",
+      "shape"
+    ],
+    [
+      "FLOAT",
+      "relief"
+    ],
+    [
+      "FLOAT",
+      "motion"
+    ],
+    [
+      "FLOAT",
+      "hue"
+    ]
+  ],
+  "samplers": [],
+  "fragmentOut": [
+    [
+      0,
+      "VEC4",
+      "fragColor"
+    ]
+  ],
+  "uniformAliases": {},
+  "std140Bytes": 48,
+  "ubo": false,
+  "notes": []
+}

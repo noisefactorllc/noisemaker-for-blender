@@ -23,7 +23,7 @@ set -euo pipefail
 
 NUMPY_VERSION=2.4.6
 PILLOW_VERSION=12.3.0
-REFERENCE_URL=https://github.com/noisefactorllc/noisemaker.git
+REFERENCE_URL=${NM_REFERENCE_URL:-https://github.com/noisefactorllc/noisemaker.git}
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$repo"
@@ -102,39 +102,45 @@ add_unit() {
   unit_selection+=("$1")
 }
 add_gate() { [[ "$seen" == *$'\n'"gate:$1"$'\n'* ]] || { seen+="gate:$1"$'\n'; gate_selection+=("$1"); }; }
+# A changed path either matches a suite prefix, which selects the suites, or
+# (for a file name that a suite mentions) joins the suites that name it.
+map_changed_path() {
+  local p="$1" mapped=0 t
+  case "$p" in
+    parity/test_*.py)
+      if [[ -f "$p" ]]; then
+        add_unit "$p"
+      else
+        # A removed parity test module cannot run itself; the compiler parity
+        # gates guard the corpus and compiler behavior it covered.
+        for t in lex parse compile expanded graph; do add_gate "$t"; done
+      fi
+      mapped=1 ;;
+    parity/*|blender/noisemaker_blender/compiler/*|\
+    blender/noisemaker_blender/effects/*|blender/noisemaker_blender/shaders/*)
+      # Helper imports and generated resources cannot be mapped by their
+      # literal paths to every covering unit suite. Run all units and gates.
+      run_all=1
+      mapped=1 ;;
+    blender/harness/*) run_pngread=1; mapped=1 ;;
+  esac
+  if (( ! mapped )) && [[ -f "$p" ]]; then
+    shopt -s nullglob
+    for t in parity/test_*.py; do
+      grep -qF -- "$p" "$t" 2>/dev/null && { add_unit "$t"; mapped=1; }
+    done
+    shopt -u nullglob
+  fi
+  (( mapped )) || all_mapped=0
+}
+
 if [[ -n "${NM_CHANGED_FILES:-}" && -n "${NM_CHANGED_FILES//[[:space:]]/}" ]]; then
   run_all=0
   all_mapped=1
   while IFS= read -r p; do
     p="${p%$'\r'}"
     [[ -n "$p" ]] || continue
-    hit=0
-    case "$p" in
-      parity/test_*.py)
-        if [[ -f "$p" ]]; then
-          add_unit "$p"
-        else
-          # A removed parity test module cannot run itself; the compiler
-          # parity gates guard the corpus and compiler behavior it covered.
-          for g in lex parse compile expanded graph; do add_gate "$g"; done
-        fi
-        hit=1 ;;
-      parity/*|blender/noisemaker_blender/compiler/*|\
-      blender/noisemaker_blender/effects/*|blender/noisemaker_blender/shaders/*)
-        # Helper imports and generated resources cannot be mapped by their
-        # literal paths to every covering unit suite. Run all units and gates.
-        run_all=1
-        hit=1 ;;
-      blender/harness/*) run_pngread=1; hit=1 ;;
-    esac
-    if [[ -f "$p" ]]; then
-      shopt -s nullglob
-      for t in parity/test_*.py; do
-        grep -qF -- "$p" "$t" 2>/dev/null && { add_unit "$t"; hit=1; }
-      done
-      shopt -u nullglob
-    fi
-    (( hit )) || all_mapped=0
+    map_changed_path "$p"
   done <<<"$NM_CHANGED_FILES"
   if (( ! all_mapped )); then
     # Some changed path maps to no suite; keep full coverage.
@@ -169,7 +175,7 @@ test_shards="$shard_count"
 if (( sharded )); then
   # Trailing shards take gate slices and each regenerate only the golden kinds
   # those gates read; the leading shards take test slices.
-  gate_shards=3
+  gate_shards=4
   if (( shard_count - gate_shards < 1 )); then gate_shards=$(( shard_count - 1 )); fi
   test_shards=$(( shard_count - gate_shards ))
 fi
@@ -184,22 +190,80 @@ fi
 failed=()
 summary=()
 
+ensure_reference() {
+  (( REFERENCE_READY )) && return 0
+  pin="$(tr -d '[:space:]' < parity/reference-revision)"
+  [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || fail "parity/reference-revision does not hold a full commit SHA"
+  ref="$work/noisemaker"
+  # Prefer a reference checkout that is already on disk: a shard must not spend
+  # its budget on the network. Then fetch only the pinned commit, and fall back
+  # to a bounded blob-less clone. Every network step is bounded so an
+  # unreachable remote fails fast instead of consuming the shard's time limit.
+  local src="" cand
+  for cand in ${NM_REFERENCE_LOCAL:+"$NM_REFERENCE_LOCAL"} \
+              "$(dirname "$repo")/noisemaker"; do
+    [[ -d "$cand" ]] || continue
+    if timeout 10 git -C "$cand" cat-file -e "$pin^{commit}" 2>/dev/null; then src="$cand"; break; fi
+  done
+  git init --quiet "$ref"
+  if [[ -n "$src" ]]; then
+    timeout 60 git -C "$ref" fetch --quiet --no-tags "file://$src" "$pin" 2>/dev/null \
+      || timeout 60 git -C "$ref" fetch --quiet --no-tags "$src" "$pin"
+    printf 'reference: local checkout at %s (pin %s)\n' "$src" "$pin"
+  else
+    git -C "$ref" remote add origin "$REFERENCE_URL"
+    if ! timeout 60 git -C "$ref" fetch --quiet --no-tags --depth 1 origin "$pin" 2>/dev/null; then
+      rm -rf "$ref"
+      timeout 90 git clone --quiet --filter=blob:none --no-checkout "$REFERENCE_URL" "$ref" \
+        || fail "reference revision $pin (parity/reference-revision) not found in $REFERENCE_URL"
+    fi
+    printf 'reference: %s (pin %s)\n' "$REFERENCE_URL" "$pin"
+  fi
+  ref_sha="$(git -C "$ref" rev-parse --verify --quiet "$pin^{commit}")" \
+    || fail "reference revision $pin (parity/reference-revision) not found in $REFERENCE_URL"
+  git -C "$ref" -c advice.detachedHead=false checkout --quiet --detach "$ref_sha"
+  printf 'reference: %s at %s (pin %s)\n' "$REFERENCE_URL" "$ref_sha" "$pin"
+  export NM_REFERENCE_ROOT="$ref"
+  REFERENCE_READY=1
+}
+
+# A shard needs the reference only when its slice runs a suite that reads the
+# reference or one of the compiler gates. Every other shard skips the fetch.
+all_modules=()
+while IFS= read -r m; do all_modules+=("$m"); done \
+  < <(cd parity && LC_ALL=C ls test_*.py | sed 's/\.py$//')
+ref_modules=()
+while IFS= read -r m; do ref_modules+=("$m"); done \
+  < <(grep -l 'NM_REFERENCE_ROOT\|reference-revision' parity/test_*.py \
+      | sed 's|parity/||; s|\.py$||' | LC_ALL=C sort)
+
+uses_reference() {
+  local base entry
+  if (( run_all )); then
+    # A test shard runs a round-robin slice of cases from every module of the
+    # selection, so any reference-reading module can land in any shard.
+    (( ${#ref_modules[@]} ))
+    return
+  fi
+  for base in "${unit_selection[@]}"; do
+    base="$(basename "$base" .py)"
+    for entry in "${ref_modules[@]}"; do
+      [[ "$entry" == "$base" ]] && return 0
+    done
+  done
+  return 1
+}
+
+REFERENCE_READY=0
+
 if (( run_all )) || (( ${#gate_selection[@]} > 0 )) || [[ "$seen" == *"unit:parity/test_parity_summary.py"* ||
     "$seen" == *"unit:parity/test_artistic_matrix.py"* ]]; then
-pin="$(tr -d '[:space:]' < parity/reference-revision)"
-[[ "$pin" =~ ^[0-9a-f]{40}$ ]] || fail "parity/reference-revision does not hold a full commit SHA"
-ref="$work/noisemaker"
-git clone --quiet --filter=blob:none --no-checkout "$REFERENCE_URL" "$ref"
-ref_sha="$(git -C "$ref" rev-parse --verify --quiet "$pin^{commit}")" \
-  || fail "reference revision $pin (parity/reference-revision) not found in $REFERENCE_URL"
-git -C "$ref" -c advice.detachedHead=false checkout --quiet --detach "$ref_sha"
-printf 'reference: %s at %s (pin %s)\n' "$REFERENCE_URL" "$ref_sha" "$pin"
-export NM_REFERENCE_ROOT="$ref"
+if uses_reference; then ensure_reference; fi
 fi
 
 step "parity/test_*.py (unittest)"
 if (( run_all )); then
-if ! NM_TEST_SHARDS="$test_shards" "$vpy" - "$repo/parity" "$work/unit.summary" <<'PY'
+if ! NM_TEST_SHARDS="$shard_count" "$vpy" - "$repo/parity" "$work/unit.summary" <<'PY'
 import collections
 import os
 import pathlib
@@ -226,11 +290,12 @@ def flatten(s):
 
 
 if count > 1:
-    # One suite slice per test shard; their union is every suite of the
-    # selection. Slicing by suite keeps each shard from importing the whole
-    # selection, which is the bulk of a shard's fixed cost.
-    stems = [m for i, m in enumerate(expected) if i % count == index and index < count]
-    suite = unittest.TestSuite(loader.loadTestsFromNames(stems)) if stems else unittest.TestSuite()
+    # A shard runs a round-robin slice of individual test cases: a suite whose
+    # cases are expensive is then spread over the shards instead of loading one
+    # shard with all of it. The union of the shards is every case selected.
+    universe = list(flatten(loader.loadTestsFromNames(expected)))
+    suite = unittest.TestSuite(t for i, t in enumerate(universe)
+                               if i % count == index and index < count)
 else:
     suite = full = loader.discover(str(start), pattern="test_*.py")
 
@@ -366,14 +431,15 @@ fi
 gate_list=(lex parse compile expanded graph)
 if (( ! run_all )); then gate_list=("${gate_selection[@]}"); fi
 if (( sharded )); then
-  # Trailing shards each regenerate the goldens and run their gate slice:
-  # lex+parse, compile, expanded+graph. The leading shards take test slices.
+  # Trailing shards each regenerate the goldens their gate slice reads:
+  # lex+parse, compile, expanded, graph. The leading shards take test slices.
   if (( shard_index >= test_shards )); then
     gi=$(( shard_index - test_shards ))
     case "$gi" in
       0) want=(lex parse) ;;
       1) want=(compile) ;;
-      *) want=(expanded graph) ;;
+      2) want=(expanded) ;;
+      *) want=(graph) ;;
     esac
     selected=("${gate_list[@]}")
     gate_list=()
@@ -392,6 +458,7 @@ if (( sharded )); then
 fi
 if (( ${#gate_list[@]} )); then
 step "parity/compiler/check_*.py against the reference compiler"
+ensure_reference
 # The goldens are written into a scratch copy so the checkout's parity/out/
 # is left alone.
 gates="$work/gates"
@@ -410,7 +477,7 @@ for gate in "${gate_list[@]}"; do
     graph) regen_kinds+=" graph" ;;
   esac
 done
-NM_REGEN_KINDS="$regen_kinds" NM_REFERENCE_ROOT="$ref" bash "$gates/parity/regen-compiler-goldens.sh"
+NM_REGEN_KINDS="$regen_kinds" NM_REFERENCE_ROOT="${NM_REFERENCE_ROOT}" bash "$gates/parity/regen-compiler-goldens.sh"
 
 for gate in "${gate_list[@]}"; do
   status=0
