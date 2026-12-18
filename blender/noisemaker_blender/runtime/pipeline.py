@@ -762,27 +762,56 @@ def _clamp_graph_volume_sizes(graph, max_texture_size):
                 uniforms[name] = _clamp_volume_size(value, max_texture_size)
 
 
+def _condition_uniform(p, lookup, name):
+    """Read a condition uniform off the pass first, then the global lookup.
+
+    Mirrors reference Pipeline.shouldSkipPass: a pass value that is present and
+    not None wins; the global table is only a fallback when the pass does not
+    carry that uniform.
+    """
+    uniforms = p.get("uniforms") or {}
+    if name in uniforms and uniforms[name] is not None:
+        return uniforms[name]
+    return lookup.get(name)
+
+
+def _condition_equals(actual, expected):
+    """Compare condition values with the reference's strict equality (`===`).
+
+    Python `==` matches False to 0 and True to 1; the reference does not.
+    Arrays and objects also compare by identity under `===`.
+    """
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return isinstance(actual, bool) and isinstance(expected, bool) and actual == expected
+    if isinstance(actual, (list, tuple, dict)) or isinstance(expected, (list, tuple, dict)):
+        return actual is expected
+    return actual == expected
+
+
 def should_skip(p, lookup):
-    """Mirror reference Pipeline.shouldSkipPass — conditions are read ONLY off the pass
-    object. As of reference 0ed489ec, expander.js sets `conditions: passDef.conditions` on
-    each graph pass it builds (pointsRender/pointsBillboardRender's per-viewMode deposit
-    variants, and pointsBillboardRender's `deposit` (additive) vs `deposit_alpha`
+    """Mirror reference Pipeline.shouldSkipPass — conditions are read off the pass
+    object, with the global lookup only as a fallback. As of reference 0ed489ec,
+    expander.js sets `conditions: passDef.conditions` on each graph pass it builds
+    (pointsRender/pointsBillboardRender's per-viewMode deposit variants, and
+    pointsBillboardRender's `deposit` (additive) vs `deposit_alpha`
     (premult-over) blendMode split, are what actually exercises this) — expander.py mirrors
     that, so `pass.conditions` IS set at runtime for any effect whose definition carries one.
     We do NOT resolve conditions from the registry/def; we only honor an inline `conditions`
-    a pass dict literally carries, matching the reference exactly."""
+    a pass dict literally carries, matching the reference exactly.
+
+    Callers must pass the pass with its uniforms already resolved
+    (`_resolve_pass_uniforms`), because automated condition uniforms are
+    descriptors until then."""
     if p.get("skip") or p.get("_skip"):
         return True
     conds = p.get("conditions")
     if not conds:
         return False
     for c in conds.get("skipIf", []):
-        v = lookup.get(c["uniform"], (p.get("uniforms") or {}).get(c["uniform"]))
-        if v == c.get("equals"):
+        if _condition_equals(_condition_uniform(p, lookup, c["uniform"]), c.get("equals")):
             return True
     for c in conds.get("runIf", []):
-        v = lookup.get(c["uniform"], (p.get("uniforms") or {}).get(c["uniform"]))
-        if v != c.get("equals"):
+        if not _condition_equals(_condition_uniform(p, lookup, c["uniform"]), c.get("equals")):
             return True
     return False
 
@@ -1423,11 +1452,13 @@ class FrameStepper:
         for i, p in enumerate(self.graph.passes):
             if (i in self.step_passes) != simulation:
                 continue
-            if should_skip(p, lookup):
-                continue
             effective_pass = _resolve_pass_uniforms(
                 p, tt, external_state or {}, legacy=bool(getattr(self.graph, "data", {}).get("legacyEdition")), frame_state=engine)
             resolve_pass_viewport(effective_pass, self.width, self.height, cache_holder=p)
+            # Conditions read the pass's own resolved uniforms, like the
+            # reference executeGraphPass (resolve, then shouldSkipPass).
+            if should_skip(effective_pass, lookup):
+                continue
             effective_lookup = dict(engine)
             effective_lookup.update(effective_pass.get("uniforms") or {})
             count = resolve_repeat_count(effective_pass, effective_lookup)
