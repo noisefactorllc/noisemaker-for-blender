@@ -443,8 +443,6 @@ class RenderSession:
         self._gpu_mutated = True
         self.backend.frame_begin()
         for render_pass in self.graph.passes:
-            if pipeline.should_skip(render_pass, lookup):
-                continue
             effective = pipeline._resolve_pass_uniforms(
                 render_pass, time, external_state or {},
                 legacy=bool(self.graph.data.get("legacyEdition")), frame_state=engine)
@@ -460,6 +458,10 @@ class RenderSession:
                 effective["uniforms"]["imageSize"] = [media.width, media.height]
                 effective["uniforms"]["inputPremultiplied"] = int(
                     media.alpha_mode == "premultiplied")
+            # Conditions read the pass's own resolved uniforms, like the
+            # reference executeGraphPass (resolve, then shouldSkipPass).
+            if pipeline.should_skip(effective, lookup):
+                continue
             effective_lookup = dict(engine)
             effective_lookup.update(effective.get("uniforms") or {})
             for _ in range(pipeline.resolve_repeat_count(effective, effective_lookup)):

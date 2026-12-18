@@ -762,25 +762,34 @@ def _clamp_graph_volume_sizes(graph, max_texture_size):
                 uniforms[name] = _clamp_volume_size(value, max_texture_size)
 
 
+_MISSING_CONDITION = object()
+
+
 def _condition_uniform(p, lookup, name):
     """Read a condition uniform off the pass first, then the global lookup.
 
     Mirrors reference Pipeline.shouldSkipPass: a pass value that is present and
     not None wins; the global table is only a fallback when the pass does not
-    carry that uniform.
+    carry that uniform. A uniform in neither table stays distinct from a null
+    value, because the reference compares a missing value as undefined.
     """
     uniforms = p.get("uniforms") or {}
     if name in uniforms and uniforms[name] is not None:
         return uniforms[name]
-    return lookup.get(name)
+    if name in lookup:
+        return lookup[name]
+    return _MISSING_CONDITION
 
 
 def _condition_equals(actual, expected):
     """Compare condition values with the reference's strict equality (`===`).
 
     Python `==` matches False to 0 and True to 1; the reference does not.
-    Arrays and objects also compare by identity under `===`.
+    Arrays and objects also compare by identity under `===`, and a missing
+    value matches nothing.
     """
+    if actual is _MISSING_CONDITION or expected is _MISSING_CONDITION:
+        return False
     if isinstance(actual, bool) or isinstance(expected, bool):
         return isinstance(actual, bool) and isinstance(expected, bool) and actual == expected
     if isinstance(actual, (list, tuple, dict)) or isinstance(expected, (list, tuple, dict)):
