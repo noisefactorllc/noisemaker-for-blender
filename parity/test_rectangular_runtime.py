@@ -51,7 +51,7 @@ class RectangularRuntimeTests(unittest.TestCase):
         self.assertEqual(backend.last_engine["invFullResolution"], [1 / 320, 1 / 180])
         self.assertEqual(
             backend.last_pass["viewportResolved"],
-            {"x": 1, "y": 90, "w": 160, "h": 90},
+            {"x": 0, "y": 90, "w": 160, "h": 90},
         )
 
     def test_frame_stepper_uses_rectangular_backend_dimensions(self):
@@ -96,7 +96,7 @@ class RectangularRuntimeTests(unittest.TestCase):
         self.assertEqual(backend.last_engine["resolution"], [64.0, 64.0])
         self.assertEqual(
             backend.last_pass["viewportResolved"],
-            {"x": 1, "y": 32, "w": 32, "h": 32},
+            {"x": 0, "y": 32, "w": 32, "h": 32},
         )
 
     def test_default_view_globals_match_column_major_projection(self):
@@ -135,7 +135,79 @@ class RectangularRuntimeTests(unittest.TestCase):
     def test_viewport_resolves_axis_specific_screen_dimensions(self):
         render_pass = {"viewport": {"x": 0, "y": 0, "w": "50%", "h": "50%"}}
         box = pipeline.resolve_pass_viewport(render_pass, 257, 129)
-        self.assertEqual(box, {"x": 1, "y": 1, "w": 128, "h": 64})
+        self.assertEqual(box, {"x": 0, "y": 0, "w": 128, "h": 64})
+
+    def test_zero_origin_viewports_resolve_to_zero(self):
+        # Reference Pipeline.resolvePassViewport resolves x and y with
+        # { min: 0 }: an authored zero origin stays 0 in every spec form,
+        # while w and h keep their 1 floor.
+        specs = (
+            {"x": 0, "y": 0, "width": 32, "height": 32},
+            {"x": 0, "y": 0, "width": "50%", "height": "50%"},
+            {"x": "0%", "y": "0%", "w": 32, "h": 32},
+            {"x": {"param": "off", "default": 0}, "y": 0, "w": 32, "h": 32},
+        )
+        for spec in specs:
+            render_pass = {"viewport": spec, "uniforms": {"off": 0}}
+            self.assertEqual(
+                pipeline.resolve_pass_viewport(render_pass, 64, 64),
+                {"x": 0, "y": 0, "w": 32, "h": 32},
+                spec,
+            )
+
+    def test_texture_dimensions_keep_the_one_pixel_floor(self):
+        # Texture size resolution (and every other resolve_dimension caller)
+        # keeps the default minimum of 1.
+        for spec in (0, -8, "0%", {"param": "off", "default": 0}, {"scale": 0}):
+            self.assertEqual(pipeline.resolve_dimension(spec, 64, {"off": 0, "zoom": 0}), 1, spec)
+
+    def test_backend_viewport_box_resolves_zero_origin_expressions(self):
+        # _resolve_pass_viewport_box's expression path (no viewportResolved box)
+        # resolves x and y with the same { min: 0 } origin floor.
+        import types
+
+        saved = {k: sys.modules.get(k) for k in (
+            "gpu", "gpu.types", "gpu_extras", "gpu_extras.batch",
+            "noisemaker_blender.backend.shader_build",
+            "noisemaker_blender.backend.gpu_backend")}
+        try:
+            gpu_types = types.ModuleType("gpu.types")
+            for sym in ("GPUOffScreen", "GPUFrameBuffer", "GPUVertFormat", "GPUVertBuf",
+                        "GPUBatch", "GPUUniformBuf", "GPUTexture", "Buffer",
+                        "GPUShaderCreateInfo", "GPUStageInterfaceInfo"):
+                setattr(gpu_types, sym, object)
+            gpu_extras = types.ModuleType("gpu_extras")
+            gpu_batch = types.ModuleType("gpu_extras.batch")
+            gpu_batch.batch_for_shader = lambda *a, **kw: None
+            for name, module in (("gpu", types.ModuleType("gpu")),
+                                 ("gpu.types", gpu_types),
+                                 ("gpu_extras", gpu_extras),
+                                 ("gpu_extras.batch", gpu_batch)):
+                sys.modules[name] = module
+            sys.modules.pop("noisemaker_blender.backend.shader_build", None)
+            sys.modules.pop("noisemaker_blender.backend.gpu_backend", None)
+
+            from noisemaker_blender.backend.gpu_backend import GpuBackend
+
+            backend = GpuBackend.__new__(GpuBackend)
+            backend.size = backend.width = backend.height = 64
+            cases = (
+                ({"x": "0%", "y": "0%", "w": 32, "h": 32}, {}),
+                ({"x": {"param": "off", "default": 0}, "y": 0, "w": 32, "h": 32}, {"off": 0}),
+            )
+            for viewport, uniforms in cases:
+                self.assertEqual(
+                    backend._resolve_pass_viewport_box(
+                        {"viewport": viewport}, uniforms, 64, 64),
+                    (0, 0, 32, 32),
+                    viewport,
+                )
+        finally:
+            for key, prev in saved.items():
+                if prev is None:
+                    sys.modules.pop(key, None)
+                else:
+                    sys.modules[key] = prev
 
     def test_size_alias_matches_explicit_square_session(self):
         program = api.Program.from_graph("square", graph())

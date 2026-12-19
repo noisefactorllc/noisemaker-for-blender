@@ -874,8 +874,13 @@ def _transform_dimension_number(value, spec):
     return value if _finite_dimension_number(value) else None
 
 
-def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned=None):
+def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned=None,
+                      minimum=1):
     """Resolve an authored dimension expression against screen size and uniforms.
+
+    ``minimum`` is the resolved floor, mirroring the reference's
+    ``options.min`` (1 by default, 0 for pass-viewport origins). A non-finite
+    value falls back to 1, as the reference does.
 
     ``'input'`` and ``'resolution'`` are validator-accepted dimension keywords
     (DIM_KEYWORDS in the reference effect-validator) whose historical
@@ -884,13 +889,14 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
     """
     if uniforms is None:
         uniforms = {}
+    floor = minimum if _finite_dimension_number(minimum) else 1
     if isinstance(spec, (int, float)) and not isinstance(spec, bool):
-        return max(1, int(math.floor(spec)))
+        return max(floor, int(math.floor(spec)))
     if isinstance(spec, str):
         if spec in ("screen", "auto", "input", "resolution"):
             return screen_size
         if spec.endswith("%"):
-            return max(1, int(math.floor(screen_size * float(spec[:-1]) / 100.0)))
+            return max(floor, int(math.floor(screen_size * float(spec[:-1]) / 100.0)))
         _record_dimension_fallback(spec, screen_size, diagnostics, warned)
         return screen_size
     if isinstance(spec, dict):
@@ -912,12 +918,12 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
             if (spec.get("power") is not None or spec.get("multiply") is not None) \
                     and uniforms.get(spec["param"]) is None and _finite_dimension_number(spec.get("default")):
                 val = spec["default"]
-            return max(1, int(math.floor(val)))
+            return max(floor, int(math.floor(val)))
         if spec.get("screenDivide") is not None:
             div = uniforms.get(spec["screenDivide"], spec.get("default", 1)) or 1
             if not isinstance(div, (int, float)) or isinstance(div, bool) or not math.isfinite(div):
                 div = spec.get("default", 1) or 1
-            return max(1, int(round(screen_size / div)))
+            return max(floor, int(round(screen_size / div)))
         if spec.get("scale") is not None:
             computed = math.floor(screen_size * spec["scale"])
             clamp = spec.get("clamp")
@@ -926,7 +932,7 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
                     computed = max(clamp["min"], computed)
                 if clamp.get("max") is not None:
                     computed = min(clamp["max"], computed)
-            return max(1, computed)
+            return max(floor, computed)
     # An unknown object form (no param/screenDivide/scale key) keeps the
     # historical screen-size fallback but records it; an absent spec
     # (None) is a default, not an unknown form, and adds no diagnostic.
@@ -989,8 +995,11 @@ def resolve_pass_viewport(pass_obj, width, height, cache_holder=None):
         return spec
 
     uniforms = pass_obj.get("uniforms") or {}
-    x = resolve_dimension(spec.get("x", 0), width, uniforms) if spec.get("x") is not None else 0
-    y = resolve_dimension(spec.get("y", 0), height, uniforms) if spec.get("y") is not None else 0
+    # The reference resolves a pass viewport's x and y with { min: 0 }
+    # (resolvePassViewport) so an authored 0, "0%" or zero-valued { param }
+    # origin stays (0, 0); w and h keep the 1 floor.
+    x = resolve_dimension(spec.get("x", 0), width, uniforms, minimum=0) if spec.get("x") is not None else 0
+    y = resolve_dimension(spec.get("y", 0), height, uniforms, minimum=0) if spec.get("y") is not None else 0
     width_spec = spec.get("w", spec.get("width"))
     height_spec = spec.get("h", spec.get("height"))
     w = resolve_dimension(width_spec, width, uniforms) if width_spec is not None else width

@@ -191,13 +191,14 @@ class GpuBackend:
         return gpu.capabilities.max_texture_size_get()
 
     # ---- dimension resolution (reference/04 §resolveDimension) -------------
-    def resolve_dim(self, spec, uniforms, axis="width"):
+    def resolve_dim(self, spec, uniforms, axis="width", minimum=1):
         _, warned_dim, _ = self._diagnostic_state()
         screen_size = (getattr(self, "height", self.size) if axis == "height"
                        else getattr(self, "width", self.size))
         return resolve_dimension(spec, screen_size, uniforms,
                                  diagnostics=self.diagnostics,
-                                 warned=warned_dim)
+                                 warned=warned_dim,
+                                 minimum=minimum)
 
     def _fmt(self, spec):
         diag, _, warned_fmt = self._diagnostic_state()
@@ -705,8 +706,10 @@ class GpuBackend:
         if numeric:
             vx, vy = int(vx_spec), int(vy_spec)
         else:
-            vx = self.resolve_dim(vx_spec, merged) if vp.get("x") is not None else 0
-            vy = self.resolve_dim(vy_spec, merged) if vp.get("y") is not None else 0
+            # Origins resolve with the reference's { min: 0 } floor, so an
+            # authored "0%" or zero-valued { param } origin stays 0.
+            vx = self.resolve_dim(vx_spec, merged, minimum=0) if vp.get("x") is not None else 0
+            vy = self.resolve_dim(vy_spec, merged, minimum=0) if vp.get("y") is not None else 0
         if isinstance(w_spec, (int, float)) and not isinstance(w_spec, bool) \
                 and isinstance(h_spec, (int, float)) and not isinstance(h_spec, bool):
             return vx, vy, int(w_spec), int(h_spec)
