@@ -25,6 +25,8 @@ stdlib-only and self-contained.
 
 from __future__ import annotations
 
+import math
+
 # Each entry: {amp, freq, offset, phase, mode}. ``mode`` is already mapped to the
 # classicNoisedeck convention (0=none, 1=hsv, 2=oklab, 3=rgb). Order matches the
 # reference PALETTES array exactly (1-based index == position + 1).
@@ -142,6 +144,17 @@ _PALETTES = [
 ]
 
 
+def _is_integer_index(value):
+    """True when ``value`` is an integer, matching ``Number.isInteger``."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value) and value.is_integer()
+    return False
+
+
 def expand_palette(index):
     """Expand a 1-based palette ``index`` into classicNoisedeck uniform values.
 
@@ -149,10 +162,10 @@ def expand_palette(index):
     ``palettePhase`` (3-element lists) and ``paletteMode`` (int), or ``None`` if
     the index is out of range (including <= 0), mirroring the reference.
     """
-    if index <= 0 or index > len(_PALETTES):
+    if not _is_integer_index(index) or index <= 0 or index > len(_PALETTES):
         return None
 
-    entry = _PALETTES[index - 1]
+    entry = _PALETTES[int(index) - 1]
 
     return {
         "paletteOffset": list(entry["offset"]),

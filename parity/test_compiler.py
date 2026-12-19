@@ -1690,8 +1690,8 @@ class CompilerTests(unittest.TestCase):
 
 class NonFiniteNumericTests(unittest.TestCase):
     """GAP-016: direct and let-bound non-finite numeric arguments match the
-    reference compiler at 70f83c893 (structural clone, clamp, JS number
-    strings in S002, and falsy NaN identifier extraction)."""
+    reference compiler (structural clone, finite check, JS number strings in
+    S002, default fallback, and falsy NaN identifier extraction)."""
 
     def _step_arg(self, result, op, name):
         for plan in result["plans"]:
@@ -1706,32 +1706,52 @@ class NonFiniteNumericTests(unittest.TestCase):
             for d in result["diagnostics"]
         ]
 
-    def test_direct_non_finite_scalars_format_js_names_and_identifiers(self):
+    def test_direct_non_finite_scalars_fall_back_to_the_default(self):
         cases = [
-            ("1 / 0", 100, "Infinity", "100", "Infinity"),
-            ("-1 / 0", 1, "-Infinity", "1", "-Infinity"),
-            ("0 / 0", None, "NaN", "NaN", "[Number]"),
-            ("-0", 1, "0", "1", "[Number]"),
+            ("1 / 0", "Infinity", "Infinity"),
+            ("-1 / 0", "-Infinity", "-Infinity"),
+            ("0 / 0", "NaN", "[Number]"),
         ]
-        for expr, expected_val, got_str, clamped_str, ident in cases:
+        for expr, got_str, ident in cases:
             with self.subTest(expr=expr):
                 res = compile(f"search synth\nnoise(scaleX: {expr}).write(o0)\nrender(o0)")
-                val = self._step_arg(res, "synth.noise", "scaleX")
-                if expr == "0 / 0":
-                    self.assertTrue(isinstance(val, float) and math.isnan(val))
-                else:
-                    self.assertEqual(val, expected_val)
+                self.assertEqual(self._step_arg(res, "synth.noise", "scaleX"), 75)
                 self.assertEqual(
                     self._diag_tuples(res),
                     [
                         (
                             "S002",
                             "warning",
-                            f"Argument out of range for 'scaleX' in noise() (got {got_str}, clamped to {clamped_str})",
+                            f"Argument out of range for 'scaleX' in noise() (got {got_str}, requires a finite number)",
                             ident,
                         )
                     ],
                 )
+
+        neg_zero = compile("search synth\nnoise(scaleX: -0).write(o0)\nrender(o0)")
+        self.assertEqual(self._step_arg(neg_zero, "synth.noise", "scaleX"), 1)
+        self.assertEqual(
+            self._diag_tuples(neg_zero),
+            [
+                (
+                    "S002",
+                    "warning",
+                    "Argument out of range for 'scaleX' in noise() (got 0, clamped to 1)",
+                    "[Number]",
+                )
+            ],
+        )
+
+    def test_color_constructor_non_finite_takes_the_default(self):
+        for expr in ("vec3(1 / 0, 0, 0)", "vec4(1 / 0, 0, 0, 1)", "vec3(0 / 0, 0, 0)"):
+            with self.subTest(expr=expr):
+                res = compile(
+                    f"search synth, filter\nnoise().tint(color: {expr}).write(o0)\nrender(o0)"
+                )
+                self.assertEqual(self._step_arg(res, "filter.tint", "color"), [1, 1, 1])
+                self.assertEqual(len(res["diagnostics"]), 1)
+                self.assertEqual(res["diagnostics"][0]["code"], "S002")
+                self.assertIn("requires a finite number", res["diagnostics"][0]["message"])
 
     def test_direct_neg_zero_and_unbounded_non_finite(self):
         neg_zero = compile("search synth\nnoise(speed: -0).write(o0)\nrender(o0)")
@@ -1740,51 +1760,29 @@ class NonFiniteNumericTests(unittest.TestCase):
         self.assertLess(math.copysign(1.0, speed), 0)
         self.assertEqual(neg_zero["diagnostics"], [])
 
-        unbounded_inf = compile("search synth\nnoise(loopOffset: 1 / 0).write(o0)\nrender(o0)")
-        self.assertEqual(self._step_arg(unbounded_inf, "synth.noise", "loopOffset"), float("inf"))
-        self.assertEqual(unbounded_inf["diagnostics"], [])
-
-        unbounded_nan = compile("search synth\nnoise(loopOffset: 0 / 0).write(o0)\nrender(o0)")
-        val = self._step_arg(unbounded_nan, "synth.noise", "loopOffset")
-        self.assertTrue(isinstance(val, float) and math.isnan(val))
-        self.assertEqual(
-            self._diag_tuples(unbounded_nan),
-            [
-                (
-                    "S002",
-                    "warning",
-                    "Argument out of range for 'loopOffset' in noise() (got NaN, clamped to NaN)",
-                    "[Number]",
+        for expr, got_str, ident in (("1 / 0", "Infinity", "Infinity"), ("0 / 0", "NaN", "[Number]")):
+            with self.subTest(expr=expr):
+                res = compile(f"search synth\nnoise(loopOffset: {expr}).write(o0)\nrender(o0)")
+                self.assertEqual(self._step_arg(res, "synth.noise", "loopOffset"), 300)
+                self.assertEqual(
+                    self._diag_tuples(res),
+                    [
+                        (
+                            "S002",
+                            "warning",
+                            f"Argument out of range for 'loopOffset' in noise() (got {got_str}, requires a finite number)",
+                            ident,
+                        )
+                    ],
                 )
-            ],
-        )
 
-    def test_let_non_finite_scalars_clamp_like_the_reference(self):
+    def test_let_non_finite_scalars_fall_back_to_defaults(self):
         cases = {
-            "1 / 0": {
-                "scaleX": 100,
-                "speed": 100,
-                "brightness": 10,
-                "loopOffset": float("inf"),
-            },
-            "-1 / 0": {
-                "scaleX": 1,
-                "speed": -100,
-                "brightness": 0,
-                "loopOffset": float("-inf"),
-            },
-            "0 / 0": {
-                "scaleX": "NaN",
-                "speed": "NaN",
-                "brightness": "NaN",
-                "loopOffset": "NaN",
-            },
+            "1 / 0": {"scaleX": 75, "speed": 25, "brightness": 1, "loopOffset": 300},
+            "-1 / 0": {"scaleX": 75, "speed": 25, "brightness": 1, "loopOffset": 300},
+            "0 / 0": {"scaleX": 75, "speed": 25, "brightness": 1, "loopOffset": 300},
         }
-        messages = {
-            "1 / 0": "got Infinity, clamped to",
-            "-1 / 0": "got -Infinity, clamped to",
-            "0 / 0": "got NaN, clamped to",
-        }
+        got = {"1 / 0": "Infinity", "-1 / 0": "-Infinity", "0 / 0": "NaN"}
         identifiers = {"1 / 0": "Infinity", "-1 / 0": "-Infinity", "0 / 0": "[Number]"}
         for expr, expected in cases.items():
             with self.subTest(expr=expr):
@@ -1797,7 +1795,7 @@ class NonFiniteNumericTests(unittest.TestCase):
                             "S002",
                             "warning",
                             "Argument out of range for 'scaleX' in noise() "
-                            f"({messages[expr]} {expected['scaleX']})",
+                            f"(got {got[expr]}, requires a finite number)",
                             identifiers[expr],
                         )
                     ],
@@ -1815,10 +1813,7 @@ class NonFiniteNumericTests(unittest.TestCase):
 
                 unbounded = compile(f"search synth\nlet x = {expr}\nnoise(loopOffset: x).write(o0)\nrender(o0)")
                 self._assert_let_value(self._step_arg(unbounded, "synth.noise", "loopOffset"), expected["loopOffset"])
-                if expected["loopOffset"] == "NaN":
-                    self.assertEqual(len(unbounded["diagnostics"]), 1)
-                else:
-                    self.assertEqual(unbounded["diagnostics"], [])
+                self.assertEqual(len(unbounded["diagnostics"]), 1)
 
     def _assert_let_value(self, actual, expected):
         self.assertEqual(actual["_varRef"], "x")
@@ -1829,10 +1824,10 @@ class NonFiniteNumericTests(unittest.TestCase):
 
     def test_let_chained_neg_zero_array_and_vec_values_survive(self):
         chained = compile("search synth\nlet a = 1 / 0\nlet b = a\nnoise(scaleX: b).write(o0)\nrender(o0)")
-        self.assertEqual(self._step_arg(chained, "synth.noise", "scaleX"), {"_varRef": "b", "value": 100})
+        self.assertEqual(self._step_arg(chained, "synth.noise", "scaleX"), {"_varRef": "b", "value": 75})
         self.assertEqual(
             chained["diagnostics"][0]["message"],
-            "Argument out of range for 'scaleX' in noise() (got Infinity, clamped to 100)",
+            "Argument out of range for 'scaleX' in noise() (got Infinity, requires a finite number)",
         )
         self.assertEqual(chained["diagnostics"][0]["identifier"], "Infinity")
 
@@ -1843,16 +1838,14 @@ class NonFiniteNumericTests(unittest.TestCase):
         self.assertEqual(neg_zero_let["diagnostics"], [])
 
         arr_let = compile("search synth\nlet a = [1 / 0, -0]\nnoise(scaleX: a).write(o0)\nrender(o0)")
-        arr = self._step_arg(arr_let, "synth.noise", "scaleX")
-        self.assertEqual(arr, [float("inf"), 0])
-        self.assertLess(math.copysign(1.0, arr[1]), 0)
-        self.assertEqual(arr_let["diagnostics"], [])
+        self.assertEqual(self._step_arg(arr_let, "synth.noise", "scaleX"), 75)
+        self.assertEqual(len(arr_let["diagnostics"]), 1)
+        self.assertEqual(arr_let["diagnostics"][0]["code"], "S002")
 
         vec_let = compile("search synth\nlet v = vec2(1 / 0, -0)\nmedia(imageSize: v).write(o0)\nrender(o0)")
-        vec = self._step_arg(vec_let, "synth.media", "imageSize")
-        self.assertEqual(vec, [float("inf"), 0])
-        self.assertLess(math.copysign(1.0, vec[1]), 0)
-        self.assertEqual(vec_let["diagnostics"], [])
+        self.assertEqual(self._step_arg(vec_let, "synth.media", "imageSize"), [1024, 1024])
+        self.assertEqual(len(vec_let["diagnostics"]), 1)
+        self.assertEqual(vec_let["diagnostics"][0]["code"], "S002")
 
         bool_let = compile("search synth\nlet x = 1 / 0\nnoise(ridges: x).write(o0)\nrender(o0)")
         self.assertIs(self._step_arg(bool_let, "synth.noise", "ridges"), True)
@@ -1862,32 +1855,26 @@ class NonFiniteNumericTests(unittest.TestCase):
         self.assertEqual(color_let["diagnostics"][0]["code"], "S002")
         self.assertEqual(color_let["diagnostics"][0]["identifier"], "Infinity")
 
-    def test_let_non_finite_define_promotion_normalizes_to_json_null(self):
+    def test_let_non_finite_define_promotion_uses_the_default(self):
         import json
         from noisemaker_blender.compiler import compile_graph
 
         huge = "1" + "0" * 400
-        tokens = {
-            "1 / 0": "Infinity",
-            "-1 / 0": "-Infinity",
-            "0 / 0": "NaN",
-            huge: "Infinity",
-            f"{huge} - {huge}": "NaN",
-        }
+        exprs = ("1 / 0", "-1 / 0", "0 / 0", huge, f"{huge} - {huge}")
         cases = (
-            ("noise", "loopOffset", "LOOP_OFFSET"),
-            ("noise", "type", "NOISE_TYPE"),
-            ("shape", "loopAOffset", "LOOP_A_OFFSET"),
+            ("noise", "loopOffset", "LOOP_OFFSET", 300),
+            ("noise", "type", "NOISE_TYPE", 10),
+            ("shape", "loopAOffset", "LOOP_A_OFFSET", 40),
         )
-        for effect, param, define_name in cases:
-            for expr, token in tokens.items():
+        for effect, param, define_name, default in cases:
+            for expr in exprs:
                 with self.subTest(effect=effect, param=param, expr=expr):
                     graph = compile_graph(
                         f"search synth\nlet v = {expr}\n{effect}({param}: v).write(o0)\nrender(o0)\n"
                     )
                     render_pass = graph["passes"][0]
-                    self.assertIn(f"__{define_name}_{token}", render_pass["program"])
-                    self.assertIsNone(render_pass["defines"][define_name])
+                    self.assertIn(f"__{define_name}_{default}", render_pass["program"])
+                    self.assertEqual(render_pass["defines"][define_name], default)
                     self.assertNotIn(param, render_pass["uniforms"])
                     self.assertEqual(json.loads(json.dumps(graph, allow_nan=False)), graph)
 

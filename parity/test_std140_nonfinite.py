@@ -17,7 +17,7 @@ from noisemaker_blender.compiler import compile_graph  # noqa: E402
 
 
 class Std140NonFinitePackingTests(unittest.TestCase):
-    def test_remap_let_nonfinite_array_keeps_components_at_the_boundary(self):
+    def test_remap_let_nonfinite_array_takes_the_parameter_default(self):
         graph = compile_graph(
             "search synth\n"
             "let t = [1 / 0, -0, 3, 4]\n"
@@ -25,11 +25,7 @@ class Std140NonFinitePackingTests(unittest.TestCase):
             "render(o0)\n"
         )
         remap_pass = next(p for p in graph["passes"] if p.get("effectKey") == "synth.remap")
-        zone0_bounds = remap_pass["uniforms"]["zone0_bounds"]
-        self.assertEqual(zone0_bounds[0], float("inf"))
-        self.assertEqual(zone0_bounds[1], 0)
-        self.assertLess(math.copysign(1.0, zone0_bounds[1]), 0)
-        self.assertEqual(zone0_bounds[2:], [3, 4])
+        self.assertEqual(remap_pass["uniforms"]["zone0_bounds"], [0, 0, 1, 1])
 
         createinfo_path = ROOT / "blender/noisemaker_blender/shaders/effects/synth/remap/remap.createinfo.json"
         blk = json.loads(createinfo_path.read_text(encoding="utf-8"))["uniformBlock"]
@@ -38,7 +34,13 @@ class Std140NonFinitePackingTests(unittest.TestCase):
 
         self.assertEqual(len(packed), slots * 4)
         base = blk["layout"]["zone0_bounds"]["slot"] * 4
-        self.assertEqual(packed[base:base + 4].tolist(), [float("inf"), -0.0, 3.0, 4.0])
+        self.assertEqual(packed[base:base + 4].tolist(), [0.0, 0.0, 1.0, 1.0])
+
+        # The packer keeps every component the boundary hands it, finite or not.
+        nonfinite = dict(remap_pass["uniforms"])
+        nonfinite["zone0_bounds"] = [float("inf"), -0.0, 3.0, 4.0]
+        packed_nonfinite = std140.pack_with_layout(nonfinite, blk["layout"], slots)
+        self.assertEqual(packed_nonfinite[base:base + 4].tolist(), [float("inf"), -0.0, 3.0, 4.0])
 
     def test_std140_pack_coerces_none_vector_components_to_zero(self):
         fields = [
@@ -130,9 +132,10 @@ class Std140NonFinitePackingTests(unittest.TestCase):
                 target_pass = next(
                     p for p in graph["passes"] if p.get("effectKey") == f"render.{effect_name}"
                 )
+                # A non-finite element sends the whole array to the parameter
+                # default, so the packed basis is the identity again.
                 cube_basis = target_pass["uniforms"]["cubeBasis"]
-                self.assertEqual(cube_basis[0], float("inf"))
-                self.assertEqual(cube_basis[1:], [0, 0, 0, 1, 0, 0, 0, 1])
+                self.assertEqual(cube_basis, [1, 0, 0, 0, 1, 0, 0, 0, 1])
                 desc_path = (
                     ROOT
                     / "blender/noisemaker_blender/shaders/effects/render"
@@ -154,7 +157,7 @@ class Std140NonFinitePackingTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     pass_shader.floats["cubeBasis"],
-                    [float("inf"), 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
                 )
         finally:
             for k, prev in saved.items():

@@ -148,6 +148,11 @@ def preflight_effect(definition, capabilities, shaders=None):
     budget = caps.get("maxColorBytesPerSample")
     max_draw_buffers = caps.get("maxDrawBuffers")
     max_texture_size = caps.get("maxTextureSize")
+    effective_formats = {}
+    if textures:
+        for tex_id, spec in textures.items():
+            if isinstance(spec, dict):
+                effective_formats[tex_id] = spec.get("format")
 
     for render_pass in passes:
         program = render_pass.get("program") if isinstance(render_pass, dict) else None
@@ -176,10 +181,12 @@ def preflight_effect(definition, capabilities, shaders=None):
         # trailing rgba32f attachments demoted to rgba16f until the group fits
         # the budget (sharing mrt_format_bytes with the runtime's budget table).
         if budget and output_count > 1:
-            entries = [{"tex_id": tid, "spec": textures.get(tid) if textures else None}
-                       for tid in outputs.values()]
-            total = sum(mrt_format_bytes(e["spec"].get("format") if e["spec"] else None)
-                        for e in entries)
+            entries = []
+            for tid in outputs.values():
+                spec = textures.get(tid) if textures else None
+                fmt = effective_formats[tid] if tid in effective_formats else (spec.get("format") if spec else None)
+                entries.append({"tex_id": tid, "spec": spec, "format": fmt})
+            total = sum(mrt_format_bytes(e["format"]) for e in entries)
             if total > budget:
                 for entry in reversed(entries):
                     if total <= budget:
@@ -187,7 +194,7 @@ def preflight_effect(definition, capabilities, shaders=None):
                     spec = entry["spec"]
                     if not spec:
                         continue
-                    fmt = spec.get("format")
+                    fmt = effective_formats[entry["tex_id"]] if entry["tex_id"] in effective_formats else spec.get("format")
                     if fmt in ("rgba32f", "rgba32float"):
                         format_changes.append({
                             "texture": entry["tex_id"],
@@ -196,6 +203,7 @@ def preflight_effect(definition, capabilities, shaders=None):
                             "to": "rgba16f",
                             "budget": budget,
                         })
+                        effective_formats[entry["tex_id"]] = "rgba16f"
                         total -= 8
 
     # Predict maxTextureSize clamps for explicit texture dimensions.

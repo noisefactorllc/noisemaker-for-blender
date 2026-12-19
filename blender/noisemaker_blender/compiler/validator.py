@@ -1040,16 +1040,24 @@ def _resolve_args(
         # Array literal -> numeric array (additive input form).
         if node and node.get("type") == "ArrayLiteral":
             value = []
+            non_finite = False
             for el in node["elements"]:
                 if el.get("type") == "Number":
-                    value.append(el["value"])
+                    if _is_finite_number(el["value"]):
+                        value.append(el["value"])
+                    else:
+                        push_diag("S002", el, "Argument out of range for '%s' in %s() (got %s, requires a finite number)" % (def_["name"], call.get("name"), _js_string(el["value"])))
+                        non_finite = True
                 else:
                     push_diag("S002", el, "Array element must be a number for '%s' in %s()" % (def_["name"], call.get("name")))
                     value.append(0)
-            args[arg_key] = value
-            if arg_sources[0] is None:
-                arg_sources[0] = {}
-            arg_sources[0][arg_key] = "array"
+            if non_finite:
+                args[arg_key] = _copy_default(default)
+            else:
+                args[arg_key] = value
+                if arg_sources[0] is None:
+                    arg_sources[0] = {}
+                arg_sources[0][arg_key] = "array"
             i += 1
             continue
 
@@ -1140,7 +1148,8 @@ def _resolve_color(def_, node, args, arg_key, call, push_diag):
         and node.get("args") is not None
         and len(node["args"]) == (3 if call_name == "vec3" else 4)
     ):
-        args[arg_key] = _vec_call_components(node, def_, call, push_diag)
+        value, non_finite = _vec_call_components(node, def_, call, push_diag)
+        args[arg_key] = _copy_default(default) if non_finite else value
         return
     if node and node.get("type") == "Color":
         value = node.get("hex") if node.get("hex") else node.get("value")
@@ -1151,16 +1160,34 @@ def _resolve_color(def_, node, args, arg_key, call, push_diag):
     args[arg_key] = value
 
 
+def _is_finite_number(value):
+    return _is_number(value) and math.isfinite(value)
+
+
+def _copy_default(value):
+    """Reference fallback for an invalid argument: a copied default array."""
+    return list(value) if isinstance(value, list) else value
+
+
 def _vec_call_components(node, def_, call, push_diag):
-    """Number components of a vec2()/vec4() call; a non-Number gives S002 and 0."""
+    """Components of a vec2()/vec3()/vec4() call.
+
+    A non-Number component gives S002 and 0. A non-finite Number gives S002 and
+    reports ``non_finite`` so the caller falls back to the parameter default.
+    """
     value = []
+    non_finite = False
     for arg in node["args"]:
         if arg.get("type") == "Number":
-            value.append(arg["value"])
+            if _is_finite_number(arg["value"]):
+                value.append(arg["value"])
+            else:
+                push_diag("S002", arg, "Argument out of range for '%s' in %s() (got %s, requires a finite number)" % (def_["name"], call.get("name"), _js_string(arg["value"])))
+                non_finite = True
         else:
             push_diag("S002", arg, "Argument out of range for '%s' in %s()" % (def_["name"], call.get("name")))
             value.append(0)
-    return value
+    return value, non_finite
 
 
 def _resolve_vec2(def_, node, args, arg_key, call, push_diag):
@@ -1170,7 +1197,8 @@ def _resolve_vec2(def_, node, args, arg_key, call, push_diag):
         args[arg_key] = list(default) if default else [0, 0]
         return
     if node and node.get("type") == "Call" and node.get("name") == "vec2" and node.get("args") and len(node["args"]) == 2:
-        args[arg_key] = _vec_call_components(node, def_, call, push_diag)
+        value, non_finite = _vec_call_components(node, def_, call, push_diag)
+        args[arg_key] = (list(default) if isinstance(default, list) else [0, 0]) if non_finite else value
     else:
         if node and node.get("type") and node.get("type") != "Ident":
             push_diag("S002", node, "Argument out of range for '%s' in %s()" % (def_["name"], call.get("name")))
@@ -1184,13 +1212,9 @@ def _resolve_vec3(def_, node, args, arg_key, call, push_diag):
         args[arg_key] = list(default) if default else [0, 0, 0]
         return
     if node and node.get("type") == "Call" and node.get("name") == "vec3" and node.get("args") and len(node["args"]) == 3:
-        value = []
-        for arg in node["args"]:
-            if arg.get("type") == "Number":
-                value.append(arg["value"])
-            else:
-                push_diag("S002", arg, "Argument out of range for '%s' in %s()" % (def_["name"], call.get("name")))
-                value.append(0)
+        value, non_finite = _vec_call_components(node, def_, call, push_diag)
+        if non_finite:
+            value = list(default) if isinstance(default, list) else [0, 0, 0]
     elif node and node.get("type") == "Color":
         value = node["value"][0:3]
     else:
@@ -1207,13 +1231,9 @@ def _resolve_vec4(def_, node, args, arg_key, call, push_diag):
         args[arg_key] = list(default) if default else [0, 0, 0, 1]
         return
     if node and node.get("type") == "Call" and node.get("name") == "vec4" and node.get("args") and len(node["args"]) == 4:
-        value = []
-        for arg in node["args"]:
-            if arg.get("type") == "Number":
-                value.append(arg["value"])
-            else:
-                push_diag("S002", arg, "Argument out of range for '%s' in %s()" % (def_["name"], call.get("name")))
-                value.append(0)
+        value, non_finite = _vec_call_components(node, def_, call, push_diag)
+        if non_finite:
+            value = list(default) if isinstance(default, list) else [0, 0, 0, 1]
     elif node and node.get("type") == "Color":
         value = list(node["value"])
     else:
@@ -1410,10 +1430,19 @@ def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_e
     value = _UNDEF
     if node and node.get("type") in ("Number", "Boolean"):
         raw = (1 if node["value"] else 0) if node.get("type") == "Boolean" else node["value"]
-        clamped = clamp(raw, def_.get("min"), def_.get("max"))
-        if clamped != raw:
-            push_diag("S002", node, "Argument out of range for '%s' in %s() (got %s, clamped to %s)" % (def_["name"], call.get("name"), _js_string(raw), _js_string(clamped)))
-        value = clamped
+        if not _is_finite_number(raw):
+            push_diag("S002", node, "Argument out of range for '%s' in %s() (got %s, requires a finite number)" % (def_["name"], call.get("name"), _js_string(raw)))
+            if def_.get("defaultFrom"):
+                ref = next((d for d in (spec.get("args") or []) if d.get("name") == def_["defaultFrom"]), None)
+                ref_key = ref["name"] if ref else def_["defaultFrom"]
+                value = args[ref_key] if args.get(ref_key, _UNDEF) is not _UNDEF else default
+            else:
+                value = default
+        else:
+            clamped = clamp(raw, def_.get("min"), def_.get("max"))
+            if clamped != raw:
+                push_diag("S002", node, "Argument out of range for '%s' in %s() (got %s, clamped to %s)" % (def_["name"], call.get("name"), _js_string(raw), _js_string(clamped)))
+            value = clamped
         if node.get("_varRef"):
             value = {"_varRef": node["_varRef"], "value": value}
     elif node and node.get("type") == "Func":

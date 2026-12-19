@@ -192,10 +192,11 @@ if [[ -n "$shard_total" ]]; then
     j=$(( j + 1 ))
   done
 fi
+# Every shard runs its own slice of the unit suites: the suites alone exceed
+# one invocation's time limit. Without shard variables the slice is everything.
 run_units_now=1
-if [[ -n "$shard_total" && "$shard_no" != "0" ]]; then
-  run_units_now=0
-fi
+export NM_UNIT_SHARD_INDEX="${shard_no:-0}"
+export NM_UNIT_SHARD_COUNT="${shard_total:-1}"
 
 # --- 1. unittest suites --------------------------------------------------------
 # Every suite runs even after an earlier one fails; the exit status reflects all.
@@ -207,12 +208,16 @@ if (( run_all )); then
 if (( run_units_now )); then
 if ! "$vpy" - "$repo/parity" "$work/unit.summary" <<'PY'
 import collections
+import os
 import pathlib
 import sys
 import unittest
 
 start = pathlib.Path(sys.argv[1])
 suite = unittest.defaultTestLoader.discover(str(start), pattern="test_*.py")
+
+shard_index = int(os.environ.get("NM_UNIT_SHARD_INDEX", "0"))
+shard_count = int(os.environ.get("NM_UNIT_SHARD_COUNT", "1"))
 
 
 def flatten(s):
@@ -228,8 +233,17 @@ def ids(items):
     return {getattr(t, "test_case", t).id() for t in items}
 
 
-per_module = collections.Counter(type(t).__module__ for t in flatten(suite))
+def module_of(test):
+    return type(getattr(test, "test_case", test)).__module__.split(".")[-1]
+
+
 expected = sorted(p.stem for p in start.glob("test_*.py"))
+if shard_count > 1:
+    expected = [m for i, m in enumerate(expected) if i % shard_count == shard_index]
+    chosen = set(expected)
+    suite = unittest.TestSuite(t for t in flatten(suite) if module_of(t) in chosen)
+
+per_module = collections.Counter(module_of(t) for t in flatten(suite))
 empty = [m for m in expected if per_module.get(m, 0) == 0]
 
 result = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(suite)
@@ -263,9 +277,8 @@ fi
 summary+=("$(cat "$work/unit.summary" 2>/dev/null || echo 'unit: no result')")
 else
   if (( ${#unit_selection[@]} )); then
-    if [[ -n "$shard_total" && "$shard_no" != "0" ]]; then
-      summary+=("unit: owned by shard 0 (this is shard $shard_no)")
-    elif ! "$vpy" - "$repo" "$work/unit.summary" "${unit_selection[@]}" <<'PY'
+    if ! "$vpy" - "$repo" "$work/unit.summary" "${unit_selection[@]}" <<'PY'
+import os
 import pathlib
 import sys
 import unittest
@@ -274,7 +287,17 @@ repo = pathlib.Path(sys.argv[1])
 sys.path.insert(0, str(repo / "parity"))
 loader = unittest.defaultTestLoader
 suite = unittest.TestSuite()
-for path in sys.argv[3:]:
+paths = sorted(sys.argv[3:])
+shard_index = int(os.environ.get("NM_UNIT_SHARD_INDEX", "0"))
+shard_count = int(os.environ.get("NM_UNIT_SHARD_COUNT", "1"))
+if shard_count > 1:
+    paths = [p for i, p in enumerate(paths) if i % shard_count == shard_index]
+if not paths:
+    line = "unit-selected: files=0 ran=0 failed=0 errors=0 skipped=0 (other shards)"
+    print(line)
+    pathlib.Path(sys.argv[2]).write_text(line + "\n")
+    sys.exit(0)
+for path in paths:
     suite.addTests(loader.loadTestsFromName(pathlib.Path(path).stem))
 
 result = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(suite)
@@ -317,7 +340,10 @@ summary+=("test_pngread: $(grep -c '^  OK ' <<<"$out" || true) OK, $(grep -c '^ 
 fi
 
 # --- 3. DSL compiler parity gates --------------------------------------------
-if (( run_all )) || (( ${#my_gates[@]} > 0 )); then
+# A shard owns only its own gates, so a shard with none skips the reference
+# checkout and the golden regeneration that only those gates read.
+gate_list=("${my_gates[@]}")
+if (( ${#gate_list[@]} > 0 )); then
 step "parity/compiler/check_*.py against the reference compiler"
 pin="$(tr -d '[:space:]' < parity/reference-revision)"
 [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || fail "parity/reference-revision does not hold a full commit SHA"
@@ -351,14 +377,6 @@ if [[ -n "$shard_total" ]]; then
 fi
 NM_REFERENCE_ROOT="$ref" bash "$gates/parity/regen-compiler-goldens.sh" "${regen_stages[@]}" | tail -n 1
 
-gate_list=()
-if [[ -n "$shard_total" ]]; then
-  gate_list=("${my_gates[@]}")
-elif (( run_all )); then
-  gate_list=(lex parse compile expanded graph)
-else
-  gate_list=("${my_gates[@]}")
-fi
 for gate in "${gate_list[@]}"; do
   status=0
   out="$("$vpy" "$gates/parity/compiler/check_$gate.py" 2>&1)" || status=$?
