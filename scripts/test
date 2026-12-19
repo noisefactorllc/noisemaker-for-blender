@@ -80,7 +80,7 @@ vpy="$venv/bin/python"
 "$vpy" -c 'import numpy, PIL; print("venv:   numpy %s, Pillow %s" % (numpy.__version__, PIL.__version__))'
 
 # --- changed-path selection (NM_CHANGED_FILES) ---------------------------------
-# The supervisor passes this candidate's changed paths, one per line, in
+# The test runner passes this candidate's changed paths, one per line, in
 # NM_CHANGED_FILES. When it is set, run only the suites that exercise those
 # paths; when it is unset, run the whole suite exactly as before. Mapping is
 # by directory prefix, so a deleted or renamed path (gone from the checkout)
