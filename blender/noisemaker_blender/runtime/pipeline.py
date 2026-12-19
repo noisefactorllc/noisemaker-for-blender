@@ -878,10 +878,6 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
                       minimum=1):
     """Resolve an authored dimension expression against screen size and uniforms.
 
-    ``minimum`` is the resolved floor, mirroring the reference's
-    ``options.min`` (1 by default, 0 for pass-viewport origins). A non-finite
-    value falls back to 1, as the reference does.
-
     ``'input'`` and ``'resolution'`` are validator-accepted dimension keywords
     (DIM_KEYWORDS in the reference effect-validator) whose historical
     resolution is the screen dimension; they are recognized forms, not unknown
@@ -995,9 +991,6 @@ def resolve_pass_viewport(pass_obj, width, height, cache_holder=None):
         return spec
 
     uniforms = pass_obj.get("uniforms") or {}
-    # The reference resolves a pass viewport's x and y with { min: 0 }
-    # (resolvePassViewport) so an authored 0, "0%" or zero-valued { param }
-    # origin stays (0, 0); w and h keep the 1 floor.
     x = resolve_dimension(spec.get("x", 0), width, uniforms, minimum=0) if spec.get("x") is not None else 0
     y = resolve_dimension(spec.get("y", 0), height, uniforms, minimum=0) if spec.get("y") is not None else 0
     width_spec = spec.get("w", spec.get("width"))

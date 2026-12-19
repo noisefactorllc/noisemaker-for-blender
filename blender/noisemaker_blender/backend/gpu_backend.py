@@ -706,8 +706,6 @@ class GpuBackend:
         if numeric:
             vx, vy = int(vx_spec), int(vy_spec)
         else:
-            # Origins resolve with the reference's { min: 0 } floor, so an
-            # authored "0%" or zero-valued { param } origin stays 0.
             vx = self.resolve_dim(vx_spec, merged, minimum=0) if vp.get("x") is not None else 0
             vy = self.resolve_dim(vy_spec, merged, minimum=0) if vp.get("y") is not None else 0
         if isinstance(w_spec, (int, float)) and not isinstance(w_spec, bool) \
