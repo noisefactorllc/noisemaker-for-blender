@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
 from noisemaker_blender.compiler import compile
-from noisemaker_blender.runtime.pipeline import resolve_uniform_value
+from noisemaker_blender.runtime.pipeline import _evaluate_midi, resolve_uniform_value
 
 
 def descriptor(expression, declarations=""):
@@ -96,6 +96,45 @@ class MidiExpressionTests(unittest.TestCase):
         for fields in ({"channel": 33}, {"name": "Input"}, {"channel": 1, "id": "device"}, {"_ast": {"type": "Audio", "channel": {"type": "Number", "value": 1}}}):
             value = {"type": "Audio", "band": 4, "min": .25, "max": .75, **fields}
             self.assertEqual(.25, resolve_uniform_value(value, 0, external_state={"audio": State()}))
+
+
+class MidiTriggerDecayTests(unittest.TestCase):
+    """triggerDecay guards the reference applies before it decays the note value."""
+
+    class Channel:
+        def __init__(self, note):
+            self.note = note
+
+        def get_channel(self, number):
+            return self.note
+
+    def evaluate(self, note, wall_time_ms, sensitivity=1.0, mode=4):
+        config = {"mode": mode, "channel": 1}
+        return _evaluate_midi(config, self.Channel(note), wall_time_ms, 0.0, 1.0, sensitivity)
+
+    def test_non_finite_or_regressing_inputs_leave_the_raw_value_undecayed(self):
+        cases = {
+            "future note time": ({"gate": 1, "key": 127, "velocity": 127, "time": 2000}, 1000, 1.0),
+            "negative sensitivity": ({"gate": 1, "key": 127, "velocity": 127, "time": 1000}, 2000, -2.0),
+            "nan note time": ({"gate": 1, "key": 127, "velocity": 127, "time": float("nan")}, 1000, 1.0),
+            "negative infinite note time": ({"gate": 1, "key": 127, "velocity": 127, "time": float("-inf")}, 1000, 1.0),
+            "infinite note time": ({"gate": 1, "key": 127, "velocity": 127, "time": float("inf")}, 1000, 1.0),
+        }
+        for name, (note, wall_time_ms, sensitivity) in cases.items():
+            for mode in (3, 4):
+                with self.subTest(case=name, mode=mode):
+                    self.assertEqual(1.0, self.evaluate(note, wall_time_ms, sensitivity, mode))
+
+    def test_positive_finite_elapsed_and_sensitivity_keep_the_decay(self):
+        note = {"gate": 1, "key": 127, "velocity": 127, "time": 0}
+        self.assertEqual(1.0, self.evaluate(note, 0, 1.0))
+        self.assertEqual(0.5, self.evaluate(note, 500, 1.0))
+        self.assertEqual(0.0, self.evaluate(note, 5000, 1.0))
+        self.assertEqual(1.0, self.evaluate(note, -100, 1.0))
+
+    def test_zero_sensitivity_and_missing_time_match_the_reference(self):
+        self.assertEqual(1.0, self.evaluate({"gate": 1, "key": 127, "velocity": 127, "time": 0}, 500, 0.0))
+        self.assertEqual(1.0, self.evaluate({"gate": 1, "key": 127, "velocity": 127}, 500, 1.0))
 
 
 if __name__ == "__main__":

@@ -411,8 +411,14 @@ def _evaluate_midi(config, midi_state, wall_time_ms, minimum, maximum, sensitivi
         raw = velocity
     elif mode in (3, 4) and gate == 1:
         raw = key if mode == 3 else velocity
-        elapsed = wall_time_ms - _member(note, "time", wall_time_ms)
-        decay = min(1, elapsed * sensitivity * 0.001)
+        note_time = _member(note, "time", wall_time_ms)
+        if _finite_number(wall_time_ms) and _finite_number(note_time):
+            elapsed = max(0.0, wall_time_ms - note_time)
+        else:
+            elapsed = 0.0
+        decay_rate = max(0.0, sensitivity) if _finite_number(sensitivity) else 0.0
+        product = elapsed * decay_rate * 0.001
+        decay = min(1.0, max(0.0, product)) if math.isfinite(product) else 1.0
         raw *= 1 - decay
     return minimum + (raw / 127) * (maximum - minimum)
 
