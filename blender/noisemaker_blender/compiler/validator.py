@@ -1196,7 +1196,7 @@ def _resolve_vec2(def_, node, args, arg_key, call, push_diag):
         push_diag("S001", node, "String literal not allowed for vec2 parameter '%s'" % def_["name"])
         args[arg_key] = list(default) if default else [0, 0]
         return
-    if node and node.get("type") == "Call" and node.get("name") == "vec2" and node.get("args") and len(node["args"]) == 2:
+    if node and node.get("type") == "Call" and node.get("name") == "vec2" and node.get("args") and len(node["args"]) == 2 and not node.get("kwargs"):
         value, non_finite = _vec_call_components(node, def_, call, push_diag)
         args[arg_key] = (list(default) if isinstance(default, list) else [0, 0]) if non_finite else value
     else:

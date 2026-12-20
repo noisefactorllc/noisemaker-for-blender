@@ -1747,6 +1747,22 @@ class NonFiniteNumericTests(unittest.TestCase):
         self.assertEqual([d["code"] for d in res["diagnostics"]], ["S003"])
         self.assertEqual(self._step_arg(res, "synth.media", "imageSize"), [1024, 1024])
 
+    def test_substituted_vec2_call_with_kwargs_reports_s002(self):
+        res = compile(
+            "search synth\nlet dims = vec2(8, 12)\n"
+            "media(imageSize: dims(extra: 1)).write(o0)\nrender(o0)"
+        )
+        self.assertEqual([d["code"] for d in res["diagnostics"]], ["S002"])
+        self.assertEqual(res["plans"][0]["chain"][0]["args"]["imageSize"], [1024, 1024])
+
+    def test_substituted_vec2_call_without_kwargs_is_accepted(self):
+        res = compile(
+            "search synth\nlet dims = vec2(8, 12)\n"
+            "media(imageSize: dims()).write(o0)\nrender(o0)"
+        )
+        self.assertEqual([d["code"] for d in res["diagnostics"]], [])
+        self.assertEqual(res["plans"][0]["chain"][0]["args"]["imageSize"], [8, 12])
+
     def test_state_value_vec2_argument_reports_s002(self):
         for expr in ("time", "resolution", "mouse", "seed"):
             with self.subTest(expr=expr):
