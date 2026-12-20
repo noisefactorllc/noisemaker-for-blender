@@ -314,5 +314,46 @@ class PipelinePreflightTests(unittest.TestCase):
         self.assertEqual(json.dumps(graph.passes), snapshot)
 
 
+class ObjectMapAndTextures3dTests(unittest.TestCase):
+    def test_object_map_passes_and_textures3d_are_analyzed(self):
+        definition = {
+            "passes": {"emit": {"program": "p1", "outputs": {"color": "a", "normal": "b"}}},
+            "textures": {"a": {"format": "rgba32f"}, "b": {"format": "rgba32f"}},
+            "textures3d": {"vol": {"format": "rgba32f", "width": 8192, "height": 8192, "depth": 8192}},
+        }
+        report = preflight_effect(
+            definition,
+            {"maxColorBytesPerSample": 24, "maxDrawBuffers": 1, "maxTextureSize": 4096},
+        )
+        self.assertEqual(
+            report["formatChanges"],
+            [{"texture": "b", "pass": "emit", "from": "rgba32f", "to": "rgba16f", "budget": 24}],
+        )
+        self.assertEqual([(c["texture"], c["field"]) for c in report["clamps"]],
+                         [("vol", "width"), ("vol", "height"), ("vol", "depth")])
+        self.assertIn("pass 'emit' writes 2 color attachments, device allows 1",
+                      report["backends"]["blender"]["reasons"])
+
+
+class CrossPassDemotionTests(unittest.TestCase):
+    def test_earlier_pass_demotion_applies_to_a_shared_texture(self):
+        definition = {
+            "passes": [
+                {"program": "p1", "name": "one", "outputs": {"color": "a", "normal": "b"}},
+                {"program": "p2", "name": "two", "outputs": {"color": "b", "other": "c"}},
+            ],
+            "textures": {
+                "a": {"format": "rgba32f"},
+                "b": {"format": "rgba32f"},
+                "c": {"format": "rgba32f"},
+            },
+        }
+        report = preflight_effect(definition, {"maxColorBytesPerSample": 24, "maxDrawBuffers": 4})
+        self.assertEqual(
+            report["formatChanges"],
+            [{"texture": "b", "pass": "one", "from": "rgba32f", "to": "rgba16f", "budget": 24}],
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

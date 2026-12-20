@@ -1742,6 +1742,18 @@ class NonFiniteNumericTests(unittest.TestCase):
             ],
         )
 
+    def test_unknown_vec2_identifier_reports_s003(self):
+        res = compile("search synth\nmedia(imageSize: missingVar).write(o0)\nrender(o0)")
+        self.assertEqual([d["code"] for d in res["diagnostics"]], ["S003"])
+        self.assertEqual(self._step_arg(res, "synth.media", "imageSize"), [1024, 1024])
+
+    def test_state_value_vec2_argument_reports_s002(self):
+        for expr in ("time", "resolution", "mouse", "seed"):
+            with self.subTest(expr=expr):
+                res = compile("search synth\nmedia(imageSize: %s).write(o0)\nrender(o0)" % expr)
+                self.assertEqual([d["code"] for d in res["diagnostics"]], ["S002"])
+                self.assertEqual(self._step_arg(res, "synth.media", "imageSize"), [1024, 1024])
+
     def test_color_constructor_non_finite_takes_the_default(self):
         for expr in ("vec3(1 / 0, 0, 0)", "vec4(1 / 0, 0, 0, 1)", "vec3(0 / 0, 0, 0)"):
             with self.subTest(expr=expr):

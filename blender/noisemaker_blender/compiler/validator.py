@@ -1200,7 +1200,9 @@ def _resolve_vec2(def_, node, args, arg_key, call, push_diag):
         value, non_finite = _vec_call_components(node, def_, call, push_diag)
         args[arg_key] = (list(default) if isinstance(default, list) else [0, 0]) if non_finite else value
     else:
-        if node and node.get("type") and node.get("type") != "Ident":
+        if node and node.get("type") == "Ident" and node.get("name") not in _STATE_VALUES:
+            push_diag("S003", node)
+        elif node and node.get("type"):
             push_diag("S002", node, "Argument out of range for '%s' in %s()" % (def_["name"], call.get("name")))
         args[arg_key] = list(default) if default else [0, 0]
 

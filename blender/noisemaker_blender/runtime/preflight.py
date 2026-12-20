@@ -110,16 +110,22 @@ def _definition_passes(definition):
     passes = definition.get("passes")
     if isinstance(passes, list):
         return passes
+    if isinstance(passes, dict):
+        return [
+            dict({"name": name}, **entry) if isinstance(entry, dict) else entry
+            for name, entry in passes.items()
+        ]
     return []
 
 
 def _definition_textures(definition):
     if not isinstance(definition, dict):
         return None
-    textures = definition.get("textures")
-    if isinstance(textures, dict):
-        return textures
-    return None
+    merged = {}
+    for source in (definition.get("textures"), definition.get("textures3d")):
+        if isinstance(source, dict):
+            merged.update(source)
+    return merged or None
 
 
 def preflight_effect(definition, capabilities, shaders=None):
