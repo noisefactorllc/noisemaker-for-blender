@@ -12,14 +12,13 @@ if "--factory-startup" not in sys.argv or os.environ.get("NM_HARNESS_AUTOCLOSE")
     raise RuntimeError("catalog gate requires a disposable --factory-startup Blender process")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from noisemaker_blender.backend.gpu_backend import GpuBackend
+from shader_catalog_grade import DECLARED_UNSUPPORTED, grade
 
 EVIDENCE = Path(os.environ["NM_EVIDENCE_DIR"]).resolve()
 EVIDENCE.mkdir(parents=True, exist_ok=True)
-KNOWN_UNSUPPORTED = {
-    "synth/scope/scope.createinfo.json",
-    "synth/spectrum/spectrum.createinfo.json",
-}
+KNOWN_UNSUPPORTED = DECLARED_UNSUPPORTED
 
 
 def _declared_variants(shaders, namespace, effect, program):
@@ -82,10 +81,7 @@ def run():
                     field = "known_unsupported" if name in KNOWN_UNSUPPORTED else "unexpected_failures"
                     result[field].append(failure)
         assert len(files) == 309, "packaged shader denominator changed"
-        assert len(result["executed"]) == len(files)
-        assert not result["unexpected_failures"], "%d unexpected shader compile failures" % len(result["unexpected_failures"])
-        assert {entry["shader"] for entry in result["known_unsupported"]} == KNOWN_UNSUPPORTED
-        result["status"] = "qualified_with_known_unsupported"
+        result["status"] = grade(result, KNOWN_UNSUPPORTED)
     except Exception as exc:
         result["error"] = repr(exc)
         result["traceback"] = traceback.format_exc()

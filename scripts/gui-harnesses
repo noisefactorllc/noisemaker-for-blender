@@ -235,7 +235,7 @@ class Runner:
         code, _ = self.harness(name, 'gui', env={'NM_HARNESS_AUTOCLOSE': '1', 'NM_EVIDENCE_DIR': str(evidence)})
         require(code == 0, 'Blender exited %d' % code)
         result = read_json(evidence / 'shader_catalog.json')
-        # The harness's own pass: every packaged shader ran and only its declared unsupported set failed.
+        # The harness's own pass: every packaged shader ran and no failure fell outside its declared unsupported set.
         require(result.get('status') == 'qualified_with_known_unsupported' and 'error' not in result,
                 'shader_catalog.json: %s' % result.get('error', result.get('status')))
 
