@@ -38,7 +38,7 @@ production. ``parse(tokens)`` is the primary entry point; ``parse_source(src)`` 
 
 import math
 
-from .lang_data import DIAGNOSTICS
+from .lang_data import DIAGNOSTICS, STD_ENUMS
 from .shaders_pragma import is_valid_shaders_pragma
 from .lexer import lex
 
@@ -1362,12 +1362,14 @@ def parse(tokens, options=None):
         if name == "osc":
             osc_kwargs = frozenset(["type", "min", "max", "speed", "offset", "seed"])
             has_type_kwarg = bool(kwargs) and ("type" in kwargs)
+            first = args[0] if args else {}
             first_arg_is_osc_kind = (
-                len(args) > 0
-                and args[0]
-                and args[0].get("type") == "Member"
-                and args[0].get("path")
-                and args[0]["path"][0] == "oscKind"
+                first.get("type") == "Member"
+                and first.get("path")
+                and first["path"][0] == "oscKind"
+            ) or (
+                first.get("type") == "Ident"
+                and first.get("name") in STD_ENUMS["oscKind"]
             )
             is_bare_osc = len(args) == 0 and (not kwargs or len(kwargs) == 0)
             has_only_osc_kwargs = (

@@ -12,7 +12,9 @@ if "--factory-startup" not in sys.argv or os.environ.get("NM_HARNESS_AUTOCLOSE")
     raise RuntimeError("catalog gate requires a disposable --factory-startup Blender process")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from noisemaker_blender.backend.gpu_backend import GpuBackend
+from shader_catalog import grade_catalog
 
 EVIDENCE = Path(os.environ["NM_EVIDENCE_DIR"]).resolve()
 EVIDENCE.mkdir(parents=True, exist_ok=True)
@@ -76,11 +78,7 @@ def run():
                     failure = {"shader": name, "defines": defines,
                                "error": repr(exc), "traceback": traceback.format_exc()}
                     result["unexpected_failures"].append(failure)
-        assert len(files) == 303, "packaged shader denominator changed"
-        assert len(result["executed"]) == len(files)
-        assert not result["unexpected_failures"], "%d unexpected shader compile failures" % len(result["unexpected_failures"])
-        assert len(result["compiled"]) == len(files)
-        result["status"] = "qualified"
+        grade_catalog(result)
     except Exception as exc:
         result["error"] = repr(exc)
         result["traceback"] = traceback.format_exc()

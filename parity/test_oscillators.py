@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
 
 from noisemaker_blender.compiler import compile  # noqa: E402
+from noisemaker_blender.compiler.parser import parse_source  # noqa: E402
 from noisemaker_blender.runtime.pipeline import resolve_uniform_value  # noqa: E402
 
 
@@ -65,6 +66,21 @@ class OscKindValidationTests(unittest.TestCase):
             with self.subTest(kind=name):
                 descriptor = self.compile_scale_x("osc(type: oscKind.%s)" % name)
                 self.assertEqual(number, descriptor["oscType"])
+
+    def test_positional_bare_kinds_match_qualified_kinds(self):
+        for kind in ("sine", "tri", "saw", "sawInv", "square", "noise", "noise1d", "noise2d"):
+            with self.subTest(kind=kind):
+                bare = self.compile_scale_x("osc(%s, 0, 1)" % kind)
+                qualified = self.compile_scale_x("osc(oscKind.%s, 0, 1)" % kind)
+                for key in ("type", "oscType", "min", "max", "speed", "offset", "seed"):
+                    self.assertEqual(qualified[key], bare[key])
+
+    def test_unrelated_positional_arguments_stay_generator_calls(self):
+        for argument in ("frequency", "1", "channel.r"):
+            with self.subTest(argument=argument):
+                ast = parse_source("search synth\nosc(%s, 0, 1).write(o0)" % argument)
+                call = ast["plans"][0]["chain"][0]
+                self.assertEqual(("Call", "osc"), (call["type"], call["name"]))
 
     def test_noise2d_member_compiles_without_diagnostics(self):
         # Kind 6 used to fall through to the S002 fallback and animated as a
