@@ -79,6 +79,76 @@ _ALLOWED_STRING_PARAMS = frozenset(
 
 _VOL_RE = re.compile(r"^vol[0-7]$")
 _GEO_RE = re.compile(r"^geo[0-7]$")
+_ELEMENT_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+_VEC_CONSTRUCTORS = frozenset(["vec2", "vec3", "vec4"])
+_LET_MARKS = (
+    "_letKey",
+    "_letScope",
+    "_letBody",
+    "_letOccurrence",
+    "_letName",
+    "_letCounted",
+)
+
+
+def _join_key(*segments):
+    """Port of ``draws.joinKey``: join non-empty segments with ``/``."""
+    return "/".join(s for s in segments if s is not None and s != "")
+
+
+def _source_position(loc):
+    if not isinstance(loc, dict):
+        return None
+    line = loc.get("line")
+    col = loc.get("col")
+    if col is None:
+        col = loc.get("column")
+    if line is None or col is None:
+        return None
+    return f"{line}:{col}"
+
+
+def _copy_let_marks(src, dst):
+    for mark in _LET_MARKS:
+        if mark in src and src[mark] is not None:
+            dst[mark] = src[mark]
+
+
+def _drop_marks(node):
+    """Strip validator-internal marks before returning validated plans."""
+    if not node or not isinstance(node, (dict, list)):
+        return
+    if isinstance(node, list):
+        for item in node:
+            _drop_marks(item)
+        return
+    if node.get("type") == "Call":
+        node.pop("positionalsByIndex", None)
+        node.pop("letApplied", None)
+        for mark in _LET_MARKS:
+            node.pop(mark, None)
+    node.pop("_letIdOrigin", None)
+    node.pop("heldByLet", None)
+    node.pop("letCallName", None)
+    for value in node.values():
+        _drop_marks(value)
+
+
+def _call_to_surface(node):
+    if not node or not isinstance(node, dict):
+        return None
+    if node.get("type") == "Chain" and isinstance(node.get("chain"), list) and len(node["chain"]) == 1:
+        return _call_to_surface(node["chain"][0])
+    if node.get("type") != "Call" or node.get("name") not in _SURFACE_PASSTHROUGH_CALLS:
+        return None
+    target = None
+    if isinstance(node.get("args"), list) and len(node["args"]):
+        target = node["args"][0]
+    if not target and isinstance(node.get("kwargs"), dict):
+        target = node["kwargs"].get("tex")
+    if not target:
+        return None
+    return _to_surface(target)
 
 
 def _to_boolean(value):
@@ -160,6 +230,8 @@ def validate(ast):
     enums = _ops_mod.enums()
 
     diagnostics_list = []
+    reported_automation_cycles = set()
+    reads_before_let = set()
 
     def extract_identifier_name(node):
         if not node:
@@ -231,10 +303,16 @@ def validate(ast):
     symbols = {}
 
     program_seed = ast.get("seed", {}).get("value", 0)
-    draws_values = "seed" in ast
-    inherit_seed = draws_values
+    has_seed_directive = "seed" in ast
+    draws_values = has_seed_directive
     scope = []
     use_path = []
+    part_scopes = []
+    value_keys = []
+    value_absolute = []
+    seed_scopes = []
+    seed_scope_own = []
+    if_count = [0]
     part_stack = []
     parts = {}
     for declaration in ast.get("parts", []):
@@ -243,48 +321,147 @@ def validate(ast):
             push_diag("S012", declaration, f"part '{name}' is declared twice")
         else:
             parts[name] = declaration
+        for item in declaration.get("body") or []:
+            if item.get("type") == "VarAssign" and item["name"].startswith("_"):
+                push_diag("S012", declaration, f"part '{name}': a let name may not start with '_': '{item['name']}'")
+
+    def part_scope():
+        return part_scopes[-1] if part_scopes else ""
+
+    def scope_seed():
+        return seed_scopes[-1] if seed_scopes else program_seed
+
+    def in_own_seed():
+        return bool(seed_scope_own and seed_scope_own[-1])
+
+    def id_scope():
+        return "/".join(u["name"] for u in use_path)
 
     def scoped(key):
-        return "/".join([*scope, key])
+        return _join_key(*scope, key)
 
     occurrence_counts = {}
-    let_counts = {}
-    id_records = {}
+    let_declarations = {}
+    let_names = {}
+    let_keys = {}
+    reported_let_names = set()
+    let_call_positions = set()
+    element_id_records = {}
     let_id_uses = set()
+    let_id_origins = [0]
     claimed = set()
     given = set()
 
     def literal_id(node):
-        if (node and node.get("type") == "String" and "_varRef" not in node
-                and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*", node.get("value") or "")):
+        if (
+            isinstance(node, dict)
+            and node.get("type") == "String"
+            and "_varRef" not in node
+            and _ELEMENT_ID_RE.fullmatch(node.get("value") or "")
+        ):
             return node["value"]
         return None
 
-    def register_id(step, node):
-        if node is None:
+    def register_id(id_node, element, step_args):
+        if id_node is None:
             return
-        identifier = literal_id(node)
+        at = id_node if (isinstance(id_node, dict) and id_node.get("loc")) else element
+        identifier = literal_id(id_node)
         if not identifier:
-            push_diag("S001", node, "_id: takes a string literal of letters, digits and '_' that starts with a letter")
+            push_diag("S001", at, "_id: takes a string literal of letters, digits and '_' that starts with a letter")
             return
-        step["args"]["_id"] = identifier
-        scope = "/".join(use_path)
-        if scope:
-            step["idScope"] = scope
-        id_records.setdefault((scope, identifier), []).append((step, node))
+        step_args["_id"] = identifier
+        origin = id_node.get("_letIdOrigin")
+        if origin is not None:
+            if origin in let_id_uses:
+                push_diag(
+                    "S011",
+                    at,
+                    f'_id: "{identifier}" is in a \'let\' value used more than once, so its uses would share one id',
+                )
+                return
+            let_id_uses.add(origin)
+        # Retain step_args so Python GC cannot reuse id(step_args) when an
+        # untaken maybe() drops its steps.
+        element_id_records[id(step_args)] = {
+            "id": identifier,
+            "at": at,
+            "scope": id_scope(),
+            "args": step_args,
+        }
+
+    def settle_element_ids(compiled_plans):
+        steps = []
+
+        def visit(node):
+            if not node or not isinstance(node, (dict, list)):
+                return
+            if isinstance(node, list):
+                for item in node:
+                    visit(item)
+                return
+            if isinstance(node.get("chain"), list):
+                for step in node["chain"]:
+                    if (
+                        isinstance(step, dict)
+                        and isinstance(step.get("args"), dict)
+                        and id(step["args"]) in element_id_records
+                    ):
+                        steps.append(step)
+            for key in ("then", "elif", "else", "body"):
+                if key in node:
+                    visit(node[key])
+
+        visit(compiled_plans)
+        by_id = {}
+        for step in steps:
+            record = dict(element_id_records[id(step["args"])])
+            record["step"] = step
+            if record["scope"]:
+                step["idScope"] = record["scope"]
+            by_id.setdefault((record["scope"], record["id"]), []).append(record)
+        for records in by_id.values():
+            identifier = records[0]["id"]
+            records.sort(key=lambda r: r["step"]["temp"])
+            for record in records[1:]:
+                record["step"]["idDuplicate"] = True
+                push_diag(
+                    "S010",
+                    record["at"],
+                    f'Duplicate _id: "{identifier}": another element, compiled before this one, keeps it',
+                )
+
+    def mark_let_ids(node):
+        if not node or not isinstance(node, (dict, list)):
+            return
+        if isinstance(node, list):
+            for item in node:
+                mark_let_ids(item)
+            return
+        for holder in (node, node.get("kwargs")):
+            if isinstance(holder, dict):
+                id_node = holder.get("_id")
+                if isinstance(id_node, dict) and "_letIdOrigin" not in id_node:
+                    let_id_origins[0] += 1
+                    id_node["_letIdOrigin"] = let_id_origins[0]
+        for value in node.values():
+            mark_let_ids(value)
 
     def authored_ids(value):
         if isinstance(value, dict):
-            identifier = literal_id(value.get("_id") or (value.get("kwargs") or {}).get("_id"))
-            if identifier:
-                yield identifier
+            if value.get("type") == "PartDecl":
+                return
+            for id_node in (value.get("_id"), (value.get("kwargs") or {}).get("_id")):
+                identifier = literal_id(id_node)
+                if identifier:
+                    yield identifier
             for item in value.values():
                 yield from authored_ids(item)
         elif isinstance(value, list):
             for item in value:
                 yield from authored_ids(item)
 
-    reserved = set(authored_ids(ast.get("plans")))
+    reserved = set(authored_ids([ast.get("plans") or [], ast.get("vars") or []]))
 
     def occurrence(name):
         occurrence_counts[name] = occurrence_counts.get(name, 0) + 1
@@ -302,10 +479,56 @@ def validate(ast):
             push_diag("S014", node, f"'{numbered}' is another element's _id:, so this element draws as '{key}'")
         return key
 
+    def report_let_name(at, name, message):
+        loc = at.get("loc") if isinstance(at, dict) else None
+        if loc:
+            pos = _source_position(loc)
+            if pos is not None:
+                report = f"{pos}|{name}"
+                if report in reported_let_names:
+                    return
+                reported_let_names.add(report)
+        push_diag("S014", at, message)
+
+    def let_key_name(call, id_node, at):
+        own = call.get("_letName")
+        identifier = literal_id(id_node)
+        if not identifier or id_node.get("_letIdOrigin") is not None:
+            return own
+        if identifier in claimed:
+            return own
+        claimed.add(identifier)
+        names = let_names.get(_join_key(call.get("_letScope"), call.get("_letKey")), set())
+        name = identifier
+        while name in names:
+            name += "'"
+        if name != identifier:
+            report_let_name(
+                at,
+                name,
+                f"'{identifier}' is the let's own name for an element, so this element draws as '{name}'",
+            )
+        return name
+
+    def record_let_calls(node):
+        if not node or not isinstance(node, (dict, list)):
+            return
+        if isinstance(node, list):
+            for item in node:
+                record_let_calls(item)
+            return
+        if node.get("type") == "Call" and node.get("loc"):
+            pos = _source_position(node["loc"])
+            if pos is not None:
+                let_call_positions.add(pos)
+        for value in node.values():
+            record_let_calls(value)
+
     def let_key(name, kind):
-        k = (name, kind)
-        count = let_counts[k] = let_counts.get(k, 0) + 1
-        return f"let:{name}" + (f"#{count}" if count > 1 else "")
+        scope_key = f"{'/'.join(scope)}|{name}|{kind}"
+        count = let_declarations.get(scope_key, 0) + 1
+        let_declarations[scope_key] = count
+        return f"let:{name}" if count == 1 else f"let:{name}#{count}"
 
     def choices(node):
         arguments = node.get("args", [])
@@ -398,6 +621,8 @@ def validate(ast):
             if isinstance(val, dict) and val.get("type") == "Ident":
                 merged = dict(call)
                 merged["name"] = val.get("name")
+                if call.get("heldByLet"):
+                    merged["heldByLet"] = True
                 return merged
             if isinstance(val, dict) and val.get("type") == "Call":
                 merged_args = list(val.get("args") or [])
@@ -410,9 +635,9 @@ def validate(ast):
                     for k, v in call["kwargs"].items():
                         merged_kw[k] = v
                 merged = {"type": "Call", "name": val.get("name"), "args": merged_args}
-                if "_letKey" in val:
-                    merged["_letKey"] = val["_letKey"]
-                    merged["_letOccurrence"] = val["_letOccurrence"]
+                _copy_let_marks(val, merged)
+                merged["letCallName"] = name
+                merged["heldByLet"] = True
                 location = call.get("loc")
                 if location is None:
                     location = val.get("loc")
@@ -465,9 +690,6 @@ def validate(ast):
         starter = get_starter_info(node)
         return bool(starter and starter["index"] == 0)
 
-    reported_automation_cycles = set()
-    reads_before_let = set()
-
     def substitute(node, resolving=None):
         if resolving is None:
             resolving = []
@@ -491,6 +713,21 @@ def validate(ast):
             if isinstance(result, dict):
                 result["_varRef"] = node["name"]
             return result
+        if t == "Random":
+            mapped = dict(node)
+            mapped["args"] = [substitute(a, resolving) for a in (node.get("args") or [])]
+            if node.get("kwargs"):
+                mapped["kwargs"] = {k: substitute(v, resolving) for k, v in node["kwargs"].items()}
+            return mapped
+        if t == "Binary":
+            mapped = dict(node)
+            mapped["left"] = substitute(node.get("left"), resolving)
+            mapped["right"] = substitute(node.get("right"), resolving)
+            return mapped
+        if t == "Unary":
+            mapped = dict(node)
+            mapped["arg"] = substitute(node.get("arg"), resolving)
+            return mapped
         if t in _AUTOMATION_FIELDS:
             mapped = dict(node)
             for field in _AUTOMATION_FIELDS[t]:
@@ -500,10 +737,18 @@ def validate(ast):
         if t == "Chain":
             mapped = []
             for c in node["chain"]:
+                if not isinstance(c, dict) or c.get("type") != "Call":
+                    mapped.append(substitute(c, resolving))
+                    continue
                 mapped_args = [substitute(a, resolving) for a in (c.get("args") or [])]
                 mapped_call = {"type": "Call", "name": c.get("name"), "args": mapped_args}
                 if c.get("loc") is not None:
                     mapped_call["loc"] = c["loc"]
+                if c.get("namespace"):
+                    mapped_call["namespace"] = c["namespace"]
+                _copy_let_marks(c, mapped_call)
+                if len(resolving) > 0 or c.get("heldByLet"):
+                    mapped_call["heldByLet"] = True
                 if c.get("kwargs"):
                     kw = {}
                     for k, v in c["kwargs"].items():
@@ -516,6 +761,11 @@ def validate(ast):
             mapped_call = {"type": "Call", "name": node.get("name"), "args": mapped_args}
             if node.get("loc") is not None:
                 mapped_call["loc"] = node["loc"]
+            if node.get("namespace"):
+                mapped_call["namespace"] = node["namespace"]
+            _copy_let_marks(node, mapped_call)
+            if len(resolving) > 0 or node.get("heldByLet"):
+                mapped_call["heldByLet"] = True
             if node.get("kwargs"):
                 kw = {}
                 for k, v in node["kwargs"].items():
@@ -523,6 +773,172 @@ def validate(ast):
                 mapped_call["kwargs"] = kw
             return resolve_call(mapped_call)
         return node
+
+    def op_name_of(call):
+        candidates = []
+        ns = call.get("namespace")
+        if isinstance(ns, dict) and ns.get("resolved"):
+            candidates.append(f"{ns['resolved']}.{call.get('name')}")
+        effective_ns = ns if isinstance(ns, dict) else {"searchOrder": program_search_order}
+        search_order = effective_ns.get("searchOrder")
+        if isinstance(search_order, list):
+            for entry in search_order:
+                candidates.append(f"{entry}.{call.get('name')}")
+        for candidate in candidates:
+            if candidate in ops:
+                return candidate
+        return None
+
+    def valid_draw_origin(call, op):
+        node = (call.get("kwargs") or {}).get("_drawOp")
+        if (
+            not isinstance(node, dict)
+            or node.get("type") != "String"
+            or "_varRef" in node
+            or not isinstance(node.get("value"), str)
+        ):
+            return None
+        origin = decode_json_string_literal_content(node["value"])
+        if migration.merge_or_rename_origin(origin, op) or migration.split_origins(origin, op):
+            return origin
+        return None
+
+    def occurrence_of(call):
+        op = op_name_of(call)
+        origin = valid_draw_origin(call, op) if op else None
+        first = (
+            migration.draw_key_effect_name(origin)
+            if origin
+            else (migration.draw_key_effect_name(op) if op else None)
+        )
+        if first and first != op:
+            return first.rsplit(".", 1)[-1]
+        return call.get("name")
+
+    def is_effect_value(value):
+        if not isinstance(value, dict) or value.get("type") not in ("Chain", "Call"):
+            return False
+        if _call_to_surface(value):
+            return False
+        head = value["chain"][0] if value.get("type") == "Chain" and value.get("chain") else value
+        return bool(isinstance(head, dict) and head.get("type") == "Call" and head.get("name"))
+
+    def written_in_let(value):
+        head = value["chain"][0] if (isinstance(value, dict) and value.get("type") == "Chain" and value.get("chain")) else value
+        if not isinstance(head, dict):
+            return False
+        return bool(head.get("heldByLet") or _source_position(head.get("loc")) in let_call_positions)
+
+    def effect_values_of(call):
+        op_name = op_name_of(call)
+        spec_args = ops[op_name].get("args") or [] if op_name else []
+        kw = dict(call["kwargs"]) if call.get("kwargs") else None
+        if kw and op_name:
+            _ops_mod.resolve_param_aliases(op_name, kw)
+        call_args = call.get("args") or []
+        values = []
+        for idx, def_ in enumerate(spec_args):
+            if def_.get("type") != "surface":
+                continue
+            if kw and kw.get(def_["name"], _UNDEF) is not _UNDEF:
+                node = kw[def_["name"]]
+            else:
+                node = call_args[idx] if idx < len(call_args) else _UNDEF
+            if node is not _UNDEF and is_effect_value(node):
+                values.append(node)
+        return values
+
+    def chain_calls(node):
+        items = node.get("chain") or [] if node.get("type") == "Chain" else [node]
+        return [c for c in items if isinstance(c, dict) and c.get("type") == "Call" and c.get("name")]
+
+    def is_split_continuation_of(c, split_origins_set):
+        op = op_name_of(c)
+        if not op:
+            return False
+        origin = valid_draw_origin(c, op)
+        return (
+            origin is not None
+            and not migration.merge_or_rename_origin(origin, op)
+            and bool(migration.split_origins(origin, op))
+            and origin in split_origins_set
+        )
+
+    def record_merge_origin(c, split_origins_set):
+        op = op_name_of(c)
+        if not op:
+            return
+        origin = valid_draw_origin(c, op)
+        if origin is not None and migration.merge_or_rename_origin(origin, op):
+            split_origins_set.add(origin)
+
+    def name_let_elements(own, marks):
+        names = set()
+        for c in own:
+            id_node = (c.get("kwargs") or {}).get("_id")
+            identifier = literal_id(id_node)
+            if identifier and identifier not in names:
+                c["_letName"] = identifier
+                names.add(identifier)
+        for c in own:
+            if "_letName" in c and c["_letName"] is not None:
+                continue
+            occ = c["_letOccurrence"]
+            name = occ
+            while name in names:
+                name += "'"
+            if name != occ:
+                report_let_name(
+                    c,
+                    name,
+                    f"'{occ}' is another element's _id: in this let, so this element draws as '{name}'",
+                )
+            c["_letName"] = name
+            names.add(name)
+        let_names[_join_key(marks["_letScope"], marks["_letKey"])] = names
+
+    def mark_let_value(node):
+        let_split_origins = set()
+        for c in chain_calls(node):
+            if not c.get("_letCounted") and "_letKey" not in c:
+                c["_letCounted"] = True
+                if not is_split_continuation_of(c, let_split_origins):
+                    occurrence(occurrence_of(c))
+                    record_merge_origin(c, let_split_origins)
+            for value in effect_values_of(c):
+                mark_let_value(value)
+
+    def mark_let_elements(node, marks):
+        own = []
+        let_split_origins = set()
+        for c in chain_calls(node):
+            if "_letKey" not in c:
+                if is_split_continuation_of(c, let_split_origins):
+                    c.update(marks)
+                else:
+                    c.update(marks)
+                    c["_letOccurrence"] = occurrence(occurrence_of(c))
+                    own.append(c)
+                    record_merge_origin(c, let_split_origins)
+            elif c.get("letCallName"):
+                c.update(marks)
+                c.pop("_letName", None)
+                own.append(c)
+                record_merge_origin(c, let_split_origins)
+            for value in effect_values_of(c):
+                mark_let_value(value)
+        name_let_elements(own, marks)
+
+    def calls_have_random(node):
+        if not isinstance(node, dict):
+            return False
+        t = node.get("type")
+        if t == "Chain":
+            return any(calls_have_random(c) for c in (node.get("chain") or []))
+        if t == "Call":
+            items = list(node.get("args") or []) + list((node.get("kwargs") or {}).values())
+            return any(draws.contains_random(arg) or calls_have_random(arg) for arg in items)
+        return False
 
     # --- variable declarations ------------------------------------------------
     # Top-level lets are declared in statement order (see the plan loop).
@@ -533,21 +949,28 @@ def validate(ast):
     pending_lets = [set()]
 
     def declare_var(v):
+        let_keys.pop(id(v), None)
+        record_let_calls(v.get("expr"))
         expr = substitute(clone(v.get("expr")), [v["name"]])
-        if draws.contains_random(expr):
-            expr = resolve_draw(expr, scoped(let_key(v["name"], "value")), program_seed)
+        if (
+            isinstance(expr, dict)
+            and expr.get("type") in ("Call", "Chain")
+            and not (expr.get("type") == "Call" and expr.get("name") in _VEC_CONSTRUCTORS)
+        ):
+            if calls_have_random(expr):
+                push_diag("S013", v, f"Random calls in an effect held by a let are not supported yet: '{v['name']}'")
+            marks = {
+                "_letKey": let_key(v["name"], "effect"),
+                "_letScope": "/".join(scope),
+                "_letBody": part_scope(),
+            }
+            let_keys[id(v)] = marks
+            mark_let_elements(expr, marks)
+        elif draws.contains_random(expr):
+            expr = resolve_draw(expr, scoped(let_key(v["name"], "value")), scope_seed())
             if expr is None:
                 return
-        if expr and expr.get("type") in ("Call", "Chain"):
-            key = let_key(v["name"], "effect")
-            for element in expr.get("chain", [expr]):
-                if element.get("type") == "Call" and "_letKey" not in element:
-                    element["_letKey"] = key
-                    element["_letOccurrence"] = occurrence(element["name"])
-        if expr and is_starter_chain(expr):
-            head = first_chain_call(expr)
-            if head:
-                push_diag("S006", head)
+        mark_let_ids(expr)
         if expr is None or (
             isinstance(expr, dict)
             and expr.get("type") == "Ident"
@@ -693,11 +1116,13 @@ def validate(ast):
         return snapshot
 
     def expand_part(use, visit):
-        nonlocal occurrence_counts, let_counts, claimed, given, reserved, scope, program_seed, inherit_seed
+        nonlocal occurrence_counts, let_declarations, claimed, given, reserved, scope
         kwargs = use.get("kwargs", {})
-        label = literal_id(kwargs.get("_id"))
+        id_node = kwargs.get("_id")
+        label = literal_id(id_node)
         if "_id" in kwargs and label is None:
-            push_diag("S001", kwargs["_id"], "_id: takes a string literal of letters, digits and '_' that starts with a letter")
+            at = id_node if (isinstance(id_node, dict) and id_node.get("loc")) else use
+            push_diag("S001", at, "_id: takes a string literal of letters, digits and '_' that starts with a letter")
         name = key_name(occurrence("use"), label, use)
         key = "use@" + name
         overrides = {k: v for k, v in kwargs.items() if not k.startswith("_")}
@@ -723,7 +1148,7 @@ def validate(ast):
                     push_diag("S012", use, "use(pick(...)) takes part names")
                     return
                 lookup(item)
-            target = resolve_draw(target, scoped(key + "/part"), program_seed)
+            target = resolve_draw(target, scoped(key + "/part"), scope_seed())
             if target is None:
                 return
         if target.get("type") != "Ident":
@@ -743,27 +1168,73 @@ def validate(ast):
                 push_diag("S013", use, "A random call cannot set _seed: it must be a literal")
             elif own is None:
                 push_diag("S012", use, "_seed must be a whole number from 0 to 4294967295")
-        for arg, value in list(overrides.items()):
-            value = substitute(clone(value))
-            if draws.contains_random(value):
-                value = resolve_draw(value, scoped(key + "/arg:" + arg), program_seed)
-            overrides[arg] = value
+        resolved_overrides = {}
+        for arg, value in overrides.items():
+            resolved = substitute(clone(value))
+            if draws.contains_random(resolved):
+                resolved = resolve_draw(resolved, scoped(key + "/arg:" + arg), scope_seed())
+            if resolved is not None:
+                resolved_overrides[arg] = resolved
 
-        saved = occurrence_counts, let_counts, claimed, given, reserved, scope, program_seed, inherit_seed
+        saved = (
+            occurrence_counts,
+            let_declarations,
+            if_count[0],
+            claimed,
+            given,
+            reserved,
+            scope,
+        )
         previous = symbols.copy()
-        occurrence_counts, let_counts, claimed, given = {}, {}, set(), set()
+        occurrence_counts, let_declarations, claimed, given = {}, {}, set(), set()
+        if_count[0] = 0
         reserved = set(authored_ids(decl["body"]))
         if own is not None:
-            scope, program_seed, inherit_seed = ["part:" + part_name], own, True
+            scope = ["part:" + part_name]
+            seed_scopes.append(own)
+            seed_scope_own.append(True)
         else:
             scope = [*scope, key]
-        use_path.append(name)
+        part_scopes.append("/".join(scope))
+        use_path.append({"name": name, "has_id": "_id" in kwargs})
         part_stack.append(part_name)
         try:
             for item in decl["body"]:
                 if item.get("type") == "VarAssign":
-                    override = overrides.get(item["name"])
-                    declare_var(item if override is None else {**item, "expr": override})
+                    declare_var(item)
+                    if item["name"] in resolved_overrides:
+                        record_let_calls(kwargs[item["name"]])
+                        value = clone(resolved_overrides[item["name"]])
+                        if (
+                            id(item) not in let_keys
+                            and isinstance(value, dict)
+                            and value.get("type") in ("Chain", "Call")
+                        ):
+                            let_keys[id(item)] = {
+                                "_letKey": let_key(item["name"], "effect"),
+                                "_letScope": "/".join(scope),
+                                "_letBody": part_scope(),
+                            }
+                        if (
+                            id(item) in let_keys
+                            and isinstance(value, dict)
+                            and value.get("type") in ("Chain", "Call")
+                        ):
+                            counts = {}
+                            own_calls = []
+                            for c in chain_calls(value):
+                                if "_letKey" in c:
+                                    continue
+                                counts[c["name"]] = counts.get(c["name"], 0) + 1
+                                c.update(let_keys[id(item)])
+                                c["_letOccurrence"] = f"{c['name']}_{counts[c['name']]}"
+                                id_val = (c.get("kwargs") or {}).get("_id")
+                                if isinstance(id_val, dict) and "_letIdOrigin" not in id_val:
+                                    let_id_origins[0] += 1
+                                    id_val["_letIdOrigin"] = let_id_origins[0]
+                                own_calls.append(c)
+                            name_let_elements(own_calls, let_keys[id(item)])
+                        symbols[item["name"]] = value
                 else:
                     visit(item, part_name)
         finally:
@@ -771,31 +1242,41 @@ def validate(ast):
             symbols.update(previous)
             part_stack.pop()
             use_path.pop()
-            occurrence_counts, let_counts, claimed, given, reserved, scope, program_seed, inherit_seed = saved
+            part_scopes.pop()
+            if own is not None:
+                seed_scopes.pop()
+                seed_scope_own.pop()
+            (
+                occurrence_counts,
+                let_declarations,
+                if_count[0],
+                claimed,
+                given,
+                reserved,
+                scope,
+            ) = saved
 
     @contextmanager
     def maybe_scope(node):
-        nonlocal draws_values, id_records
+        nonlocal draws_values
         key = occurrence("maybe")
         value = substitute(clone(node["probability"]))
         if draws.contains_random(value):
-            value = resolve_draw(value, scoped(key + "/p"), program_seed)
+            value = resolve_draw(value, scoped(key + "/p"), scope_seed())
         taken = False
         if value is not None:
             if value.get("type") != "Number" or not 0 <= value["value"] <= 1:
                 push_diag("S012", node, "maybe(p): the probability must be a number between 0 and 1")
             else:
                 draws_values = True
-                taken = draws.draw(program_seed, scoped(key + "/decide")) < math.floor(value["value"] * 4294967296)
+                taken = draws.draw(scope_seed(), scoped(key + "/decide")) < math.floor(value["value"] * 4294967296)
         scope.append(key)
-        saved = temp_index[0], id_records
-        if not taken:
-            id_records = {}
+        saved_temp = temp_index[0]
         try:
             yield taken
         finally:
             if not taken:
-                temp_index[0], id_records = saved
+                temp_index[0] = saved_temp
             scope.pop()
 
     def compile_chain_statement(stmt):
@@ -830,9 +1311,12 @@ def validate(ast):
 
         def process_chain(calls, input_, options=None):
             nonlocal draws_values
-            split_parents = {}
             options = options or {}
             allow_starterless = options.get("allowStarterless") is True
+            chain_split_origins = options.get("chainSplitOrigins")
+            if chain_split_origins is None:
+                chain_split_origins = {}
+            sub_options = {**options, "chainSplitOrigins": chain_split_origins}
             current = input_
             for original in calls:
                 ot = original.get("type") if isinstance(original, dict) else None
@@ -840,7 +1324,7 @@ def validate(ast):
                 if ot == "MaybeTail":
                     with maybe_scope(original) as taken:
                         start, state_start = len(chain), len(states)
-                        value = process_chain(original["body"], current, options)
+                        value = process_chain(original["body"], current, sub_options)
                         if taken:
                             current = value
                         else:
@@ -851,7 +1335,7 @@ def validate(ast):
                     def visit(item, name):
                         nonlocal current
                         if "chain" in item and not item.get("write") and not item.get("write3d"):
-                            current = process_chain(item["chain"], current, options)
+                            current = process_chain(item["chain"], current, sub_options)
                         else:
                             push_diag("S005", original, f"part '{name}' holds whole chains; use it as a statement, not in a chain")
                     expand_part(original, visit)
@@ -874,8 +1358,8 @@ def validate(ast):
                     step_args = {"tex": surface}
                     if original.get("_skip") is True:
                         step_args["_skip"] = True
+                    register_id(original.get("_id"), original, step_args)
                     step = {"op": "_read", "args": step_args, "from": None, "temp": idx, "builtin": True}
-                    register_id(step, original.get("_id"))
                     if original.get("leadingComments"):
                         step["leadingComments"] = original["leadingComments"]
                     chain.append(step)
@@ -910,8 +1394,8 @@ def validate(ast):
                     step_args = {"tex3d": tex3d, "geo": geo}
                     if original.get("_skip") is True:
                         step_args["_skip"] = True
+                    register_id(original.get("_id"), original, step_args)
                     step = {"op": "_read3d", "args": step_args, "from": None, "temp": idx, "builtin": True}
-                    register_id(step, original.get("_id"))
                     if original.get("leadingComments"):
                         step["leadingComments"] = original["leadingComments"]
                     chain.append(step)
@@ -928,8 +1412,9 @@ def validate(ast):
                         continue
                     idx = temp_index[0]
                     temp_index[0] += 1
-                    step = {"op": "_write", "args": {"tex": surface}, "from": current, "temp": idx, "builtin": True}
-                    register_id(step, original.get("_id"))
+                    write_args = {"tex": surface}
+                    register_id(original.get("_id"), original, write_args)
+                    step = {"op": "_write", "args": write_args, "from": current, "temp": idx, "builtin": True}
                     if original.get("leadingComments"):
                         step["leadingComments"] = original["leadingComments"]
                     chain.append(step)
@@ -956,8 +1441,9 @@ def validate(ast):
                         continue
                     idx = temp_index[0]
                     temp_index[0] += 1
-                    step = {"op": "_write3d", "args": {"tex3d": tex3d, "geo": geo}, "from": current, "temp": idx, "builtin": True}
-                    register_id(step, original.get("_id"))
+                    write3d_args = {"tex3d": tex3d, "geo": geo}
+                    register_id(original.get("_id"), original, write3d_args)
+                    step = {"op": "_write3d", "args": write3d_args, "from": current, "temp": idx, "builtin": True}
                     if original.get("leadingComments"):
                         step["leadingComments"] = original["leadingComments"]
                     chain.append(step)
@@ -998,7 +1484,7 @@ def validate(ast):
                     chain.append(begin_step)
                     current = begin_idx
 
-                    current = process_chain(original.get("body") or [], current)
+                    current = process_chain(original.get("body") or [], current, {"chainSplitOrigins": chain_split_origins})
 
                     end_idx = temp_index[0]
                     temp_index[0] += 1
@@ -1054,6 +1540,109 @@ def validate(ast):
                     current = idx
                     continue
 
+                held_by_let = bool(
+                    original.get("heldByLet")
+                    or call.get("heldByLet")
+                    or _source_position(original.get("loc")) in let_call_positions
+                )
+                outer_let = "_letKey" in call and call.get("_letBody") != part_scope()
+                if "_letKey" not in call:
+                    let_key_path = None
+                elif outer_let:
+                    let_key_path = _join_key(part_scope(), "outer", call.get("_letScope"), call["_letKey"])
+                else:
+                    let_key_path = _join_key(call.get("_letScope"), call["_letKey"])
+
+                origin_op = valid_draw_origin(call, op_name)
+                is_merge_origin = origin_op is not None and migration.merge_or_rename_origin(origin_op, op_name)
+                split = [] if (origin_op is None or is_merge_origin) else migration.split_origins(origin_op, op_name)
+                is_split_step = origin_op is not None and not is_merge_origin and bool(split)
+                split_parent = chain_split_origins.get(origin_op) if is_split_step else None
+                key_op = migration.draw_key_effect_name(origin_op or op_name)
+                param_key_op = origin_op or op_name
+
+                def param_key(name):
+                    if is_split_step:
+                        entry = next(
+                            (e for e in split if e.get("kind") == "splitParam" and e.get("toParam") == name),
+                            None,
+                        )
+                        return migration.draw_key_param_name(origin_op, entry["fromParam"] if entry else name)
+                    return migration.draw_key_param_name(param_key_op, name)
+
+                kwargs = call.get("kwargs") or {}
+                element_seed = None
+                if split_parent:
+                    numbered = split_parent["occurrence"]
+                    key_nm = split_parent["keyName"]
+                    call_seed = split_parent["callSeed"]
+                    restarts_keys = split_parent["restartsKeys"]
+                    absolute_key = split_parent["absoluteKey"]
+                    absolute_kind = split_parent["absoluteKind"]
+                    element_key = split_parent["elementKey"]
+                    element_key_here = split_parent["elementKeyHere"]
+                    inherits = False
+                else:
+                    numbered = (call.get("_letOccurrence") or occurrence_of(call)) if held_by_let else occurrence(occurrence_of(call))
+                    if not held_by_let:
+                        key_nm = key_name(numbered, literal_id(kwargs.get("_id")), original)
+                    elif let_key_path is not None:
+                        key_nm = let_key_name(call, kwargs.get("_id"), original)
+                    else:
+                        key_nm = numbered
+                    if "_id" in kwargs and any(not u["has_id"] for u in use_path):
+                        push_diag("S001", original, "an _id: inside a part needs an _id: on every use of that part")
+                    if "_seed" in kwargs:
+                        own_seed_node = kwargs["_seed"]
+                        if draws.contains_random(own_seed_node):
+                            push_diag("S013", original, "A random call cannot set _seed: it must be a literal")
+                        else:
+                            parsed_seed = draws.seed_value(own_seed_node)
+                            if parsed_seed is None:
+                                at = own_seed_node if (isinstance(own_seed_node, dict) and own_seed_node.get("loc")) else original
+                                push_diag("S012", at, "_seed must be a whole number from 0 to 4294967295")
+                            else:
+                                element_seed = parsed_seed
+                    call_seed = element_seed if element_seed is not None else scope_seed()
+                    restarts_keys = element_seed is not None
+                    parent_absolute = value_absolute[-1] if value_keys else False
+                    absolute_key = (not restarts_keys) and (
+                        let_key_path is not None
+                        or parent_absolute == "seed"
+                        or (held_by_let and parent_absolute == "let")
+                    )
+                    if restarts_keys or parent_absolute == "seed":
+                        absolute_kind = "seed"
+                    elif absolute_key:
+                        absolute_kind = "let"
+                    else:
+                        absolute_kind = False
+                    if restarts_keys:
+                        element_key = key_op
+                    elif let_key_path is not None:
+                        element_key = _join_key(let_key_path, f"{key_op}@{key_nm}")
+                    elif value_keys:
+                        element_key = f"{value_keys[-1]}/e:{key_op}"
+                    else:
+                        element_key = f"{key_op}@{key_nm}"
+                    if let_key_path is None:
+                        element_key_here = element_key
+                    else:
+                        local_let = _join_key("outer", call.get("_letScope"), call["_letKey"]) if outer_let else call["_letKey"]
+                        element_key_here = _join_key(local_let, f"{key_op}@{key_nm}")
+                    inherits = has_seed_directive or restarts_keys or in_own_seed()
+                    if is_merge_origin:
+                        chain_split_origins[origin_op] = {
+                            "occurrence": numbered,
+                            "keyName": key_nm,
+                            "elementKey": element_key,
+                            "elementKeyHere": element_key_here,
+                            "callSeed": call_seed,
+                            "restartsKeys": restarts_keys,
+                            "absoluteKey": absolute_key,
+                            "absoluteKind": absolute_kind,
+                        }
+
                 is_starter = _ops_mod.is_starter_op(op_name)
                 starterless_root = current is None
                 allow_passthrough_root = allow_starterless and op_name in _SURFACE_PASSTHROUGH_CALLS
@@ -1081,59 +1670,14 @@ def validate(ast):
                 seen = set()
                 spec_args = spec.get("args") or []
                 meta = {}
-                kwargs = kw or {}
-                identifier = literal_id(kwargs.get("_id"))
-                origin = None
-                split = []
-                if "_drawOp" in kwargs:
-                    seen.add("_drawOp")
-                    node = kwargs["_drawOp"]
-                    if node.get("type") != "String" or "_varRef" in node:
-                        push_diag("S001", node, "_drawOp: takes a literal string")
-                    else:
-                        candidate = decode_json_string_literal_content(node["value"])
-                        merged = migration.merge_or_rename_origin(candidate, op_name)
-                        split = [] if merged else migration.split_origins(candidate, op_name)
-                        if merged or split:
-                            origin = candidate
-                            args["_drawOp"] = origin
-                        else:
-                            push_diag("S001", node, f"_drawOp '{candidate}' is not a recorded migration origin for '{op_name}'")
-                first = migration.draw_key_effect_name(origin or op_name)
-                own_seed = None
-                if "_seed" in kwargs:
-                    seen.add("_seed")
-                    own_seed = draws.seed_value(kwargs["_seed"])
-                    if draws.contains_random(kwargs["_seed"]):
-                        push_diag("S013", original, "A random call cannot set _seed: it must be a literal")
-                    elif own_seed is None:
-                        push_diag("S012", kwargs["_seed"], "_seed must be a whole number from 0 to 4294967295")
-                    else:
-                        args["_seed"] = own_seed
-                parent = split_parents.get(origin) if split else None
-                held = call.get("_letKey")
-                if parent:
-                    numbered, key, draw_path, call_seed, inherit = parent
-                else:
-                    numbered = call.get("_letOccurrence") or occurrence(first.rsplit(".", 1)[-1])
-                    key = (identifier or numbered) if held else key_name(numbered, identifier, original)
-                    draw_path = first if own_seed is not None else f"{first}@{key}"
-                    if held and own_seed is None:
-                        draw_path = held + "/" + draw_path
-                    call_seed = program_seed if own_seed is None else own_seed
-                    if own_seed is None:
-                        draw_path = scoped(draw_path)
-                    inherit = inherit_seed or own_seed is not None
-                    if origin and not split:
-                        split_parents[origin] = numbered, key, draw_path, call_seed, inherit
-                if not held:
-                    meta.update(occurrence=numbered, keyName=key)
+                if not held_by_let:
+                    meta.update(occurrence=numbered, keyName=key_nm)
                     if use_path:
-                        meta["usePath"] = list(use_path)
+                        meta["usePath"] = [u["name"] for u in use_path]
 
                 def parameter_key(name):
-                    old = next((e["fromParam"] for e in split if e.get("toParam") == name), name)
-                    return draw_path + "/" + migration.draw_key_param_name(origin or op_name, old)
+                    rel = _join_key(element_key, param_key(name))
+                    return rel if (restarts_keys or absolute_key) else _join_key(*scope, rel)
 
                 def bind_draw(value, definition):
                     if not draws.contains_random(value):
@@ -1144,17 +1688,43 @@ def validate(ast):
                         meta.setdefault("randomSources", {})[name] = value
                     return resolved
 
+                def compile_surface_value(arg_key, node):
+                    in_let = written_in_let(node)
+                    base = element_key if in_let else element_key_here
+                    value_keys.append(_join_key(base, param_key(arg_key)))
+                    if absolute_kind == "seed":
+                        value_absolute.append("seed")
+                    else:
+                        value_absolute.append(absolute_kind if in_let else False)
+                    seed_scopes.append(call_seed)
+                    seed_scope_own.append(restarts_keys or in_own_seed())
+                    try:
+                        if node.get("type") == "Chain":
+                            return process_chain(node["chain"], None, {"allowStarterless": True})
+                        return process_chain([node], None, {"allowStarterless": True})
+                    finally:
+                        value_keys.pop()
+                        value_absolute.pop()
+                        seed_scopes.pop()
+                        seed_scope_own.pop()
+
                 _resolve_args(
                     spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
                     process_chain, push_diag, resolve_enum, substitute, get_starter_info,
-                    symbols, authored_inputs, call_seed=call_seed, legacy_1x=is_legacy_1x, bind_draw=bind_draw,
+                    symbols, authored_inputs, call_seed=call_seed, legacy_1x=is_legacy_1x,
+                    bind_draw=bind_draw, compile_surface_value=compile_surface_value,
                 )
-                if inherit:
-                    for index, parameter in enumerate(spec_args):
+                if kw and "_seed" in kw:
+                    if element_seed is not None:
+                        args["_seed"] = element_seed
+                    seen.add("_seed")
+
+                if inherits:
+                    for param_index, parameter in enumerate(spec_args):
                         name = parameter["name"]
                         if not _ops_mod.is_seed_param(name, parameter):
                             continue
-                        if name in kwargs or index < len(call.get("args") or []):
+                        if name in kwargs or param_index < len(call.get("args") or []):
                             meta.setdefault("authoredSeeds", []).append(name)
                             continue
                         low, high = parameter.get("min"), parameter.get("max")
@@ -1164,11 +1734,36 @@ def validate(ast):
                         args[name] = draws.integer(u, math.ceil(low), math.floor(high))
                         meta.setdefault("inheritedSeeds", {})[name] = True
                         draws_values = True
-                if "_id" in kwargs:
+
+                if kw and "_id" in kw:
+                    register_id(kw["_id"], call, args)
                     seen.add("_id")
+
+                if kw and "_drawOp" in kw:
+                    origin_node = kw["_drawOp"]
+                    if draws.contains_random(origin_node):
+                        push_diag("S013", original, "A random call cannot set _drawOp: it must be a literal string")
+                    elif (
+                        not isinstance(origin_node, dict)
+                        or origin_node.get("type") != "String"
+                        or "_varRef" in origin_node
+                        or not isinstance(origin_node.get("value"), str)
+                    ):
+                        at = origin_node if (isinstance(origin_node, dict) and origin_node.get("loc")) else original
+                        push_diag("S001", at, "_drawOp must be a literal string naming a migrated effect op")
+                    else:
+                        candidate = decode_json_string_literal_content(origin_node["value"])
+                        if not (migration.merge_or_rename_origin(candidate, op_name) or migration.split_origins(candidate, op_name)):
+                            at = origin_node if origin_node.get("loc") else original
+                            push_diag("S001", at, f"_drawOp '{candidate}' is not a recorded migration origin for '{op_name}'")
+                        else:
+                            args["_drawOp"] = candidate
+                    seen.add("_drawOp")
 
                 if kw and "_skip" in kw:
                     skip_node = kw["_skip"]
+                    if draws.contains_random(skip_node):
+                        push_diag("S013", original, "A random call cannot set _skip")
                     if skip_node and skip_node.get("type") == "Boolean":
                         args["_skip"] = skip_node.get("value")
                     else:
@@ -1194,13 +1789,6 @@ def validate(ast):
                 temp_index[0] += 1
                 namespace_snapshot = build_namespace_snapshot(call.get("namespace"))
                 step = {"op": op_name, "args": args, "from": from_input, "temp": idx, **meta}
-                if identifier and held and (held, identifier) in let_id_uses:
-                    args["_id"] = identifier
-                    push_diag("S011", kwargs["_id"], f'_id: "{identifier}" is in a \'let\' value used more than once, so its uses would share one id')
-                else:
-                    if identifier and held:
-                        let_id_uses.add((held, identifier))
-                    register_id(step, kwargs.get("_id"))
                 if namespace_snapshot:
                     step["namespace"] = namespace_snapshot
                 if original.get("leadingComments"):
@@ -1279,14 +1867,39 @@ def validate(ast):
             expand_part(use, visit)
             return {"type": "Branch", "cond": True, "then": body, "elif": [], "else": []}
         if t == "IfStmt":
+            if_count[0] += 1
+            if_key = f"if_{if_count[0]}"
+
+            def resolve_condition(condition, k):
+                if not draws.contains_random(condition):
+                    return condition
+                resolved = resolve_draw(
+                    substitute(clone(condition)),
+                    scoped(_join_key(if_key, f"cond{k}")),
+                    scope_seed(),
+                )
+                return resolved if resolved is not None else {"type": "Boolean", "value": False}
+
+            def in_branch(k, body):
+                scope.append(f"{if_key}/b{k}")
+                try:
+                    return compile_block(body)
+                finally:
+                    scope.pop()
+
             report_reads_before_let(stmt["condition"])
-            cond = eval_condition(stmt["condition"])
-            then_branch = compile_block(stmt.get("then"))
+            cond = eval_condition(resolve_condition(stmt["condition"], 0))
+            then_branch = in_branch(0, stmt.get("then"))
             elif_ = []
+            branch = 0
             for e in stmt.get("elif") or []:
+                branch += 1
                 report_reads_before_let(e["condition"])
-                elif_.append({"cond": eval_condition(e["condition"]), "then": compile_block(e.get("then"))})
-            else_branch = compile_block(stmt.get("else"))
+                elif_.append({
+                    "cond": eval_condition(resolve_condition(e["condition"], branch)),
+                    "then": in_branch(branch, e.get("then")),
+                })
+            else_branch = in_branch(branch + 1, stmt.get("else"))
             return {"type": "Branch", "cond": cond, "then": then_branch, "elif": elif_, "else": else_branch}
         if t == "Break":
             return {"type": "Break"}
@@ -1310,6 +1923,8 @@ def validate(ast):
         if compiled:
             plans.append(compiled)
     declare_vars_before(float("inf"))
+    settle_element_ids(plans)
+    _drop_marks(plans)
 
     vars_ = ast.get("vars") or []
     search_namespaces = program_search_order or []
@@ -1330,10 +1945,6 @@ def validate(ast):
         result["parts"] = ast["parts"]
     if draws_values:
         result["draws"] = True
-    for (_, identifier), records in id_records.items():
-        for step, node in sorted(records, key=lambda item: item[0]["temp"])[1:]:
-            step["idDuplicate"] = True
-            push_diag("S010", node, f'Duplicate _id: "{identifier}": another element, compiled before this one, keeps it')
     if ast.get("trailingComments"):
         result["trailingComments"] = ast["trailingComments"]
     return result
@@ -1367,23 +1978,8 @@ def _resolve_args(
     spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
     process_chain, push_diag, resolve_enum, substitute, get_starter_info, symbols,
     authored_inputs=None, *, call_seed, legacy_1x=False, bind_draw=None,
+    compile_surface_value=None,
 ):
-    def call_to_surface(node):
-        if not node or not isinstance(node, dict):
-            return None
-        if node.get("type") == "Chain" and isinstance(node.get("chain"), list) and len(node["chain"]) == 1:
-            return call_to_surface(node["chain"][0])
-        if node.get("type") != "Call" or node.get("name") not in _SURFACE_PASSTHROUGH_CALLS:
-            return None
-        target = None
-        if isinstance(node.get("args"), list) and len(node["args"]):
-            target = node["args"][0]
-        if not target and isinstance(node.get("kwargs"), dict):
-            target = node["kwargs"].get("tex")
-        if not target:
-            return None
-        return _to_surface(target)
-
     i = 0
     n = len(spec_args)
     while i < n:
@@ -1448,7 +2044,10 @@ def _resolve_args(
             continue
 
         if def_type == "surface":
-            _resolve_surface(def_, node, args, arg_key, call, original, push_diag, process_chain, get_starter_info, symbols, call_to_surface)
+            _resolve_surface(
+                def_, node, args, arg_key, call, original, push_diag, process_chain,
+                get_starter_info, symbols, _call_to_surface, compile_surface_value,
+            )
         elif def_type == "color":
             _resolve_color(def_, node, args, arg_key, call, push_diag)
         elif def_type == "vec2":
@@ -1475,7 +2074,10 @@ def _resolve_args(
 
 # --- per-type argument resolvers (translations of validator.js branches) ------
 
-def _resolve_surface(def_, node, args, arg_key, call, original, push_diag, process_chain, get_starter_info, symbols, call_to_surface):
+def _resolve_surface(
+    def_, node, args, arg_key, call, original, push_diag, process_chain,
+    get_starter_info, symbols, call_to_surface, compile_surface_value=None,
+):
     default = def_.get("default")
     if node and node.get("type") == "String":
         push_diag("S001", node, "String literal not allowed for surface parameter '%s'" % def_["name"])
@@ -1490,11 +2092,19 @@ def _resolve_surface(def_, node, args, arg_key, call, original, push_diag, proce
     if inline_surface:
         surf = inline_surface
     elif node and node.get("type") == "Chain":
-        idx = process_chain(node["chain"], None, {"allowStarterless": True})
+        idx = (
+            compile_surface_value(arg_key, node)
+            if compile_surface_value is not None
+            else process_chain(node["chain"], None, {"allowStarterless": True})
+        )
         if idx is not None:
             surf = {"kind": "temp", "index": idx}
     elif node and node.get("type") == "Call":
-        idx = process_chain([node], None, {"allowStarterless": True})
+        idx = (
+            compile_surface_value(arg_key, node)
+            if compile_surface_value is not None
+            else process_chain([node], None, {"allowStarterless": True})
+        )
         if idx is not None:
             surf = {"kind": "temp", "index": idx}
     elif starter:
