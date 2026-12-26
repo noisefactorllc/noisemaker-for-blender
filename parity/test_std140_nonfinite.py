@@ -43,7 +43,7 @@ class Std140NonFinitePackingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 std140.pack_audio(block, {uniform: data[:-1]})
 
-    def test_remap_let_nonfinite_array_packs_none_component_as_zero(self):
+    def test_remap_let_nonfinite_array_packs_default_bounds(self):
         graph = compile_graph(
             "search synth\n"
             "let t = [1 / 0, -0, 3, 4]\n"
@@ -51,7 +51,7 @@ class Std140NonFinitePackingTests(unittest.TestCase):
             "render(o0)\n"
         )
         remap_pass = next(p for p in graph["passes"] if p.get("effectKey") == "synth.remap")
-        self.assertEqual(remap_pass["uniforms"]["zone0_bounds"], [None, 0, 3, 4])
+        self.assertEqual(remap_pass["uniforms"]["zone0_bounds"], [0, 0, 1, 1])
 
         createinfo_path = ROOT / "blender/noisemaker_blender/shaders/effects/synth/remap/remap.createinfo.json"
         blk = json.loads(createinfo_path.read_text(encoding="utf-8"))["uniformBlock"]
@@ -60,6 +60,10 @@ class Std140NonFinitePackingTests(unittest.TestCase):
 
         self.assertEqual(len(packed), slots * 4)
         base = blk["layout"]["zone0_bounds"]["slot"] * 4
+        self.assertEqual(packed[base:base + 4].tolist(), [0.0, 0.0, 1.0, 1.0])
+
+        uniforms = {**remap_pass["uniforms"], "zone0_bounds": [None, 0, 3, 4]}
+        packed = std140.pack_with_layout(uniforms, blk["layout"], slots)
         self.assertEqual(packed[base:base + 4].tolist(), [0.0, 0.0, 3.0, 4.0])
 
     def test_std140_pack_coerces_none_vector_components_to_zero(self):
@@ -154,7 +158,7 @@ class Std140NonFinitePackingTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     target_pass["uniforms"]["cubeBasis"],
-                    [None, 0, 0, 0, 1, 0, 0, 0, 1],
+                    [1, 0, 0, 0, 1, 0, 0, 0, 1],
                 )
                 desc_path = (
                     ROOT
@@ -172,6 +176,14 @@ class Std140NonFinitePackingTests(unittest.TestCase):
                 backend = GpuBackend.__new__(GpuBackend)
                 backend._read = lambda tid, g: types.SimpleNamespace(texture_color=f"tex:{tid}")
                 pass_shader = FakeShader()
+                backend._bind_inputs(
+                    pass_shader, desc, {}, merged, target_pass["inputs"], graph
+                )
+                self.assertEqual(
+                    pass_shader.floats["cubeBasis"],
+                    [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                )
+                merged["cubeBasis"] = [None, 0, 0, 0, 1, 0, 0, 0, 1]
                 backend._bind_inputs(
                     pass_shader, desc, {}, merged, target_pass["inputs"], graph
                 )

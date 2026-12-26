@@ -251,7 +251,10 @@ def validate(ast):
         if node.get("name"):
             return node.get("name")
         if _js_truthy(node.get("value")):
-            return _js_string(node.get("value"))
+            value = node.get("value")
+            if isinstance(value, list):
+                return ",".join(_js_string(component) for component in value)
+            return _js_string(value)
         return "[%s]" % (node.get("type") or "unknown")
 
     def push_diag(code, node, message=_UNDEF):
@@ -561,13 +564,14 @@ def validate(ast):
             raise draws.DrawError(param, f"choices(): parameter '{param['name']}' of '{name}' has no choices")
         return items
 
-    def resolve_draw(value, key, seed):
+    def resolve_draw(value, key, seed, *, integer=False):
         nonlocal draws_values
         draws_values = True
         try:
-            return draws.resolve(value, seed, key, symbols, choices, _AUTOMATION_FIELDS)
+            return draws.resolve(value, seed, key, symbols, choices, _AUTOMATION_FIELDS, _js_string)
         except draws.DrawError as error:
-            push_diag(error.code, error.node, str(error))
+            code = "S016" if integer and error.non_finite else error.code
+            push_diag(code, error.node, str(error))
             return None
 
     def resolve_enum(path):
@@ -948,9 +952,22 @@ def validate(ast):
     next_var = [0]
     pending_lets = [set()]
 
+    random_lets = set()
+
+    def is_random_let(node):
+        return isinstance(node, dict) and node.get("type") == "Ident" and node.get("name") in random_lets
+
+    def reads_random_let(node):
+        if isinstance(node, list):
+            return any(reads_random_let(child) for child in node)
+        if not isinstance(node, dict):
+            return False
+        return is_random_let(node) or any(reads_random_let(v) for k, v in node.items() if k != "loc")
+
     def declare_var(v):
         let_keys.pop(id(v), None)
         record_let_calls(v.get("expr"))
+        drawn = is_random_let(v.get("expr"))
         expr = substitute(clone(v.get("expr")), [v["name"]])
         if (
             isinstance(expr, dict)
@@ -967,6 +984,7 @@ def validate(ast):
             let_keys[id(v)] = marks
             mark_let_elements(expr, marks)
         elif draws.contains_random(expr):
+            drawn = True
             expr = resolve_draw(expr, scoped(let_key(v["name"], "value")), scope_seed())
             if expr is None:
                 return
@@ -1000,6 +1018,11 @@ def validate(ast):
                 symbols[v["name"]] = expr
         else:
             symbols[v["name"]] = expr
+
+        if drawn:
+            random_lets.add(v["name"])
+        else:
+            random_lets.discard(v["name"])
 
     def declare_vars_before(plan_index):
         while (
@@ -1169,10 +1192,14 @@ def validate(ast):
             elif own is None:
                 push_diag("S012", use, "_seed must be a whole number from 0 to 4294967295")
         resolved_overrides = {}
+        random_overrides = set()
         for arg, value in overrides.items():
             resolved = substitute(clone(value))
             if draws.contains_random(resolved):
+                random_overrides.add(arg)
                 resolved = resolve_draw(resolved, scoped(key + "/arg:" + arg), scope_seed())
+            elif is_random_let(value):
+                random_overrides.add(arg)
             if resolved is not None:
                 resolved_overrides[arg] = resolved
 
@@ -1186,6 +1213,7 @@ def validate(ast):
             scope,
         )
         previous = symbols.copy()
+        previous_random = random_lets.copy()
         occurrence_counts, let_declarations, claimed, given = {}, {}, set(), set()
         if_count[0] = 0
         reserved = set(authored_ids(decl["body"]))
@@ -1235,11 +1263,17 @@ def validate(ast):
                                 own_calls.append(c)
                             name_let_elements(own_calls, let_keys[id(item)])
                         symbols[item["name"]] = value
+                        if item["name"] in random_overrides:
+                            random_lets.add(item["name"])
+                        else:
+                            random_lets.discard(item["name"])
                 else:
                     visit(item, part_name)
         finally:
             symbols.clear()
             symbols.update(previous)
+            random_lets.clear()
+            random_lets.update(previous_random)
             part_stack.pop()
             use_path.pop()
             part_scopes.pop()
@@ -1348,6 +1382,9 @@ def validate(ast):
                             "read() is a starter node and cannot be chained inline. "
                             "Use standalone read() to start a new chain.",
                         )
+                        continue
+                    if draws.contains_random(original.get("surface")):
+                        push_diag("S013", original, "A random call cannot choose a surface")
                         continue
                     surface = _to_surface(original.get("surface"))
                     if not surface:
@@ -1519,7 +1556,7 @@ def validate(ast):
                         spec = ops[candidate]
                         break
                 if not spec:
-                    push_diag("S001", original, "Unknown effect: '%s'" % call.get("name"))
+                    push_diag("S001", original, "Unknown effect: '%s'" % call.get("name", "undefined"))
                     continue
 
                 effect_alias_warning = _ops_mod.check_effect_alias(op_name)
@@ -1679,14 +1716,21 @@ def validate(ast):
                     rel = _join_key(element_key, param_key(name))
                     return rel if (restarts_keys or absolute_key) else _join_key(*scope, rel)
 
-                def bind_draw(value, definition):
-                    if not draws.contains_random(value):
-                        return value
+                def bind_draw(value, definition, raw):
                     name = definition["name"]
-                    resolved = resolve_draw(value, parameter_key(name), call_seed)
-                    if resolved is not None:
-                        meta.setdefault("randomSources", {})[name] = value
-                    return resolved
+                    if draws.contains_random(value):
+                        resolved = resolve_draw(value, parameter_key(name), call_seed,
+                                                integer=definition.get("type") == "int")
+                        if resolved is not None:
+                            meta.setdefault("randomSources", {})[name] = value
+                        return resolved
+                    # Composite arguments lose the let reference when resolved.
+                    if random_lets and (
+                        definition.get("type") in ("color", "boolean", "vec2", "vec3", "vec4")
+                        or value.get("type") in _AUTOMATION_FIELDS
+                    ) and reads_random_let(raw):
+                        meta.setdefault("randomSources", {})[name] = raw
+                    return value
 
                 def compile_surface_value(arg_key, node):
                     in_let = written_in_let(node)
@@ -1825,6 +1869,7 @@ def validate(ast):
         # A `let` inside a block applies to the rest of that block only, so a
         # block cannot change how statements outside it compile.
         shadowed = {}
+        previous_random = random_lets.copy()
         for s in body or []:
             if s.get("type") == "VarAssign":
                 if s["name"] not in shadowed:
@@ -1843,6 +1888,8 @@ def validate(ast):
                 symbols[name] = previous["value"]
             else:
                 symbols.pop(name, None)
+        random_lets.clear()
+        random_lets.update(previous_random)
         return result
 
     def compile_stmt(stmt):
@@ -2020,7 +2067,7 @@ def _resolve_args(
             i += 1
             continue
         if bind_draw and node is not None:
-            node = bind_draw(node, def_)
+            node = bind_draw(node, def_, raw_node)
 
         def_type = def_.get("type")
         if node and node.get("type") in ("Read", "Read3D") and "_id" in node:
@@ -2046,13 +2093,16 @@ def _resolve_args(
 
         # Array literal -> numeric array (additive input form).
         if node and node.get("type") == "ArrayLiteral":
-            value = []
-            for el in node["elements"]:
-                if el.get("type") == "Number":
-                    value.append(el["value"])
+            value = _numeric_components(node["elements"], def_, call, push_diag, array=True)
+            if value is None:
+                if isinstance(default, list):
+                    args[arg_key] = list(default)
+                elif def_type in ("vec3", "vec4"):
+                    args[arg_key] = [0, 0, 0] if def_type == "vec3" else [0, 0, 0, 1]
                 else:
-                    push_diag("S002", el, "Array element must be a number for '%s' in %s()" % (def_["name"], call.get("name")))
-                    value.append(0)
+                    args[arg_key] = default
+                i += 1
+                continue
             args[arg_key] = value
             if arg_sources[0] is None:
                 arg_sources[0] = {}
@@ -2152,35 +2202,41 @@ def _resolve_color(def_, node, args, arg_key, call, push_diag):
         push_diag("S001", node, "String literal not allowed for color parameter '%s'" % def_["name"])
         args[arg_key] = default
         return
-    # vec4(x, y, z, w) on a color parameter whose default keeps four
-    # components (the loader registers vec4 parameters as `color`).
-    # Any other form, including a wrong component count, falls through.
     if (
-        node and node.get("type") == "Call" and node.get("name") == "vec4"
-        and node.get("args") and len(node["args"]) == 4
-        and isinstance(default, list) and len(default) == 4
+        node and node.get("type") == "Call" and not node.get("kwargs")
+        and (node.get("name"), len(node.get("args") or [])) in (("vec3", 3), ("vec4", 4))
     ):
-        args[arg_key] = _vec_call_components(node, def_, call, push_diag)
-        return
-    if node and node.get("type") == "Color":
+        value = _numeric_components(node["args"], def_, call, push_diag)
+        if value is None:
+            value = list(default) if isinstance(default, list) else default
+    elif node and node.get("type") == "Color":
         value = node.get("hex") if node.get("hex") else node.get("value")
     else:
-        if node and node.get("type") and node.get("type") != "Ident":
+        if node and node.get("type") == "Ident" and node.get("name") not in _STATE_VALUES:
+            push_diag("S003", node)
+        elif node and node.get("type"):
             push_diag("S002", node, "Argument out of range for '%s' in %s()" % (def_["name"], call.get("name")))
         value = default
     args[arg_key] = value
 
 
-def _vec_call_components(node, def_, call, push_diag):
-    """Number components of a vec2()/vec4() call; a non-Number gives S002 and 0."""
+def _numeric_components(elements, def_, call, push_diag, *, array=False):
+    """Non-numeric components become zero. A non-finite number invalidates the value."""
     value = []
-    for arg in node["args"]:
+    context = "'%s' in %s()" % (def_["name"], call.get("name"))
+    for arg in elements:
         if arg.get("type") == "Number":
-            value.append(arg["value"])
+            raw = arg["value"]
+            if _is_number(raw) and math.isfinite(raw):
+                value.append(raw)
+            else:
+                push_diag("S002", arg, f"Argument out of range for {context} "
+                          f"(got {_js_string(raw)}, requires a finite number)")
         else:
-            push_diag("S002", arg, "Argument out of range for '%s' in %s()" % (def_["name"], call.get("name")))
+            reason = "Array element must be a number" if array else "Argument out of range"
+            push_diag("S002", arg, f"{reason} for {context}")
             value.append(0)
-    return value
+    return value if len(value) == len(elements) else None
 
 
 def _resolve_vec2(def_, node, args, arg_key, call, push_diag):
@@ -2190,9 +2246,12 @@ def _resolve_vec2(def_, node, args, arg_key, call, push_diag):
         args[arg_key] = list(default) if default else [0, 0]
         return
     if node and node.get("type") == "Call" and node.get("name") == "vec2" and node.get("args") and len(node["args"]) == 2:
-        args[arg_key] = _vec_call_components(node, def_, call, push_diag)
+        value = _numeric_components(node["args"], def_, call, push_diag)
+        args[arg_key] = value if value is not None else (list(default) if default else [0, 0])
     else:
-        if node and node.get("type") and node.get("type") != "Ident":
+        if node and node.get("type") == "Ident" and node.get("name") not in _STATE_VALUES:
+            push_diag("S003", node)
+        elif node and node.get("type"):
             push_diag("S002", node, "Argument out of range for '%s' in %s()" % (def_["name"], call.get("name")))
         args[arg_key] = list(default) if default else [0, 0]
 
@@ -2442,13 +2501,14 @@ def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_e
         if not legacy_1x and def_.get("type") == "int":
             ok, coerced, was_clamped = coerce_discrete_int(raw, def_.get("min"), def_.get("max"))
             if not ok:
-                push_diag(
-                    "S016",
-                    node,
-                    "Integer value %s for '%s' in %s() exceeds exact range (-%d, %d)"
-                    % (_js_string(raw), def_["name"], call.get("name"), DISCRETE_INT_LIMIT, DISCRETE_INT_LIMIT),
+                detail = (
+                    f"must round to an exact integer within |value| < {DISCRETE_INT_LIMIT}"
+                    if _is_number(raw) and math.isfinite(raw) else "requires a finite number"
                 )
-                value = default
+                push_diag("S016", node, f"Integer parameter '{def_['name']}' in {call.get('name')}() "
+                          f"{detail} (got {_js_string(raw)})")
+                args[arg_key] = default
+                return
             else:
                 if was_clamped:
                     rounded = round_discrete_canonical(raw)
@@ -2459,6 +2519,10 @@ def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_e
                         % (def_["name"], call.get("name"), _js_string(rounded), _js_string(coerced)),
                     )
                 value = coerced
+        elif not legacy_1x and (not _is_number(raw) or not math.isfinite(raw)):
+            push_diag("S002", node, "Argument out of range for '%s' in %s() (got %s, requires a finite number)"
+                      % (def_["name"], call.get("name"), _js_string(raw)))
+            value = default
         else:
             clamped = clamp(raw, def_.get("min"), def_.get("max"))
             if clamped != raw:

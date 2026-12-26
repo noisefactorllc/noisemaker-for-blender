@@ -44,10 +44,11 @@ def _fraction(u):
 
 
 class DrawError(ValueError):
-    def __init__(self, node, message, code="S012"):
+    def __init__(self, node, message, code="S012", *, non_finite=False):
         super().__init__(message)
         self.node = node
         self.code = code
+        self.non_finite = non_finite
 
 
 def _number(node, name):
@@ -79,15 +80,23 @@ def contains_random(node):
         return False
     if node.get("type") in ("Random", "Binary", "Unary"):
         return True
-    if node.get("type") == "Call" and node.get("name") not in ("vec2", "vec3", "vec4"):
-        return False
-    return any(contains_random(child) for child in node.values())
+    if node.get("type") == "Call":
+        return node.get("name") in ("vec2", "vec3", "vec4") and (
+            contains_random(node.get("args"))
+            or any(contains_random(v) for v in (node.get("kwargs") or {}).values())
+        )
+    if node.get("type") == "ArrayLiteral":
+        return contains_random(node.get("elements"))
+    # Effects and control flow draw in their own scope.
+    return node.get("type") in ("Oscillator", "Midi", "Audio") and any(
+        contains_random(child) for child in node.values()
+    )
 
 
-def resolve(node, seed, key, symbols, choices, automation):
+def resolve(node, seed, key, symbols, choices, automation, js_string):
     """Resolve a value without changing its source tree or consuming a shared sequence."""
     def child(value, segment):
-        return resolve(value, seed, key + "/" + segment, symbols, choices, automation)
+        return resolve(value, seed, key + "/" + segment, symbols, choices, automation, js_string)
 
     def result(kind, value):
         out = {"type": kind, "value": value}
@@ -103,11 +112,11 @@ def resolve(node, seed, key, symbols, choices, automation):
         a = _number(child(node["left"], "o0"), repr(op))
         b = _number(child(node["right"], "o1"), repr(op))
         if op == "/" and not b:
-            raise DrawError(node, "division by zero")
+            raise DrawError(node, "division by zero", non_finite=True)
         value = {"+": float.__add__, "-": float.__sub__, "*": float.__mul__,
                  "/": float.__truediv__}[op](float(a), float(b))
         if not math.isfinite(value):
-            raise DrawError(node, f"'{op}' produced a non-finite number")
+            raise DrawError(node, f"'{op}' produced a non-finite number", non_finite=True)
         return result("Number", value)
     if kind == "Unary":
         return result("Number", -_number(child(node["arg"], "o0"), "'-'"))
@@ -184,9 +193,9 @@ def resolve(node, seed, key, symbols, choices, automation):
             raise DrawError(node, "randInt(min, max) requires exactly 2 arguments")
         for name, value in values.items():
             if not math.isfinite(value) or int(value) != value:
-                raise DrawError(node, f"randInt(min, max) requires whole-number bounds, got {name} {value}")
+                raise DrawError(node, f"randInt(min, max) requires whole-number bounds, got {name} {js_string(value)}")
             if not -2147483648 <= value <= 2147483647:
-                raise DrawError(node, f"randInt(min, max) bounds must be from -2147483648 to 2147483647, got {name} {value}")
+                raise DrawError(node, f"randInt(min, max) bounds must be from -2147483648 to 2147483647, got {name} {js_string(value)}")
         return result("Number", integer(u, int(values["min"]), int(values["max"])))
     if len(values) == 1:
         raise DrawError(node, "rand(min, max) requires both bounds or neither")

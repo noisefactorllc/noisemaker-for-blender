@@ -1426,16 +1426,20 @@ def parse(tokens, options=None):
     def is_deferred(node):
         return node.get("type") in ("Random", "Binary", "Unary")
 
+    def expression_loc(node):
+        # Identifiers can have a private position without an authored loc.
+        return {"loc": node["loc"]} if "loc" in node else {}
+
     def parse_binary(operand, operators):
         node = operand()
         while peek()["type"] in operators:
             op = advance()["type"]
             right = operand()
             if is_deferred(node) or is_deferred(right):
-                node = {"type": "Binary", "op": operators[op], "left": node, "right": right, "loc": node["loc"]}
+                node = {"type": "Binary", "op": operators[op], "left": node, "right": right, **expression_loc(node)}
             else:
                 node = {"type": "Number", "value": _js_binary_number(to_number(node), to_number(right), op),
-                        "loc": node["loc"]}
+                        **expression_loc(node)}
         return node
 
     def parse_additive():
@@ -1452,11 +1456,11 @@ def parse(tokens, options=None):
             advance()
             val = parse_unary()
             if is_deferred(val):
-                return {"type": "Unary", "op": "-", "arg": val, "loc": val["loc"]}
+                return {"type": "Unary", "op": "-", "arg": val, **expression_loc(val)}
             return {
                 "type": "Number",
                 "value": _make_number(-_to_js_number(to_number(val))),
-                "loc": val["loc"],
+                **expression_loc(val),
             }
         return parse_primary()
 

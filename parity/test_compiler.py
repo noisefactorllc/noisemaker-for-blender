@@ -64,6 +64,121 @@ class PartAndDrawTests(unittest.TestCase):
         src = 'seed 42\npart foo { .invert() }\npart bar { .blur() }\nnoise().use(pick(foo, bar)).write(o0)'
         self.assertEqual(self.result(src)["plans"][0]["chain"][1]["op"], "filter.invert")
 
+    def test_deferred_arithmetic_with_locationless_identifier(self):
+        result = self.result('let q=3\nnoise(scaleX:q*rand()).write(o0)')
+        step = result["plans"][0]["chain"][0]
+        self.assertEqual(result["diagnostics"], [])
+        self.assertEqual(step["args"]["scaleX"], 1.4970025420188904)
+        binary = step["randomSources"]["scaleX"]
+        self.assertNotIn("loc", binary)
+        self.assertEqual(binary["left"]["_varRef"], "q")
+        self.assertEqual(binary["right"]["loc"], {"line": 3, "col": 16})
+        nested = self.result('let q=3\nnoise(scaleX:-(q*rand())).write(o0)')
+        self.assertNotIn("location", nested["diagnostics"][0])
+        self.assertEqual(nested["diagnostics"][0]["identifier"], "-1.616221010684967")
+        opposite = self.result('let q=3\nnoise(scaleX:rand()*q).write(o0)')
+        source = opposite["plans"][0]["chain"][0]["randomSources"]["scaleX"]
+        self.assertEqual(source["loc"], {"line": 3, "col": 14})
+        with self.assertRaisesRegex(SyntaxError, "Expected number"):
+            self.result('let q=3\nnoise(scaleX:-q).write(o0)')
+
+    def test_color_identifiers(self):
+        missing = self.result('solid(color:x).write(o0)')
+        self.assertEqual(missing["diagnostics"], [{
+            "code": "S003", "severity": "error", "identifier": "x",
+            "message": "Variable used before assignment: 'x'",
+        }])
+        self.assertEqual(self.result('solid(time).write(o0)')["diagnostics"][0]["code"], "S002")
+        self.assertEqual(self.result('let x=#fff\nsolid(x).write(o0)')["diagnostics"], [])
+
+    def test_drawn_color_components(self):
+        for expr, expected in (("vec3(rand(),0,0)", [0.529551088809967, 0, 0]),
+                               ("vec4(0,rand(),0,1)", [0, 0.7513147592544556, 0, 1]),
+                               ("[rand(),0,0]", [0.529551088809967, 0, 0])):
+            with self.subTest(expr=expr):
+                result = self.result(f'solid(color:{expr}).write(o0)')
+                self.assertEqual(result["diagnostics"], [])
+                step = result["plans"][0]["chain"][0]
+                self.assertEqual(step["args"]["color"], expected)
+                self.assertIn("color", step["randomSources"])
+        for expr in ("vec3(rand(),1/0,0)", "[rand(),1/0,0]", "vec4(rand(),1/0,0,1)"):
+            with self.subTest(expr=expr):
+                result = self.result(f'solid(color:{expr}).write(o0)')
+                step = result["plans"][0]["chain"][0]
+                self.assertEqual(step["args"]["color"], [0.5, 0.5, 0.5])
+                self.assertNotIn("argSources", step)
+                self.assertIn("requires a finite number", result["diagnostics"][0]["message"])
+
+    def test_random_argument_contexts(self):
+        held = self.result("let y=blendMode(blendTex:noise().maybe(rand()) { .blur() })\nnoise().write(o0)")
+        self.assertEqual(held["diagnostics"], [])
+        draw = self.result('let x=noise(scaleX:rand())\nnoise().write(o0)')
+        self.assertEqual(draw["diagnostics"][0]["code"], "S013")
+        selected = self.result("media(imageSize:pick(x,y)).write(o0)")
+        self.assertEqual(selected["diagnostics"][0]["code"], "S003")
+        invalid = self.result("media(imageSize:vec2(rand(),1/0)).write(o0)")
+        self.assertEqual(invalid["diagnostics"][0]["code"], "S002")
+        self.assertEqual(invalid["plans"][0]["chain"][0]["args"]["imageSize"], [1024, 1024])
+        volume = self.result("read3d(pick(o1,o2)).write(o0)")
+        self.assertEqual(volume["diagnostics"][0]["message"], "Unknown effect: 'undefined'")
+
+    def test_random_surface_read(self):
+        result = self.result("read(pick(o1,o2)).write(o0)")
+        self.assertEqual([d["code"] for d in result["diagnostics"]], ["S013", "S005"])
+        self.assertEqual(result["diagnostics"][0]["message"], "A random call cannot choose a surface: '[Read]'")
+        inline = self.result("noise().read(pick(o1,o2)).write(o0)")
+        self.assertEqual(inline["diagnostics"][0]["code"], "S001")
+
+    def test_random_nonfinite_scalar_and_color_identifier(self):
+        result = self.result("noise(scaleX:pick(1/0,1/0)).write(o0)")
+        self.assertEqual(result["plans"][0]["chain"][0]["args"]["scaleX"], 75)
+        self.assertIn("got Infinity, requires a finite number", result["diagnostics"][0]["message"])
+        result = self.result("let q=randInt(16777216,16777219)\nnoise(octaves:q).write(o0)")
+        self.assertEqual(result["diagnostics"][0]["code"], "S016")
+        self.assertEqual(result["plans"][0]["chain"][0]["args"]["octaves"], 2)
+        result = self.result("solid(color:vec3(pick(#fff,#fff),0,1)).write(o0)")
+        self.assertEqual(result["diagnostics"][0]["identifier"], "1,1,1,1")
+
+    def test_nonfinite_integer_draw_diagnostics(self):
+        for expr, detail in (("rand()/0", "division by zero"),
+                             ("randInt(1,2)*(1/0)", "produced a non-finite number"),
+                             ("1/0", "requires a finite number (got Infinity)"),
+                             ("randInt(16777217,16777217)", "within |value| < 16777216 (got 16777217)")):
+            with self.subTest(expr=expr):
+                result = self.result(f"noise(octaves:{expr}).write(o0)")
+                self.assertEqual(result["diagnostics"][0]["code"], "S016")
+                self.assertIn(detail, result["diagnostics"][0]["message"])
+        invalid = self.result("noise(octaves:randInt(1/0,2)).write(o0)")["diagnostics"][0]
+        self.assertEqual(invalid["code"], "S012")
+        self.assertIn("got min Infinity", invalid["message"])
+        self.assertEqual(self.result("noise(scaleX:rand()/0).write(o0)")["diagnostics"][0]["code"], "S012")
+
+    def test_random_let_sources_preserve_written_expression(self):
+        result = self.result("let r=randColor()\nlet q=r\nsolid(q).write(o0)")
+        step = result["plans"][0]["chain"][0]
+        self.assertEqual(step["randomSources"]["color"], {"type": "Ident", "name": "q"})
+        result = self.result("let r=rand()\nsolid(color:vec3(r,0,1)).write(o0)")
+        step = result["plans"][0]["chain"][0]
+        self.assertEqual(step["randomSources"]["color"], step["rawKwargs"]["color"])
+        result = self.result("let b=chance(.5)\nlet r=rand()\nnoise(ridges:b,scaleX:r).write(o0)")
+        step = result["plans"][0]["chain"][0]
+        self.assertEqual(step["randomSources"], {"ridges": {"type": "Ident", "name": "b"}})
+
+    def test_random_let_scope(self):
+        for inner in ('part p {let r=#000\nsolid(color:r)}\nuse(p).write(o0)',
+                      'if(true){let r=#000\nsolid(color:r).write(o0)}'):
+            with self.subTest(inner=inner):
+                result = self.result(f'let r=randColor()\n{inner}\nsolid(color:r).write(o1)')
+                first, last = result["plans"]
+                local = first["then"][-1] if "then" in first else first
+                self.assertNotIn("randomSources", local["chain"][0])
+                self.assertEqual(last["chain"][0]["randomSources"]["color"]["name"], "r")
+        for value in ("randColor()", "r"):
+            with self.subTest(value=value):
+                result = self.result('let r=randColor()\npart p {let x=#000\nsolid(color:x)}\n'
+                                     f'use(p,x:{value}).write(o0)')
+                self.assertEqual(result["plans"][0]["chain"][0]["randomSources"]["color"]["name"], "x")
+
     def test_keyed_draw_values_and_bounds(self):
         src = 'seed 12\nnoise(scaleX: 2 + rand() * 3, scaleY: randInt(2, 90), ridges: chance(.3)).write(o0)'
         args = self.result(src)["plans"][0]["chain"][0]["args"]
@@ -111,9 +226,7 @@ class ChoiceNameShadowingTests(unittest.TestCase):
 
 
 class VecComponentCallTests(unittest.TestCase):
-    """vec2(x, y) on a vec2 parameter and vec4(x, y, z, w) on a vec4-shaped
-    color parameter give the written components (upstream bf66e1b8). Any other
-    form, including a wrong component count, gives S002 and the default."""
+    """Vector constructors keep their written components when the arity is valid."""
 
     def test_vec2_on_vec2_parameter_sets_the_components(self):
         result = compile("search synth\nmedia(imageSize: vec2(640, 480)).write(o0)\nrender(o0)")
@@ -133,10 +246,13 @@ class VecComponentCallTests(unittest.TestCase):
         args = result["plans"][0]["chain"][0]["args"]
         self.assertEqual(args["imageSize"], [1024, 1024])
 
-    def test_vec4_on_a_color_parameter_still_takes_the_color_branch(self):
-        # A color parameter keeps the S002-plus-default behavior; the vec4
-        # branch only applies when the default holds four components.
+    def test_vec4_on_a_color_parameter_keeps_alpha(self):
         result = compile("search synth\nremap(bgColor: vec4(0.2, 0.4, 0.6, 1.0)).write(o0)\nrender(o0)")
+        self.assertEqual(result["diagnostics"], [])
+        self.assertEqual(result["plans"][0]["chain"][0]["args"]["bgColor"], [0.2, 0.4, 0.6, 1])
+
+    def test_wrong_color_component_count_uses_the_default(self):
+        result = compile("search synth\nremap(bgColor: vec4(0.2, 0.4, 0.6)).write(o0)\nrender(o0)")
         self.assertEqual([d["code"] for d in result.get("diagnostics") or []], ["S002"])
         args = result["plans"][0]["chain"][0]["args"]
         self.assertEqual(args["bgColor"], [0, 0, 0])
@@ -1780,9 +1896,7 @@ class CompilerTests(unittest.TestCase):
 
 
 class NonFiniteNumericTests(unittest.TestCase):
-    """GAP-016: direct and let-bound non-finite numeric arguments match pinned
-    noisemaker@084176b716a1bc779f24de79069f3e76b86277c1 (JSON clone, clamp,
-    JS number strings in S002, and falsy NaN/None identifier extraction)."""
+    """Check non-finite defaults, signed zero, and diagnostic identifiers."""
 
     def _step_arg(self, result, op, name):
         for plan in result["plans"]:
@@ -1799,26 +1913,23 @@ class NonFiniteNumericTests(unittest.TestCase):
 
     def test_direct_non_finite_scalars_format_js_names_and_identifiers(self):
         cases = [
-            ("1 / 0", 100, "Infinity", "100", "Infinity"),
-            ("-1 / 0", 1, "-Infinity", "1", "-Infinity"),
-            ("0 / 0", None, "NaN", "NaN", "[Number]"),
-            ("-0", 1, "0", "1", "[Number]"),
+            ("1 / 0", 75, "Infinity", "requires a finite number", "Infinity"),
+            ("-1 / 0", 75, "-Infinity", "requires a finite number", "-Infinity"),
+            ("0 / 0", 75, "NaN", "requires a finite number", "[Number]"),
+            ("-0", 1, "0", "clamped to 1", "[Number]"),
         ]
-        for expr, expected_val, got_str, clamped_str, ident in cases:
+        for expr, expected_val, got_str, reason, ident in cases:
             with self.subTest(expr=expr):
                 res = compile(f"search synth\nnoise(scaleX: {expr}).write(o0)\nrender(o0)")
                 val = self._step_arg(res, "synth.noise", "scaleX")
-                if expr == "0 / 0":
-                    self.assertTrue(isinstance(val, float) and math.isnan(val))
-                else:
-                    self.assertEqual(val, expected_val)
+                self.assertEqual(val, expected_val)
                 self.assertEqual(
                     self._diag_tuples(res),
                     [
                         (
                             "S002",
                             "warning",
-                            f"Argument out of range for 'scaleX' in noise() (got {got_str}, clamped to {clamped_str})",
+                            f"Argument out of range for 'scaleX' in noise() (got {got_str}, {reason})",
                             ident,
                         )
                     ],
@@ -1845,37 +1956,34 @@ class NonFiniteNumericTests(unittest.TestCase):
         unbounded_nan = compile("search synth\nnoise(loopOffset: 0 / 0).write(o0)\nrender(o0)")
         self.assertEqual([d["code"] for d in unbounded_nan["diagnostics"]], ["S016"])
 
-    def test_let_non_finite_scalars_json_clone_to_null_before_clamping(self):
+    def test_let_non_finite_scalars_json_clone_to_null_before_defaulting(self):
         for expr in ("1 / 0", "-1 / 0", "0 / 0"):
             with self.subTest(expr=expr):
-                # Positive min (scaleX: [1, 100]): null < 1 -> clamped to 1 with S002
                 pos = compile(f"search synth\nlet x = {expr}\nnoise(scaleX: x).write(o0)\nrender(o0)")
-                self.assertEqual(self._step_arg(pos, "synth.noise", "scaleX"), {"_varRef": "x", "value": 1})
+                self.assertEqual(self._step_arg(pos, "synth.noise", "scaleX"), {"_varRef": "x", "value": 75})
                 self.assertEqual(
                     self._diag_tuples(pos),
                     [
                         (
                             "S002",
                             "warning",
-                            "Argument out of range for 'scaleX' in noise() (got null, clamped to 1)",
+                            "Argument out of range for 'scaleX' in noise() (got null, requires a finite number)",
                             "[Number]",
                         )
                     ],
                 )
 
-                # Negative min float (adjust.rotation: [-180, 180]): null stays None with zero warnings
                 neg = compile(f"search synth, filter\nlet x = {expr}\nnoise().adjust(rotation: x).write(o0)\nrender(o0)")
-                self.assertEqual(self._step_arg(neg, "filter.adjust", "rotation"), {"_varRef": "x", "value": None})
-                self.assertEqual(neg["diagnostics"], [])
+                self.assertEqual(self._step_arg(neg, "filter.adjust", "rotation"), {"_varRef": "x", "value": 0})
+                self.assertEqual([d["code"] for d in neg["diagnostics"]], ["S002"])
 
                 # Negative min discrete int (noise.speed: [-100, 100]): non-finite emits S016
                 neg_int = compile(f"search synth\nlet x = {expr}\nnoise(speed: x).write(o0)\nrender(o0)")
                 self.assertEqual([d["code"] for d in neg_int["diagnostics"]], ["S016"])
 
-                # Zero min (adjust.brightness: [0, 10]): null stays None with zero warnings
                 zero = compile(f"search synth, filter\nlet x = {expr}\nnoise().adjust(brightness: x).write(o0)\nrender(o0)")
-                self.assertEqual(self._step_arg(zero, "filter.adjust", "brightness"), {"_varRef": "x", "value": None})
-                self.assertEqual(zero["diagnostics"], [])
+                self.assertEqual(self._step_arg(zero, "filter.adjust", "brightness"), {"_varRef": "x", "value": 1})
+                self.assertEqual([d["code"] for d in zero["diagnostics"]], ["S002"])
 
                 # Discrete int parameter (loopOffset): non-finite values emit S016 on 2.x
                 unbounded = compile(f"search synth\nlet x = {expr}\nnoise(loopOffset: x).write(o0)\nrender(o0)")
@@ -1886,10 +1994,10 @@ class NonFiniteNumericTests(unittest.TestCase):
 
     def test_let_chained_neg_zero_array_and_vec_json_cloning(self):
         chained = compile("search synth\nlet a = 1 / 0\nlet b = a\nnoise(scaleX: b).write(o0)\nrender(o0)")
-        self.assertEqual(self._step_arg(chained, "synth.noise", "scaleX"), {"_varRef": "b", "value": 1})
+        self.assertEqual(self._step_arg(chained, "synth.noise", "scaleX"), {"_varRef": "b", "value": 75})
         self.assertEqual(
             chained["diagnostics"][0]["message"],
-            "Argument out of range for 'scaleX' in noise() (got null, clamped to 1)",
+            "Argument out of range for 'scaleX' in noise() (got null, requires a finite number)",
         )
         self.assertEqual(chained["diagnostics"][0]["identifier"], "[Number]")
 
@@ -1901,14 +2009,24 @@ class NonFiniteNumericTests(unittest.TestCase):
 
         arr_let = compile("search synth\nlet a = [1 / 0, -0]\nnoise(scaleX: a).write(o0)\nrender(o0)")
         arr = self._step_arg(arr_let, "synth.noise", "scaleX")
-        self.assertEqual(arr, [None, 0])
+        self.assertEqual(arr, 75)
+        self.assertEqual([d["code"] for d in arr_let["diagnostics"]], ["S002"])
+
+        arr_let = compile("search synth\nlet a = [0, -0]\nnoise(scaleX: a).write(o0)\nrender(o0)")
+        arr = self._step_arg(arr_let, "synth.noise", "scaleX")
+        self.assertEqual(arr, [0, 0])
         # An eager copy keeps the negative zero its source held.
         self.assertLess(math.copysign(1.0, arr[1]), 0)
         self.assertEqual(arr_let["diagnostics"], [])
 
         vec_let = compile("search synth\nlet v = vec2(1 / 0, -0)\nmedia(imageSize: v).write(o0)\nrender(o0)")
         vec = self._step_arg(vec_let, "synth.media", "imageSize")
-        self.assertEqual(vec, [None, 0])
+        self.assertEqual(vec, [1024, 1024])
+        self.assertEqual([d["code"] for d in vec_let["diagnostics"]], ["S002"])
+
+        vec_let = compile("search synth\nlet v = vec2(0, -0)\nmedia(imageSize: v).write(o0)\nrender(o0)")
+        vec = self._step_arg(vec_let, "synth.media", "imageSize")
+        self.assertEqual(vec, [0, 0])
         # The vector's copied component likewise keeps the signed zero.
         self.assertLess(math.copysign(1.0, vec[1]), 0)
         self.assertEqual(vec_let["diagnostics"], [])
