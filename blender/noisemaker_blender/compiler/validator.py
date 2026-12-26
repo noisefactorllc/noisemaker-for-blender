@@ -1998,9 +1998,29 @@ def _resolve_args(
         node = substitute(raw_node) if raw_node is not _UNDEF else _UNDEF
         if node is _UNDEF:
             node = None
+        arg_key = def_["name"]
+        if kw and kw.get(def_["name"], _UNDEF) is not _UNDEF:
+            seen.add(def_["name"])
+        if (
+            isinstance(node, dict)
+            and node.get("type") == "Chain"
+            and any(
+                not isinstance(entry, dict) or entry.get("type") != "Call"
+                for entry in (node.get("chain") or [])
+            )
+        ):
+            head = node["chain"][0] if node.get("chain") else call
+            push_diag(
+                "S001",
+                head,
+                "Chain for argument '%s' in %s() may contain only effect calls"
+                % (def_["name"], call.get("name")),
+            )
+            args[arg_key] = None
+            i += 1
+            continue
         if bind_draw and node is not None:
             node = bind_draw(node, def_)
-        arg_key = def_["name"]
 
         def_type = def_.get("type")
         if node and node.get("type") in ("Read", "Read3D") and "_id" in node:
@@ -2023,9 +2043,6 @@ def _resolve_args(
             args[spec_args[i + 2]["name"]] = b
             i += 3
             continue
-
-        if kw and kw.get(def_["name"], _UNDEF) is not _UNDEF:
-            seen.add(def_["name"])
 
         # Array literal -> numeric array (additive input form).
         if node and node.get("type") == "ArrayLiteral":

@@ -352,6 +352,31 @@ class TestLetMarkingAndIds(unittest.TestCase):
             scan(result)
         self.assertEqual(leaked, [])
 
+    def test_argument_chain_with_non_call_entries_emits_s001(self):
+        # read() inside an argument chain must be refused with S001, not compiled.
+        r1 = compile_dsl(
+            'search synth, filter, mixer\n'
+            'noise().blendMode(blendTex: read(o0).blur()).write(o1)\n'
+            'render(o0)\n'
+        )
+        self.assertEqual(
+            [(d["code"], d["message"]) for d in r1["diagnostics"]],
+            [("S001", "Chain for argument 'blendTex' in blendMode() may contain only effect calls")],
+        )
+        self.assertIsNone(r1["plans"][0]["chain"][1]["args"]["blendTex"])
+
+        # maybe() tail inside an argument chain must likewise be refused with S001.
+        r2 = compile_dsl(
+            'search synth, filter, mixer\nseed 5\n'
+            'noise().blendMode(blendTex: noise().maybe(0.5) { .blur() }).write(o0)\n'
+            'render(o0)\n'
+        )
+        self.assertEqual(
+            [(d["code"], d["message"]) for d in r2["diagnostics"]],
+            [("S001", "Chain for argument 'blendTex' in blendMode() may contain only effect calls")],
+        )
+        self.assertIsNone(r2["plans"][0]["chain"][1]["args"]["blendTex"])
+
 
 if __name__ == "__main__":
     unittest.main()
