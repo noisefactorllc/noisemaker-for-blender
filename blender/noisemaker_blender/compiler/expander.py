@@ -967,6 +967,7 @@ def expand(compilation_result, options=None):
 
             # --- Inline starter automatic input binding (2.x) ----------------
             inline_bound_inputs = {}
+            bound_3d = False
             if not legacy_1x and step.get("inlineStarter") and step_from is not None:
                 prev_node_id = "node_%s" % step_from
                 upstream_2d = texture_map.get("%s_out" % prev_node_id) or current_input
@@ -1541,6 +1542,13 @@ def expand(compilation_result, options=None):
                 passes.append(pass_obj)
 
             # Update currentInput for the next step in the chain.
+            # A 2.x inline starter begins a fresh chain: drop the implicit
+            # pipeline volume it replaced, unless it bound one or produces its
+            # own. Pipeline uniforms keep the accumulated size.
+            if not legacy_1x and step.get("inlineStarter"):
+                if not bound_3d and not effect_def.get("outputTex3d") \
+                        and not texture_map.get("%s_out3d" % node_id):
+                    current_input3d = None
             current_input = texture_map.get("%s_out" % node_id)
 
             # Explicit outputTex passthrough property.
