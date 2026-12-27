@@ -125,6 +125,50 @@ class InlineStartersTests(unittest.TestCase):
         self.assertEqual(exp["textureSpecs"]["node_0_volAtlas"]["width"]["param"], "volumeSize_chain_0")
         self.assertEqual(exp["textureSpecs"]["node_1_volAtlas"]["width"]["param"], "volumeSize_chain_0_node_1")
 
+    def test_solid_replacing_3d_starter_renders_2d_color_not_volume(self):
+        compiled = compile_dsl(
+            "search synth, synth3d\n"
+            "noise3d(volumeSize: x16).solid(color: #00ff00).write(o0)\n"
+            "render(o0)\n"
+        )
+        self.assertEqual(compiled["diagnostics"], [])
+        chain = compiled["plans"][0]["chain"]
+        self.assertEqual([s["op"] for s in chain[:2]], ["synth3d.noise3d", "synth.solid"])
+        self.assertEqual(chain[0]["args"]["volumeSize"], 16)
+        self.assertTrue(chain[1]["inlineStarter"])
+
+        exp = expand(compiled)
+        self.assertEqual(exp["errors"], [])
+        solid = next(p for p in exp["passes"] if p.get("effectFunc") == "solid")
+        blit = exp["passes"][-1]
+
+        # The starter's atlas is 16x256 (volumeSize x volumeSize^2)...
+        atlas = exp["textureSpecs"]["node_0_volumeCache"]
+        self.assertEqual(atlas["width"]["param"], "volumeSize_chain_0")
+        self.assertEqual(atlas["height"]["power"], 2)
+        noise3d = next(p for p in exp["passes"] if p.get("effectFunc") == "noise3d")
+        self.assertEqual(noise3d["uniforms"]["volumeSize_chain_0"], 16)
+
+        # ...while the 2D solid that replaces it renders at screen size and
+        # inherits neither the volume texture, its size scope, nor a volume input.
+        self.assertEqual(solid["outputs"], {"color": "node_1_out"})
+        self.assertNotIn("node_1_volumeCache", exp["textureSpecs"])
+        self.assertEqual(solid["inputs"], {})
+        self.assertNotIn("inheritsVolumeSize", solid)
+        self.assertIsNone(solid.get("scopedParams"))
+        self.assertEqual([p["id"] for p in exp["passes"]
+                          if "node_0_volumeCache" in (p.get("inputs") or {}).values()], [])
+
+        # The render surface is the solid's 2D output.
+        self.assertEqual(exp["renderSurface"], "o0")
+        self.assertEqual(blit["inputs"], {"src": "node_1_out"})
+
+        # Final colour: solid.frag emits vec4(color * alpha, alpha), so the
+        # rendered pixel is opaque green from the 2D solid, not volume texels.
+        red, green, blue, _ = solid["uniforms"]["color"]
+        alpha = solid["uniforms"]["alpha"]
+        self.assertEqual([red * alpha, green * alpha, blue * alpha, alpha], [0, 1, 0, 1])
+
 
 if __name__ == "__main__":
     unittest.main()
