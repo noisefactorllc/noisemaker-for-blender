@@ -696,7 +696,7 @@ def validate(ast):
         starter = get_starter_info(node)
         return bool(starter and starter["index"] == 0)
 
-    def substitute(node, resolving=None):
+    def substitute(node, resolving=None, protected=None):
         if resolving is None:
             resolving = []
         if not node:
@@ -704,6 +704,12 @@ def validate(ast):
         if not isinstance(node, dict):
             return node
         t = node.get("type")
+        # A name this parameter defines itself (an inline choice) is that
+        # value, not a let of the same name: the effect's own choice stays
+        # ahead of a same-named binding.
+        if t == "Ident" and protected and node.get("name") in protected:
+            return node
+
         if t == "Ident" and node.get("name") in resolving:
             cycle_start = resolving.index(node["name"])
             cycle = resolving[cycle_start:] + [node["name"]]
@@ -746,7 +752,12 @@ def validate(ast):
                 if not isinstance(c, dict) or c.get("type") != "Call":
                     mapped.append(substitute(c, resolving))
                     continue
-                mapped_args = [substitute(a, resolving) for a in (c.get("args") or [])]
+                all_specs = call_spec_args(c)
+                spec_args = positional_specs(c, all_specs)
+                mapped_args = [
+                    substitute(a, resolving, argument_choices(spec_args, None, i, a))
+                    for i, a in enumerate(c.get("args") or [])
+                ]
                 mapped_call = {"type": "Call", "name": c.get("name"), "args": mapped_args}
                 if c.get("loc") is not None:
                     mapped_call["loc"] = c["loc"]
@@ -760,12 +771,17 @@ def validate(ast):
                 if c.get("kwargs"):
                     kw = {}
                     for k, v in c["kwargs"].items():
-                        kw[k] = substitute(v, resolving)
+                        kw[k] = substitute(v, resolving, argument_choices(all_specs, k, None, v))
                     mapped_call["kwargs"] = kw
                 mapped.append(resolve_call(mapped_call))
             return {"type": "Chain", "chain": mapped}
         if t == "Call":
-            mapped_args = [substitute(a, resolving) for a in (node.get("args") or [])]
+            all_specs = call_spec_args(node)
+            spec_args = positional_specs(node, all_specs)
+            mapped_args = [
+                substitute(a, resolving, argument_choices(spec_args, None, i, a))
+                for i, a in enumerate(node.get("args") or [])
+            ]
             mapped_call = {"type": "Call", "name": node.get("name"), "args": mapped_args}
             if node.get("loc") is not None:
                 mapped_call["loc"] = node["loc"]
@@ -779,7 +795,7 @@ def validate(ast):
             if node.get("kwargs"):
                 kw = {}
                 for k, v in node["kwargs"].items():
-                    kw[k] = substitute(v, resolving)
+                    kw[k] = substitute(v, resolving, argument_choices(all_specs, k, None, v))
                 mapped_call["kwargs"] = kw
             return resolve_call(mapped_call)
         return node
@@ -798,6 +814,43 @@ def validate(ast):
             if candidate in ops:
                 return candidate
         return None
+
+    def call_spec_args(call):
+        """The effect argument specs for ``call``, or ``()`` when unresolvable."""
+        op = op_name_of(call)
+        if not op or op not in ops:
+            return ()
+        specs = ops[op].get("args")
+        return tuple(specs) if isinstance(specs, list) else ()
+
+    def positional_specs(call, spec_args):
+        """The specs positionals line up against for ``call``.
+
+        A plain call fills spec slots by index, so every spec applies. A mixed
+        call (``noise(simplex, octaves: 3, 45)``) skips the parameters its
+        keywords already claim, so a positional's slot is the next free spec.
+        """
+        in_kwargs = set(call.get("kwargs") or {})
+        if not call.get("_mixedArgs"):
+            return spec_args
+        return tuple(d for d in spec_args if d.get("name") not in in_kwargs)
+
+    def argument_choices(spec_args, kw_name, position, node):
+        """Choice names the bound parameter defines itself, or ``None``.
+
+        Only a bare ``Ident`` argument is a candidate: the effect's own choice
+        (``scroll(wrap: repeat)``) must stay ahead of a same-named ``let``,
+        while names inside a larger expression still resolve as variables.
+        """
+        if not spec_args or not isinstance(node, dict) or node.get("type") != "Ident":
+            return None
+        if kw_name is not None:
+            spec = next((d for d in spec_args if d.get("name") == kw_name), None)
+        elif 0 <= position < len(spec_args):
+            spec = spec_args[position]
+        else:
+            spec = None
+        return _choice_names_for(spec) or None
 
     def valid_draw_origin(call, op):
         node = (call.get("kwargs") or {}).get("_drawOp")
@@ -2052,6 +2105,42 @@ def _js_string(value):
 # closes over the validator's helpers via explicit parameters so the main
 # validate() body stays readable. It is a 1:1 translation of the reference
 # ``for (let i = 0; i < specArgs.length; i++)`` block.
+
+
+def _choice_names_for(def_):
+    """Names this parameter defines itself as inline choices.
+
+    Read straight from the effect's own spec (registry JSON), so no choice
+    list is hardcoded here.
+    """
+    choices = def_.get("choices") if isinstance(def_, dict) else None
+    if not isinstance(choices, dict):
+        return frozenset()
+    # Category headers (``'Shapes:'``) are labels, not choices; ``choices()``
+    # skips them the same way.
+    return frozenset(
+        name for name in choices
+        if isinstance(name, str) and name and not name.endswith(":") and name.isidentifier()
+    )
+
+
+def bind_arguments(node, def_, substitute):
+    """Substitute a raw argument node, keeping same-named choices ahead of lets.
+
+    A bare identifier that this parameter names as a choice is that choice,
+    even when a ``let`` of the same name is in scope: the effect's own choice
+    wins (``scroll(wrap: repeat)`` is the wrap choice, not a let). Only the
+    argument's own node is protected -- names inside a larger expression
+    (``repeat + 1``) still resolve as ordinary variables.
+    """
+    if node is _UNDEF:
+        return _UNDEF
+    protected = _choice_names_for(def_)
+    if not protected:
+        return substitute(node)
+    return substitute(node, None, protected)
+
+
 def _resolve_args(
     spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
     process_chain, push_diag, resolve_enum, substitute, get_starter_info, symbols,
@@ -2082,7 +2171,7 @@ def _resolve_args(
             and def_.get("type") in ("surface", "volume", "geometry")
         ):
             authored_inputs.append(def_["name"])
-        node = substitute(raw_node) if raw_node is not _UNDEF else _UNDEF
+        node = bind_arguments(raw_node, def_, substitute) if raw_node is not _UNDEF else _UNDEF
         if node is _UNDEF:
             node = None
         arg_key = def_["name"]
