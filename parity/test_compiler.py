@@ -1783,28 +1783,51 @@ class CompilerTests(unittest.TestCase):
         mixed = parse(lex("search synth\nlet a = midi(1, channel: 2)"))
         self.assertEqual(mixed["vars"][0]["expr"]["channel"]["value"], 2)
 
-    def test_comments_in_effect_calls_and_arrays_and_extra_positional_warning(self):
+    def test_comments_in_effect_calls_and_arrays_and_extra_positional_error(self):
         ast = parse(lex("search synth\nlet values = [1, /* second */ 2, /* end */ ]"))
         self.assertEqual([node["value"] for node in ast["vars"][0]["expr"]["elements"]], [1, 2])
         line = "solid(/* color */ #ff0000, 1, 42).write(o0)"
-        compiled = compile(f"search synth\n{line}\nrender(o0)")
-        self.assertEqual(compiled["diagnostics"], [{
-            "code": "S009", "severity": "warning",
+        with self.assertRaises(CompilationError) as ctx:
+            compile_graph(f"search synth\n{line}\nrender(o0)")
+        self.assertEqual(ctx.exception.code, "ERR_COMPILATION_FAILED")
+        self.assertEqual(ctx.exception.diagnostics, [{
+            "code": "S009", "severity": "error",
             "message": "Too many positional arguments for solid(): 'solid' takes 2",
             "location": {"line": 2, "column": line.index("42") + 1},
             "identifier": "42",
         }])
-        self.assertEqual(compiled["render"], "o0")
 
-    def test_extra_positional_warning_keeps_location_through_a_let_binding(self):
+    def test_extra_positional_error_keeps_location_through_a_let_binding(self):
         source = "search synth\nlet recipe = solid(#f00, 1, probe())\nrecipe().write(o0)\nrender(o0)"
-        compiled = compile(source)
-        self.assertEqual(compiled["diagnostics"], [{
-            "code": "S009", "severity": "warning",
+        with self.assertRaises(CompilationError) as ctx:
+            compile_graph(source)
+        self.assertEqual(ctx.exception.diagnostics, [{
+            "code": "S009", "severity": "error",
             "message": "Too many positional arguments for solid(): 'solid' takes 2",
             "location": {"line": 2, "column": 29},
             "identifier": "probe",
         }])
+
+    def test_extra_positional_error_refuses_other_effects_and_keeps_valid_calls(self):
+        cases = (
+            ("solid(#ff0000, 0.5, 7)", "solid", 2, 21, "7"),
+            ("noise().invert(1, 2)", "invert", 1, 19, "2"),
+        )
+        for call, name, arity, column, identifier in cases:
+            with self.subTest(call=call):
+                with self.assertRaises(CompilationError) as ctx:
+                    compile_graph(f"search synth, filter\n{call}.write(o0)\nrender(o0)")
+                self.assertEqual(ctx.exception.diagnostics, [{
+                    "code": "S009", "severity": "error",
+                    "message": f"Too many positional arguments for {name}(): '{name}' takes {arity}",
+                    "location": {"line": 2, "column": column},
+                    "identifier": identifier,
+                }])
+        valid = compile_graph("search synth\nsolid(#ff0000, 0.5).write(o0)\nrender(o0)")
+        self.assertEqual(
+            [p.get("effectKey") for p in valid["passes"]],
+            ["synth.solid", None],
+        )
 
     def test_effect_passes_resolve_packaged_shaders(self):
         from noisemaker_blender.compiler import registry

@@ -58,7 +58,7 @@ DIAGNOSTICS = {
     # for built-in effects only; portable registration still rejects the field).
     "S007": {"stage": "semantic", "severity": "warning", "message": "Deprecated parameter alias"},
     "S008": {"stage": "semantic", "severity": "warning", "message": "Deprecated effect"},
-    "S009": {"stage": "semantic", "severity": "warning", "message": "Too many positional arguments"},
+    "S009": {"stage": "semantic", "severity": "error", "message": "Too many positional arguments"},
     "S010": {"stage": "semantic", "severity": "warning", "message": "Duplicate element id"},
     "S011": {"stage": "semantic", "severity": "error", "message": "Element id in a let value used more than once"},
     "S012": {"stage": "semantic", "severity": "error", "message": "Invalid random call"},
