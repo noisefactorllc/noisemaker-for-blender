@@ -223,6 +223,63 @@ class LightingHeightTextureTests(unittest.TestCase):
         self.assertEqual(lighting["inputs"]["inputTex"], "node_2_out")
         self.assertNotEqual(lighting["inputs"]["heightMap"], lighting["inputs"]["inputTex"])
 
+    def test_lighting_canonical_height_tex_wins_over_deprecated_height_map(self):
+        """BL2-HEIGHT-TEST: passing the deprecated heightMap together with the
+        canonical heightTex must not let the alias through. heightTex wins in
+        either argument order, the deprecated name leaves only a diagnostic,
+        and the lighting pass binds the same sampler as the heightTex-only
+        reference (read(o2), not the alias's read(o1))."""
+        reference = compile(
+            "search synth, filter\n"
+            "noise().write(o1)\n"
+            "noise().write(o2)\n"
+            "noise().lighting(heightTex: read(o2)).write(o0)\n"
+            "render(o0)"
+        )
+        self.assertEqual(reference.get("diagnostics"), [])
+        ref_graph = compile_graph(
+            "search synth, filter\n"
+            "noise().write(o1)\n"
+            "noise().write(o2)\n"
+            "noise().lighting(heightTex: read(o2)).write(o0)\n"
+            "render(o0)"
+        )
+        ref_lighting = next(p for p in ref_graph["passes"] if p.get("effectKey") == "filter.lighting")
+        self.assertEqual(ref_lighting["inputs"]["heightMap"], "global_o2")
+
+        orders = (
+            ("heightMap first", "heightMap: read(o1), heightTex: read(o2)"),
+            ("heightTex first", "heightTex: read(o2), heightMap: read(o1)"),
+        )
+        for label, args in orders:
+            with self.subTest(order=label):
+                source = (
+                    "search synth, filter\n"
+                    "noise().write(o1)\n"
+                    "noise().write(o2)\n"
+                    f"noise().lighting({args}).write(o0)\n"
+                    "render(o0)"
+                )
+                result = compile(source)
+                node = next(
+                    n
+                    for plan in result["plans"]
+                    for n in plan["chain"]
+                    if n["op"] == "filter.lighting"
+                )
+                self.assertEqual(node["args"]["heightTex"], {"kind": "output", "name": "o2"})
+                self.assertNotIn("heightMap", node["args"])
+                diagnostics = result.get("diagnostics", [])
+                self.assertEqual(len(diagnostics), 1, diagnostics)
+                self.assertEqual(diagnostics[0]["code"], "S007")
+                self.assertIn("heightMap", diagnostics[0]["message"])
+                graph = compile_graph(source)
+                lighting = next(
+                    p for p in graph["passes"] if p.get("effectKey") == "filter.lighting"
+                )
+                self.assertEqual(lighting["inputs"]["heightMap"], ref_lighting["inputs"]["heightMap"])
+                self.assertNotEqual(lighting["inputs"]["heightMap"], "global_o1")
+
 
 class ChoiceNameShadowingTests(unittest.TestCase):
     """A parameter's own choice names win over the DSL's state values
