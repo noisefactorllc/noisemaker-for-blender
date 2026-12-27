@@ -26,6 +26,16 @@ def chain(points_emit):
     )
 
 
+def pair(emit_a, emit_b):
+    """Two labelled emitter chains in one graph, written to o0 and o1."""
+    return (
+        HEAD
+        + "noise().pointsEmit(%s).life().pointsRender().write(o0)\n" % emit_a
+        + "noise().pointsEmit(%s).life().pointsRender().write(o1)\n" % emit_b
+        + "render(o0)"
+    )
+
+
 def passes(source):
     return compile_graph(source)["passes"]
 
@@ -110,6 +120,78 @@ class LabelledParticleOwnerTests(unittest.TestCase):
             self.assertNotEqual(init["outputs"][slot], labelled["outputs"][slot])
         self.assertNotIn("id_emit", str(init["outputs"]))
         self.assertNotIn("id_emit", str(init["inputs"]))
+
+    def test_two_labelled_chains_keep_their_state_apart(self):
+        labels = ("a", "b")
+        graph = compile_graph(pair('_id: "a"', '_id: "b"'))
+        graph_passes = graph["passes"]
+
+        # One blit per write target, and render(o0) picks the first chain.
+        blit = [p for p in graph_passes if p.get("passType") == "blit"]
+        self.assertEqual([b["outputs"]["color"] for b in blit],
+                         ["global_o0", "global_o1"])
+        self.assertEqual(blit[0]["inputs"]["src"], "node_3_out")
+        self.assertEqual(blit[1]["inputs"]["src"], "node_8_out")
+        self.assertEqual(graph["renderSurface"], "o0")
+
+        # Each chain's lifetimes bind exactly one label's emitter state.
+        chains = {}
+        for chain_id, node in enumerate((1, 6)):
+            inits = [p for p in graph_passes
+                     if p.get("func") == "pointsEmit" and p.get("progName") == "init"
+                     and p.get("nodeId") == "node_%d" % node]
+            self.assertEqual(len(inits), 1)
+            init = inits[0]
+            agent = only(graph_passes, "life", "agent")[chain_id]
+            deposits = [p for p in graph_passes
+                        if p.get("func") == "pointsRender"
+                        and p.get("progName") == "deposit"
+                        and p.get("nodeId") == "node_%d" % (node + 2)]
+            blend = [p for p in graph_passes
+                     if p.get("func") == "pointsRender"
+                     and p.get("progName") == "blend"
+                     and p.get("nodeId") == "node_%d" % (node + 2)][0]
+            self.assertTrue(deposits)
+            chains[chain_id] = (init, agent, deposits, blend)
+
+        for chain_id, label in enumerate(labels):
+            init, agent, deposits, blend = chains[chain_id]
+            scope = "id_" + label + "@render.pointsEmit"
+            xyz, vel, rgba = ("global_xyz_" + scope,
+                              "global_vel_" + scope,
+                              "global_rgba_" + scope)
+
+            self.assertEqual(init["outputs"]["outXYZ"], xyz)
+            self.assertEqual(init["outputs"]["outVel"], vel)
+            self.assertEqual(init["outputs"]["outRGBA"], rgba)
+            self.assertEqual(init["scopedParams"]["stateSize"],
+                             "stateSize_" + scope)
+
+            self.assertEqual(agent["inputs"]["xyzTex"], xyz)
+            self.assertEqual(agent["inputs"]["velTex"], vel)
+            self.assertEqual(agent["inputs"]["rgbaTex"], rgba)
+            self.assertEqual(agent["outputs"]["outXYZ"], xyz)
+            self.assertEqual(agent["outputs"]["outVel"], vel)
+            self.assertEqual(agent["outputs"]["outRGBA"], rgba)
+
+            for deposit in deposits:
+                self.assertEqual(deposit["inputs"]["xyzTex"], xyz)
+                self.assertEqual(deposit["inputs"]["rgbaTex"], rgba)
+
+            self.assertEqual(blend["outputs"]["fragColor"],
+                             "node_%d_out" % (chain_id * 5 + 3))
+
+        # Nothing from one label leaks into the other chain's passes.
+        for chain_id, other in ((0, "id_b"), (1, "id_a")):
+            init, agent, deposits, blend = chains[chain_id]
+            for p in [init, agent, blend] + deposits:
+                blob = str(p.get("inputs")) + str(p.get("outputs")) + str(
+                    p.get("scopedParams"))
+                self.assertNotIn(other, blob)
+
+        # Chain-scoped side data stays distinct even though labels differ.
+        self.assertNotEqual(chains[0][1]["outputs"]["outData"],
+                            chains[1][1]["outputs"]["outData"])
 
     def test_no_pass_falls_back_to_a_stale_chain_key(self):
         for points_emit, scope in (
