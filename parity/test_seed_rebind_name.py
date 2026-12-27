@@ -1,23 +1,31 @@
 #!/usr/bin/env python3
-"""A rebinding let decides which saved chain a call names (2.x parity).
+"""A saved call re-declares itself through the current binding of its name.
 
 Engine reference for
 
     search synth, seed 7
     let a = noise().noise()
     let c = a()
-    let a = noise            # 32 when this is `noise` ...
+    let a = noise            # rebinding: what `a()` now names
     let d = c
     d().write(o0)
     render(o0)
 
-is 32 for ``let a = noise`` and 60 for ``let a = noise()``: the call goes
-through the name as the *rebinding* let left it, and still resolves the saved
-``a`` chain instead of re-drawing it.  A ``c()`` reached before any rebinding
-names a chain, not an effect, and the reference reports S001.
+The saved ``c`` keeps the call ``a()``; ``let d = c`` declares that call again,
+resolved through the binding of ``a`` in force at that point.  The chain the
+first line declared is therefore never drawn: ``d()`` draws what ``a`` names
+now, so ``let a = noise`` gives 32 and ``let a = noise()`` gives 60.  Rebinding
+``a`` to bare ``perlin`` draws one ``synth.perlin`` pass at seed 43 and no
+``synth.noise`` pass at all, which separates "calls the new binding" from
+"replays the saved chain".
 
-These assertions pin the production ``compile_graph`` to those three reference
-values so a change to the noise binding shows up here.
+A ``c()`` reached while ``a`` still names the saved chain reports S001
+(``Unknown effect: 'a'``): a call names an effect, not a chain.
+
+These assertions pin the production ``compile_graph``: 32, 60 and S001 are the
+reference values, and the ``perlin`` rebinding is a compiler-side
+discriminator, so a change to how a rebinding let resolves a saved call shows
+up here.
 """
 
 import sys
@@ -32,10 +40,13 @@ from noisemaker_blender.compiler.compiler import CompilationError  # noqa: E402
 SEARCH = "search synth\nseed 7\n"
 
 
+def passes(body):
+    return compile_graph(SEARCH + body)["passes"]
+
+
 def noise_seeds(body):
-    graph = compile_graph(SEARCH + body)
     return [render_pass["uniforms"]["seed"]
-            for render_pass in graph["passes"]
+            for render_pass in passes(body)
             if render_pass.get("effectKey") == "synth.noise"]
 
 
@@ -53,6 +64,13 @@ CALLED = ('let a = noise().noise()\n'
           'd().write(o0)\n'
           'render(o0)')
 
+PERLIN = ('let a = noise().noise()\n'
+          'let c = a()\n'
+          'let a = perlin\n'
+          'let d = c\n'
+          'd().write(o0)\n'
+          'render(o0)')
+
 EARLY = ('let a = noise().noise()\n'
          'let c = a()\n'
          'c().write(o0)\n'
@@ -61,15 +79,25 @@ EARLY = ('let a = noise().noise()\n'
 
 
 class SeedRebindNameTests(unittest.TestCase):
-    def test_bare_rebinding_keeps_the_saved_chain_draw(self):
+    def test_bare_rebinding_calls_the_new_binding(self):
         self.assertEqual(noise_seeds(BARE), [32])
 
-    def test_called_rebinding_keeps_the_saved_chain_draw(self):
+    def test_called_rebinding_calls_the_new_binding(self):
         self.assertEqual(noise_seeds(CALLED), [60])
 
-    def test_saved_chain_is_not_redrawn(self):
+    def test_one_noise_is_drawn(self):
         self.assertEqual(len(noise_seeds(BARE)), 1)
         self.assertEqual(len(noise_seeds(CALLED)), 1)
+
+    def test_bare_perlin_rebinding_draws_perlin_and_no_noise(self):
+        graph_passes = passes(PERLIN)
+        keys = [render_pass.get("effectKey") for render_pass in graph_passes]
+        self.assertEqual(keys.count("synth.perlin"), 1)
+        self.assertEqual(keys.count("synth.noise"), 0)
+        self.assertEqual([render_pass["uniforms"]["seed"]
+                          for render_pass in graph_passes
+                          if render_pass.get("effectKey") == "synth.perlin"],
+                         [43])
 
     def test_call_before_any_rebinding_is_s001(self):
         with self.assertRaises(CompilationError) as caught:
