@@ -85,6 +85,28 @@ class DiscreteIntTests(unittest.TestCase):
         codes_neg = [d["code"] for d in res_neg_overflow["diagnostics"]]
         self.assertIn("S016", codes_neg)
 
+        # Fractional authored values are checked against the signed exact-f32
+        # limit before the [1, 8] octaves clamp. 16777215.5 rounds to
+        # 16777216, which is the excluded endpoint 2**24, so it must fail with
+        # S016 instead of passing a post-clamp check as 8.
+        res_frac = compile_dsl("search synth\nnoise(octaves: 16777215.5).write(o0)\nrender(o0)\n")
+        self.assertEqual([d["code"] for d in res_frac["diagnostics"]], ["S016"])
+        self.assertIn(
+            "must round to an exact integer within |value| < 16777216",
+            res_frac["diagnostics"][0]["message"],
+        )
+        # -16777215.5 rounds to -16777215, strictly inside the limit, so the
+        # pre-clamp check passes; only the octaves clamp applies, yielding a
+        # single S002 clamped to 1 and no S016.
+        res_neg_frac = compile_dsl("search synth\nnoise(octaves: -16777215.5).write(o0)\nrender(o0)\n")
+        diags_neg_frac = res_neg_frac["diagnostics"]
+        self.assertEqual([d["code"] for d in diags_neg_frac], ["S002"])
+        self.assertIn("clamped to 1", diags_neg_frac[0]["message"])
+        self.assertEqual(res_neg_frac["plans"][0]["chain"][0]["args"]["octaves"], 1)
+        # One step further is the excluded endpoint.
+        res_neg_limit = compile_dsl("search synth\nnoise(octaves: -16777216).write(o0)\nrender(o0)\n")
+        self.assertEqual([d["code"] for d in res_neg_limit["diagnostics"]], ["S016"])
+
     def test_std140_packs_discrete_ints_with_math_round_and_refuses_overflow(self):
         fields = [("INT", "a"), ("INT", "b"), ("IVEC2", "v")]
         packed = std140.pack(fields, {"a": -2.5, "b": 2.5, "v": [-2.5, 2.5]})
