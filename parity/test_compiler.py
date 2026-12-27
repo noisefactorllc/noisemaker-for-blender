@@ -193,6 +193,37 @@ class PartAndDrawTests(unittest.TestCase):
             self.assertEqual(self.result(f'noise(scaleX: {expr}).write(o0)')["diagnostics"][0]["code"], "S012")
 
 
+class LightingHeightTextureTests(unittest.TestCase):
+    """BL2-HEIGHT-TEST: filter.lighting's renamed heightTex input must sample
+    the surface it names (read(o1)) rather than the chain input. Upstream
+    5ee58153 confirmed the compiler accepts the renamed field; this pins the
+    emitted sampler reference outside the particle cases."""
+
+    def test_lighting_height_tex_sampler_reads_named_surface(self):
+        result = compile(
+            "search synth, filter\n"
+            "noise().write(o1)\n"
+            "noise().lighting(heightTex: read(o1)).write(o0)\n"
+            "render(o0)"
+        )
+        self.assertEqual(result.get("diagnostics"), [])
+        node = result["plans"][1]["chain"][1]
+        self.assertEqual(node["op"], "filter.lighting")
+        self.assertEqual(node["args"]["heightTex"], {"kind": "output", "name": "o1"})
+        graph = compile_graph(
+            "search synth, filter\n"
+            "noise().write(o1)\n"
+            "noise().lighting(heightTex: read(o1)).write(o0)\n"
+            "render(o0)"
+        )
+        lighting = next(p for p in graph["passes"] if p.get("effectKey") == "filter.lighting")
+        # The DSL field is heightTex; the shader input keeps its canonical
+        # name heightMap and must bind the named surface, not inputTex.
+        self.assertEqual(lighting["inputs"]["heightMap"], "global_o1")
+        self.assertEqual(lighting["inputs"]["inputTex"], "node_2_out")
+        self.assertNotEqual(lighting["inputs"]["heightMap"], lighting["inputs"]["inputTex"])
+
+
 class ChoiceNameShadowingTests(unittest.TestCase):
     """A parameter's own choice names win over the DSL's state values
     (upstream 29e76468, test_reserved_choice_names.mjs). The unparser writes
