@@ -532,6 +532,20 @@ class CompilerTests(unittest.TestCase):
         self.assertTrue(result["draws"])
         self.assertEqual(second["inheritedSeeds"], {"seed": True})
 
+    def test_seeded_surface_args_on_compiled_blend_graph(self):
+        dsl = (
+            "search synth, mixer\n"
+            "seed 7\n"
+            "let c = blendMode(blendTex: noise())\n"
+            "noise().c().c().noise().write(o0)"
+        )
+        graph = compile_graph(dsl)
+        seeds = [
+            p["uniforms"]["seed"] for p in graph["passes"]
+            if p.get("effectKey") == "synth.noise"
+        ]
+        self.assertEqual(seeds, [22, 60, 60, 61])
+
     def test_call_seed_and_parameter_draws(self):
         cases = [
             ("seed 12\nnoise()", "seed", 24),
