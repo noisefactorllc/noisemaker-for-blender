@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Labelled particle owner resolution through a life modifier.
+
+A ``_id:`` on ``pointsEmit`` renames the particle state textures. Every pass
+that touches those state textures downstream (the ``points.life`` modifier and
+the ``pointsRender`` draw) must bind the names the emitter actually wrote --
+not a stale chain-scoped key -- and the final blit must consume the draw.
+"""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
+
+from noisemaker_blender.compiler import compile_graph  # noqa: E402
+
+HEAD = "search synth, points, render\nseed 7\n"
+
+
+def chain(points_emit):
+    return (
+        HEAD
+        + "noise().pointsEmit(%s).life().pointsRender().write(o0)\n" % points_emit
+        + "render(o0)"
+    )
+
+
+def passes(source):
+    return compile_graph(source)["passes"]
+
+
+def only(graph_passes, func, prog=None):
+    found = [
+        p for p in graph_passes
+        if p.get("func") == func and (prog is None or p.get("progName") == prog)
+    ]
+    assert found, "no %s pass in %r" % (func, graph_passes)
+    return found
+
+
+class LabelledParticleOwnerTests(unittest.TestCase):
+    """The emitter's real state texture names must reach the modifier and draw."""
+
+    def resolve(self, points_emit):
+        graph_passes = passes(chain(points_emit))
+        init = only(graph_passes, "pointsEmit", "init")[0]
+        life = only(graph_passes, "life", "agent")[0]
+        deposits = only(graph_passes, "pointsRender", "deposit")
+        blend = only(graph_passes, "pointsRender", "blend")[0]
+        blit = [p for p in graph_passes if p.get("passType") == "blit"]
+        self.assertEqual(len(blit), 1)
+        return init, life, deposits, blend, blit[0]
+
+    def assert_binds_owner(self, points_emit, xyz, vel, rgba):
+        init, life, deposits, blend, blit = self.resolve(points_emit)
+        # The emitter's own outputs are the names it wrote.
+        self.assertEqual(init["outputs"]["outXYZ"], xyz)
+        self.assertEqual(init["outputs"]["outVel"], vel)
+        self.assertEqual(init["outputs"]["outRGBA"], rgba)
+        self.assertEqual(init["inputs"]["xyzTex"], xyz)
+        self.assertEqual(init["inputs"]["velTex"], vel)
+        # The life modifier reads exactly those names, and writes them back.
+        self.assertEqual(life["inputs"]["xyzTex"], xyz)
+        self.assertEqual(life["inputs"]["velTex"], vel)
+        self.assertEqual(life["inputs"]["rgbaTex"], rgba)
+        self.assertEqual(life["outputs"]["outXYZ"], xyz)
+        self.assertEqual(life["outputs"]["outVel"], vel)
+        # The downstream draw samples the same names.
+        self.assertTrue(deposits)
+        for deposit in deposits:
+            self.assertEqual(deposit["inputs"]["xyzTex"], xyz)
+            self.assertEqual(deposit["inputs"]["rgbaTex"], rgba)
+        # And the draw result reaches the rendered surface.
+        self.assertEqual(blend["outputs"]["fragColor"], "node_3_out")
+        self.assertEqual(blit["inputs"]["src"], "node_3_out")
+
+        self.assertEqual(blit["outputs"]["color"], "global_o0")
+        self.assertEqual(compile_graph(chain(points_emit))["renderSurface"], "o0")
+        return init
+
+    def test_labelled_emitter_owns_the_state_the_modifier_reads(self):
+        init = self.assert_binds_owner(
+            '_id: "emit"',
+            "global_xyz_id_emit@render.pointsEmit",
+            "global_vel_id_emit@render.pointsEmit",
+            "global_rgba_id_emit@render.pointsEmit",
+        )
+        self.assertEqual(init["scopedParams"]["stateSize"],
+                         "stateSize_id_emit@render.pointsEmit")
+
+    def test_unlabelled_emitter_keeps_its_node_scoped_state(self):
+        init = self.assert_binds_owner(
+            "",
+            "global_xyz_node_1",
+            "global_vel_node_1",
+            "global_rgba_node_1",
+        )
+        self.assertEqual(init["scopedParams"]["stateSize"], "stateSize_node_1")
+
+    def test_a_different_id_owns_different_state(self):
+        init = self.assert_binds_owner(
+            '_id: "other"',
+            "global_xyz_id_other@render.pointsEmit",
+            "global_vel_id_other@render.pointsEmit",
+            "global_rgba_id_other@render.pointsEmit",
+        )
+        labelled = self.resolve('_id: "emit"')[0]
+        for slot in ("outXYZ", "outVel", "outRGBA"):
+            self.assertNotEqual(init["outputs"][slot], labelled["outputs"][slot])
+        self.assertNotIn("id_emit", str(init["outputs"]))
+        self.assertNotIn("id_emit", str(init["inputs"]))
+
+    def test_no_pass_falls_back_to_a_stale_chain_key(self):
+        for points_emit, scope in (
+            ('_id: "emit"', "id_emit@render.pointsEmit"),
+            ("", "node_1"),
+            ('_id: "other"', "id_other@render.pointsEmit"),
+        ):
+            with self.subTest(points_emit=points_emit or "unlabelled"):
+                graph_passes = passes(chain(points_emit))
+                expected = {"global_xyz_" + scope,
+                            "global_vel_" + scope,
+                            "global_rgba_" + scope}
+                bound = {
+                    p["inputs"][slot]
+                    for p in graph_passes
+                    if p.get("func") in ("pointsEmit", "life", "pointsRender")
+                    for slot in ("xyzTex", "velTex", "rgbaTex")
+                    if slot in p.get("inputs", {})
+                }
+                self.assertEqual(bound - expected, set())
+                for p in graph_passes:
+                    for value in p.get("outputs", {}).values():
+                        if value.startswith(("global_xyz", "global_vel", "global_rgba")):
+                            self.assertIn(value, expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
