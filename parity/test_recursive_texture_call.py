@@ -52,6 +52,33 @@ EARLIER = ('let c = noise()\n'
            'noise().c().write(o0)\n'
            'render(o0)')
 
+CHAINED = ('let c = blendMode(blendTex: noise().c())\n'
+           'noise().c().write(o0)\n'
+           'render(o0)')
+
+CHAINED_UNUSED = ('let c = blendMode(blendTex: noise().c())\n'
+                  'noise().write(o0)\n'
+                  'render(o0)')
+
+MUTUAL = ('let a = blendMode(blendTex: noise().b())\n'
+          'let b = blendMode(blendTex: noise().a())\n'
+          'noise().a().write(o0)\n'
+          'render(o0)')
+
+MUTUAL_UNUSED = ('let a = blendMode(blendTex: noise().b())\n'
+                 'let b = blendMode(blendTex: noise().a())\n'
+                 'noise().write(o0)\n'
+                 'render(o0)')
+
+CHAINED_EARLIER = ('let c = noise()\n'
+                   'let c = blendMode(blendTex: noise().c())\n'
+                   'noise().c().write(o0)\n'
+                   'render(o0)')
+
+TERMINATING = ('let c = blendMode(blendTex: noise())\n'
+               'noise().c(blendTex: noise().c()).write(o0)\n'
+               'render(o0)')
+
 CHILD = r'''
 import json, sys
 sys.setrecursionlimit(400)
@@ -190,6 +217,92 @@ class RecursiveTextureCallTests(unittest.TestCase):
         first = compile_bounded("seed 7\n" + UNUSED)
         second = compile_bounded("seed 7\n" + UNUSED)
         self.assertEqual(first, second)
+
+    def assert_refused_late(self, body, line, column):
+        """Late-chain shape: diagnostics land on the nested call, not the use."""
+        out = compile_bounded(body)
+        self.assertNotEqual(out["status"], "recursion",
+                            "resolver recursed without a diagnostic")
+        self.assertNotEqual(out["status"], "timeout",
+                            "resolver did not finish inside the subprocess bound")
+        self.assertNotEqual(out["status"], "crashed", out.get("stderr"))
+        self.assertEqual(out["status"], "refused")
+        codes = [(d["code"], d["identifier"]) for d in out["diagnostics"]]
+        self.assertEqual(codes, [("S005", "blendMode")])
+        self.assertEqual(len(out["diagnostics"]), 1)
+        self.assertEqual(out["diagnostics"][0]["severity"], "error")
+        self.assertEqual(out["diagnostics"][0]["location"],
+                         {"line": line, "column": column})
+        self.assertNotIn("passes", out)
+
+    def test_chained_recursive_argument_is_refused_at_the_nested_call(self):
+        # ``noise().c()`` restarts the chain inside the let that defines ``c``:
+        # the named blend recurs on a fresh starter rather than on itself.
+        self.assert_refused_late("seed 7\n" + CHAINED, 3, 37)
+
+    def test_mutually_recursive_lets_are_refused_at_the_cycle_closing_call(self):
+        # ``a``'s argument calls ``b``, whose argument calls ``a`` again.  The
+        # cycle closes on the ``b`` nested inside ``a``'s definition (line 3,
+        # column 37) while that binding is still being expanded; ``a`` itself
+        # is reported once, at the call that re-enters it.
+        self.assert_refused_late("seed 7\n" + MUTUAL, 3, 37)
+
+    def test_unused_chained_and_mutual_lets_still_compile(self):
+        chained = compile_bounded("seed 7\n" + CHAINED_UNUSED)
+        self.assertEqual(chained["status"], "compiled")
+        self.assertEqual([p["effect"] for p in chained["passes"]], ["synth.noise", None])
+        self.assertEqual(chained["passes"][0]["outputs"], {"fragColor": "node_0_out"})
+        self.assertEqual(chained["passes"][1]["inputs"], {"src": "node_0_out"})
+        self.assertIsNotNone(chained["passes"][0]["seed"])
+
+        mutual = compile_bounded("seed 7\n" + MUTUAL_UNUSED)
+        self.assertEqual(mutual["status"], "compiled")
+        self.assertEqual([p["effect"] for p in mutual["passes"]], ["synth.noise", None])
+        self.assertEqual(mutual["passes"][0]["outputs"], {"fragColor": "node_0_out"})
+        self.assertEqual(mutual["passes"][1]["inputs"], {"src": "node_0_out"})
+        self.assertIsNotNone(mutual["passes"][0]["seed"])
+
+    def test_terminating_reuse_of_a_saved_call_still_compiles(self):
+        # ``c``'s saved argument is a plain ``noise()``; the *use* overrides
+        # ``blendTex`` with ``noise().c()``, which resolves from the saved
+        # ``noise()`` and terminates.  This must not be mistaken for recursion:
+        # the guard keys on the override state, so this is a new expansion.
+        out = compile_bounded("seed 7\n" + TERMINATING)
+        self.assertEqual(out["status"], "compiled")
+        self.assertEqual([p["effect"] for p in out["passes"]],
+                         ["synth.noise", "synth.noise", "synth.noise",
+                          "mixer.blendMode", "mixer.blendMode", None])
+        self.assertEqual(out["passes"][3]["inputs"],
+                         {"inputTex": "node_1_out", "tex": "node_2_out"})
+        self.assertEqual(out["passes"][4]["inputs"],
+                         {"inputTex": "node_0_out", "tex": "node_3_out"})
+        self.assertEqual(out["passes"][5]["inputs"], {"src": "node_4_out"})
+
+    def test_repeated_reuse_reports_the_cycle_once_at_one_position(self):
+        # ``.c().c()`` reaches the same nested ``c()`` twice; the refusal is
+        # reported once per position, not once per path into it.
+        out = compile_bounded(
+            "seed 7\n"
+            "let c = blendMode(blendTex: c())\n"
+            "noise().c().c().write(o0)\n"
+            "render(o0)")
+        self.assertEqual(out["status"], "refused")
+        self.assertEqual(len(out["diagnostics"]), 1)
+        self.assertEqual(
+            [(d["code"], d["identifier"], d["location"]) for d in out["diagnostics"]],
+            [("S005", "blendMode", {"line": 3, "column": 29})])
+
+    def test_chained_recursive_argument_with_earlier_capture_stays_legal(self):
+        # The earlier ``let c = noise()`` is captured; only the later binding
+        # that shadows it is recursive, and its argument restarts the chain.
+        out = compile_bounded("seed 7\n" + CHAINED_EARLIER)
+        self.assertEqual(out["status"], "compiled")
+        self.assertEqual([p["effect"] for p in out["passes"]],
+                         ["synth.noise", "synth.noise", "synth.noise",
+                          "mixer.blendMode", None])
+        self.assertEqual(out["passes"][3]["inputs"],
+                         {"inputTex": "node_0_out", "tex": "node_2_out"})
+        self.assertEqual(out["passes"][4]["inputs"], {"src": "node_3_out"})
 
 
 if __name__ == "__main__":

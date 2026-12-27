@@ -83,6 +83,7 @@ _ELEMENT_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _VEC_CONSTRUCTORS = frozenset(["vec2", "vec3", "vec4"])
 _LET_MARKS = (
     "_letKey",
+    "_letBinding",
     "_letScope",
     "_letBody",
     "_letOccurrence",
@@ -106,6 +107,39 @@ def _source_position(loc):
     if line is None or col is None:
         return None
     return f"{line}:{col}"
+
+
+_FREEZE_DEPTH = 12
+
+
+def _freeze(node, depth=0, live=None):
+    """Hashable, order-stable signature of an AST fragment.
+
+    Validator marks (``_`` keys) are ignored.  The walk is depth-capped and
+    cycle-guarded because argument trees can share nodes.
+    """
+    if depth > _FREEZE_DEPTH:
+        return "<deep>"
+    if isinstance(node, dict):
+        if live is None:
+            live = set()
+        if id(node) in live:
+            return "<cycle>"
+        live.add(id(node))
+        try:
+            items = [
+                (k, _freeze(v, depth + 1, live))
+                for k, v in node.items()
+                if not str(k).startswith("_")
+            ]
+        finally:
+            live.discard(id(node))
+        return ("dict", tuple(sorted(items, key=lambda item: item[0])))
+    if isinstance(node, list):
+        return ("list", tuple(_freeze(item, depth + 1, live) for item in node))
+    if isinstance(node, (str, int, float, bool)) or node is None:
+        return node
+    return repr(node)
 
 
 def _copy_let_marks(src, dst):
@@ -232,6 +266,9 @@ def validate(ast):
     diagnostics_list = []
     reported_automation_cycles = set()
     reads_before_let = set()
+    # Positions that already carry an S005: nested reuse of a saved call can
+    # reach the same nested call along more than one path.
+    seen_s005 = set()
 
     def extract_identifier_name(node):
         if not node:
@@ -279,6 +316,14 @@ def validate(ast):
             col = loc.get("column") if loc.get("column") is not None else loc.get("col")
             if col is not None:
                 location["column"] = col
+        if code == "S005" and location is not None:
+            # Resolving a saved call through several nested reuses reaches the
+            # same nested call more than once; report it once per position.
+            position = (location.get("line"), location.get("column"))
+            if position != (None, None):
+                if position in seen_s005:
+                    return
+                seen_s005.add(position)
         diag = {
             "code": code,
             "message": enriched_message,
@@ -1016,6 +1061,31 @@ def validate(ast):
     pending_lets = [set()]
 
     random_lets = set()
+    # Keys of saved (let-held) calls whose arguments are being resolved right
+    # now: the saved declaration plus the overrides it is being expanded with,
+    # so a re-entry that overrides an argument is a different expansion, not
+    # the same one.  Re-entering an identical key is a cycle: it is reported
+    # and never expanded again.
+    active_let_bindings = set()
+
+    def let_expansion_key(call, use):
+        """Identity of one expansion of a saved call.
+
+        The saved declaration alone is not enough: a reuse that overrides an
+        argument is a *different* expansion that may terminate, so the key
+        also carries the keyword arguments authored at *this* use site.  The
+        definition's own arguments are excluded via ``use``, the call node
+        before the let was merged in, so repeated rounds of the same saved
+        call map to the same key.
+        """
+        binding = call.get("_letBinding")
+        if binding is None:
+            return None
+        authored = use.get("kwargs") if isinstance(use, dict) else None
+        return (binding, _freeze(authored) if authored else ())
+    # One identity per saved declaration, copied onto every element of it,
+    # so a re-entered copy is recognisable by binding.
+    binding_serial = [0]
 
     def is_random_let(node):
         return isinstance(node, dict) and node.get("type") == "Ident" and node.get("name") in random_lets
@@ -1039,7 +1109,9 @@ def validate(ast):
         ):
             if calls_have_random(expr):
                 push_diag("S013", v, f"Random calls in an effect held by a let are not supported yet: '{v['name']}'")
+            binding_serial[0] += 1
             marks = {
+                "_letBinding": binding_serial[0],
                 "_letKey": let_key(v["name"], "effect"),
                 "_letScope": "/".join(scope),
                 "_letBody": part_scope(),
@@ -1815,12 +1887,27 @@ def validate(ast):
                         seed_scopes.pop()
                         seed_scope_own.pop()
 
-                _resolve_args(
-                    spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
-                    process_chain, push_diag, resolve_enum, substitute, get_starter_info,
-                    symbols, authored_inputs, call_seed=call_seed, legacy_1x=is_legacy_1x,
-                    bind_draw=bind_draw, compile_surface_value=compile_surface_value,
-                )
+                # Reentry of an active saved expansion: this call is one of
+                # the elements of a let whose arguments are still being
+                # resolved further up the stack, with the same override state,
+                # so expanding it would never terminate.  A reuse with a
+                # different (or absent) override set is a separate expansion.
+                binding_key = let_expansion_key(call, original)
+                if binding_key is not None and binding_key in active_let_bindings:
+                    push_diag("S005", original)
+                    continue
+                if binding_key is not None:
+                    active_let_bindings.add(binding_key)
+                try:
+                    _resolve_args(
+                        spec, spec_args, kw, call, original, op_name, args, arg_sources, seen,
+                        process_chain, push_diag, resolve_enum, substitute, get_starter_info,
+                        symbols, authored_inputs, call_seed=call_seed, legacy_1x=is_legacy_1x,
+                        bind_draw=bind_draw, compile_surface_value=compile_surface_value,
+                    )
+                finally:
+                    if binding_key is not None:
+                        active_let_bindings.discard(binding_key)
                 if kw and "_seed" in kw:
                     if element_seed is not None:
                         args["_seed"] = element_seed
