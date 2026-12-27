@@ -25,6 +25,16 @@ Rebinding the name afterwards must not reach back into the saved argument:
 
 still binds the texture drawn for ``let a = noise()`` (seed 96), exactly as when
 the third let is omitted.
+
+A direct argument needs no saved binding, but it must not reuse the chain's
+texture:
+
+    noise().blendMode(blendTex: noise()).write(o0)
+    render(o0)
+
+draws seed 8 for the chain's own ``noise()`` and seed 93 for the ``blendTex``
+argument, so ``inputTex`` and ``tex`` come from distinct passes. With a starter
+that draws nothing (``solid()``) the argument texture is still seed 93.
 """
 
 import sys
@@ -53,6 +63,17 @@ UNREBOUND = ('let a = noise()\n'
              'noise().c().write(o0)\n'
              'render(o0)')
 
+# A direct argument on a call whose chain already drew a noise: the chain
+# noise feeds ``inputTex`` (seed 8) and the argument must draw a second,
+# distinct noise (seed 93) for ``tex`` -- never the chain's texture.
+CHAINED = ('noise().blendMode(blendTex: noise()).write(o0)\n'
+           'render(o0)')
+
+# Contrast: with a starter that draws no noise, the argument texture is still
+# the noise drawn for ``blendTex`` (seed 93).
+SOLID_START = ('solid().blendMode(blendTex: noise()).write(o0)\n'
+               'render(o0)')
+
 
 def passes(body):
     return compile_graph(SEARCH + body)["passes"]
@@ -60,6 +81,10 @@ def passes(body):
 
 def by_effect(steps, effect):
     return [step for step in steps if step.get("effectKey") == effect]
+
+
+def producers(steps, texture):
+    return [step for step in steps if texture in step["outputs"].values()]
 
 
 class SeedArgumentCaptureTests(unittest.TestCase):
@@ -96,6 +121,48 @@ class SeedArgumentCaptureTests(unittest.TestCase):
         self.assertEqual(len(makers), 1)
         self.assertEqual(makers[0]["effectKey"], "synth.noise")
         self.assertEqual(makers[0]["uniforms"]["seed"], 96)
+
+    def test_direct_argument_draws_its_own_noise(self):
+        steps = passes(CHAINED)
+        blend = by_effect(steps, "mixer.blendMode")
+        self.assertEqual(len(blend), 1)
+        blend = blend[0]
+        self.assertEqual(sorted(blend["inputs"]), ["inputTex", "tex"])
+        self.assertNotEqual(blend["inputs"]["inputTex"], blend["inputs"]["tex"])
+
+        chain = producers(steps, blend["inputs"]["inputTex"])
+        direct = producers(steps, blend["inputs"]["tex"])
+        self.assertEqual(len(chain), 1)
+        self.assertEqual(len(direct), 1)
+        self.assertEqual(chain[0]["effectKey"], "synth.noise")
+        self.assertEqual(direct[0]["effectKey"], "synth.noise")
+        self.assertEqual(chain[0]["uniforms"]["seed"], 8)
+        self.assertEqual(direct[0]["uniforms"]["seed"], 93)
+        self.assertNotEqual(chain[0]["id"], direct[0]["id"])
+        # Neither blend input is the blend's own output.
+        for texture in blend["inputs"].values():
+            self.assertNotEqual(texture, blend["outputs"]["fragColor"])
+
+    def test_solid_contrast_uses_the_same_argument_texture(self):
+        steps = passes(SOLID_START)
+        blend = by_effect(steps, "mixer.blendMode")
+        self.assertEqual(len(blend), 1)
+        blend = blend[0]
+        starter = producers(steps, blend["inputs"]["inputTex"])
+        direct = producers(steps, blend["inputs"]["tex"])
+        self.assertEqual(len(starter), 1)
+        self.assertEqual(starter[0]["effectKey"], "synth.solid")
+        self.assertEqual(len(direct), 1)
+        self.assertEqual(direct[0]["effectKey"], "synth.noise")
+        self.assertEqual(direct[0]["uniforms"]["seed"], 93)
+        # The contrast is meaningful only if the chained graph's argument
+        # texture carries the same seed as the solid graph's argument texture.
+        chained_blend = by_effect(passes(CHAINED), "mixer.blendMode")[0]
+        chained_direct = producers(passes(CHAINED),
+                                   chained_blend["inputs"]["tex"])
+        self.assertEqual(len(chained_direct), 1)
+        self.assertEqual(chained_direct[0]["uniforms"]["seed"],
+                         direct[0]["uniforms"]["seed"])
 
 
 if __name__ == "__main__":
