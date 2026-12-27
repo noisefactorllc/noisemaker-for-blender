@@ -133,5 +133,73 @@ class ParticleSurfacesTests(unittest.TestCase):
         self.assertEqual(b_1x["uniforms"]["fieldActive"], 0)
 
 
+    _HEADER = "search synth, filter, render, points, mixer\n"
+
+    _LABELLED = "noise(seed: 7).pointsEmit(_id: \"emit\").life().pointsRender().write(o0)\nrender(o0)\n"
+    _CONTROL = "noise(seed: 7).pointsEmit().life().pointsRender().write(o0)\nrender(o0)\n"
+
+    def _passes(self, source):
+        return expand(compile_dsl(self._HEADER + source))["passes"]
+
+    @staticmethod
+    def _one(passes, func, name):
+        found = [p for p in passes if p.get("effectFunc") == func and p.get("name") == name]
+        assert len(found) == 1, (func, name, len(found))
+        return found[0]
+
+    def test_named_emitter_resources_survive_life_and_points_render(self):
+        exp = expand(compile_dsl(self._HEADER + self._LABELLED))
+        passes = exp["passes"]
+        emit = "id_emit@render.pointsEmit"
+        xyz, vel, rgba = ("global_xyz_" + emit, "global_vel_" + emit, "global_rgba_" + emit)
+
+        init = self._one(passes, "pointsEmit", "init")
+        self.assertEqual(init["inputs"]["xyzTex"], xyz)
+        self.assertEqual(init["inputs"]["velTex"], vel)
+        self.assertEqual(init["inputs"]["rgbaTex"], rgba)
+
+        # life is a modifier: it reads the emitter's identity resources untouched.
+        for name in ("baseColor", "agent"):
+            life = self._one(passes, "life", name)
+            self.assertEqual(life["inputs"]["xyzTex"], xyz, name)
+            self.assertEqual(life["inputs"]["rgbaTex"], rgba, name)
+        self.assertEqual(self._one(passes, "life", "agent")["inputs"]["velTex"], vel)
+
+        # pointsRender consumes the same identity, and only position/colour.
+        for name in ("deposit_0", "deposit_1", "deposit_2"):
+            dep = self._one(passes, "pointsRender", name)
+            self.assertEqual(dep["inputs"]["xyzTex"], xyz, name)
+            self.assertEqual(dep["inputs"]["rgbaTex"], rgba, name)
+            self.assertNotIn("velTex", dep["inputs"], name)
+            for value in dep["inputs"].values():
+                self.assertNotIn("global_vel", str(value), name)
+
+        # Modifier-owned state stays chain-scoped, not emitter-identity-scoped.
+        states = exp["stepStateKeys"]
+        by_op = {v["op"]: v["state"] for v in states.values()}
+        self.assertEqual(set(by_op), {"synth.noise", "render.pointsEmit", "points.life", "render.pointsRender"})
+        self.assertEqual(by_op["points.life"]["global_life_data"], "global_life_data_chain_0")
+        self.assertEqual(by_op["points.life"]["global_life_base_color"], "global_life_base_color_chain_0")
+        self.assertEqual(by_op["render.pointsRender"]["global_points_trail"], "global_points_trail_chain_0")
+        self.assertEqual(by_op["render.pointsEmit"]["global_xyz"], xyz)
+
+        # Every particle binding still points at the labelled emitter as owner.
+        for binding in exp["cooperatingBindings"]:
+            self.assertEqual(binding["ownerIdentity"], "emit", binding)
+
+    def test_unlabelled_control_uses_node_scoped_particle_resources(self):
+        passes = self._passes(self._CONTROL)
+        xyz, vel, rgba = ("global_xyz_node_1", "global_vel_node_1", "global_rgba_node_1")
+        init = self._one(passes, "pointsEmit", "init")
+        self.assertEqual(init["inputs"]["xyzTex"], xyz)
+        self.assertEqual(init["inputs"]["velTex"], vel)
+        self.assertEqual(init["inputs"]["rgbaTex"], rgba)
+        self.assertEqual(self._one(passes, "life", "agent")["inputs"]["xyzTex"], xyz)
+        dep = self._one(passes, "pointsRender", "deposit_0")
+        self.assertEqual(dep["inputs"]["xyzTex"], xyz)
+        self.assertEqual(dep["inputs"]["rgbaTex"], rgba)
+        self.assertNotIn("velTex", dep["inputs"])
+
+
 if __name__ == "__main__":
     unittest.main()
