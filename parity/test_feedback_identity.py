@@ -25,8 +25,17 @@ from noisemaker_blender.compiler.expander import expand  # noqa: E402
 
 _HERO_KEY = "id_hero@filter.feedback"
 _HERO_HISTORY = "id_hero@filter.feedback__selfTex"
+_OTHER_KEY = "id_other@filter.feedback"
+_OTHER_HISTORY = "id_other@filter.feedback__selfTex"
 
 _BEFORE = 'search synth, filter\nnoise().feedback(_id: "hero").write(o0)\nrender(o0)\n'
+# Two separately identified feedback passes in one program.
+_SPLIT = (
+    'search synth, filter\n'
+    'noise().feedback(_id: "hero").write(o0)\n'
+    'noise().feedback(_id: "other").write(o1)\n'
+    'render(o0)\n'
+)
 _AFTER = (
     'search synth, filter\n'
     'noise().write(o1)\n'
@@ -127,6 +136,72 @@ class FeedbackIdentityTests(unittest.TestCase):
         self.assertEqual(len(o1_writers), 1)
         self.assertNotIn("selfTex", o1_writers[0].get("inputs") or {})
         self.assertNotIn(_HERO_HISTORY, (o1_writers[0].get("outputs") or {}).values())
+
+    def test_separately_labelled_passes_keep_paired_and_distinct_history(self):
+        compiled, expanded = self._expand(_SPLIT)
+        self.assertEqual(len(compiled["plans"]), 2)
+
+        # Two identities, two state surfaces, two plans -- no sharing.
+        self.assertEqual(sorted(expanded["elementKeys"]), ["hero", "other"])
+        self.assertEqual(sorted(expanded["textureSpecs"]),
+                         sorted([_HERO_HISTORY, _OTHER_HISTORY]))
+        self.assertEqual(
+            [step["args"]["_id"] for plan in compiled["plans"]
+             for step in plan["chain"] if "_id" in (step.get("args") or {})],
+            ["hero", "other"])
+        self.assertEqual([plan["states"] for plan in compiled["plans"]], [[], []])
+
+        passes = expanded["passes"]
+        pairs = {}
+        for identity, key, history in (("hero", _HERO_KEY, _HERO_HISTORY),
+                                       ("other", _OTHER_KEY, _OTHER_HISTORY)):
+            entry = expanded["elementKeys"][identity]
+            self.assertEqual(entry["key"], key)
+            self.assertEqual(entry["state"], {"_selfTex": history})
+
+            readers = [p for p in passes
+                       if (p.get("inputs") or {}).get("selfTex") == history]
+            writers = [p for p in passes
+                       if (p.get("outputs") or {}).get("fragColor") == history]
+            # Exactly one read and one writeback per identity, and they pair up.
+            self.assertEqual(len(readers), 1)
+            self.assertEqual(len(writers), 1)
+            read_pass, write_pass = readers[0], writers[0]
+            self.assertIsNot(read_pass, write_pass)
+            self.assertEqual(read_pass.get("effectFunc"), "feedback")
+            self.assertEqual(write_pass.get("effectFunc"), "feedback")
+            self.assertEqual(write_pass["outputs"], {"fragColor": history})
+            self.assertEqual(write_pass["inputs"],
+                             {"inputTex": read_pass["outputs"]["fragColor"]})
+            self.assertNotEqual(read_pass["outputs"]["fragColor"], history)
+            pairs[identity] = (read_pass, write_pass)
+
+        # The two pairs are distinct and never cross-wired.
+        hero_read, hero_write = pairs["hero"]
+        other_read, other_write = pairs["other"]
+        self.assertNotEqual(_HERO_KEY, _OTHER_KEY)
+        self.assertNotEqual(_HERO_HISTORY, _OTHER_HISTORY)
+        self.assertIsNot(hero_read, other_read)
+        self.assertIsNot(hero_write, other_write)
+        self.assertNotEqual(hero_read["outputs"]["fragColor"],
+                            other_read["outputs"]["fragColor"])
+        self.assertEqual(hero_read["inputs"]["selfTex"], _HERO_HISTORY)
+        self.assertEqual(other_read["inputs"]["selfTex"], _OTHER_HISTORY)
+        self.assertNotIn(_OTHER_HISTORY, (hero_write.get("inputs") or {}).values())
+        self.assertNotIn(_HERO_HISTORY, (other_write.get("inputs") or {}).values())
+
+        # Each identity's frame is blitted once, to its own output.
+        o0_writers = [p for p in passes
+                      if (p.get("outputs") or {}).get("color") == "global_o0"]
+        o1_writers = [p for p in passes
+                      if (p.get("outputs") or {}).get("color") == "global_o1"]
+        self.assertEqual(len(o0_writers), 1)
+        self.assertEqual(len(o1_writers), 1)
+        self.assertEqual(o0_writers[0]["inputs"],
+                         {"src": hero_read["outputs"]["fragColor"]})
+        self.assertEqual(o1_writers[0]["inputs"],
+                         {"src": other_read["outputs"]["fragColor"]})
+        self.assertNotEqual(o0_writers[0]["inputs"], o1_writers[0]["inputs"])
 
 
 if __name__ == "__main__":
