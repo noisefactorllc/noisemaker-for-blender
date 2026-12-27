@@ -968,6 +968,7 @@ def expand(compilation_result, options=None):
             # --- Inline starter automatic input binding (2.x) ----------------
             inline_bound_inputs = {}
             bound_3d = False
+            inline_bound_geo = False
             if not legacy_1x and step.get("inlineStarter") and step_from is not None:
                 prev_node_id = "node_%s" % step_from
                 upstream_2d = texture_map.get("%s_out" % prev_node_id) or current_input
@@ -991,6 +992,7 @@ def expand(compilation_result, options=None):
                         elif dtype == "geometry" and not bound_geo and upstream_geo:
                             inline_bound_inputs[global_name] = upstream_geo
                             bound_geo = True
+                inline_bound_geo = bound_geo
 
             # --- Resolve inputs from step.from ------------------------------
             if step_from is not None:
@@ -1549,6 +1551,31 @@ def expand(compilation_result, options=None):
                 if not bound_3d and not effect_def.get("outputTex3d") \
                         and not texture_map.get("%s_out3d" % node_id):
                     current_input3d = None
+
+            # Inline starter reset (2.x): a starter that neither bound an
+            # upstream input nor produced its own output must not leave the
+            # replaced generator's buffers as the chain state.
+            # A stale geometry buffer (the replaced effect's geometry atlas)
+            # would be read by a later ``inputGeo`` binding (e.g.
+            # renderLandscape3d's analyticalGeo); a stale particle state
+            # (positions/velocities/colors) would be read by a later
+            # ``inputXyz`` binding. Volume is handled by the block above and is
+            # left untouched. Without an inline starter the earlier state stands.
+            if not legacy_1x and step.get("inlineStarter"):
+                if not inline_bound_geo and not effect_def.get("outputGeo"):
+                    current_input_geo = None
+                if (
+                    not creates_particle_textures
+                    and not effect_def.get("outputXyz")
+                    and not texture_map.get("%s_outXyz" % node_id)
+                    and _find_cooperating_group_resource(effect_def, "global_xyz", effect_name) is None
+                ):
+                    current_input_xyz = None
+                    current_input_vel = None
+                    current_input_rgba = None
+                    current_particle_pipeline_id = None
+                    current_particle_owner = None
+
             current_input = texture_map.get("%s_out" % node_id)
 
             # Explicit outputTex passthrough property.
