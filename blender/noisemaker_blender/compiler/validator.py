@@ -2266,11 +2266,17 @@ def _resolve_vec3(def_, node, args, arg_key, call, push_diag, resolve_enum):
         value = []
         for arg in node["args"]:
             if arg.get("type") == "Number":
-                if math.isfinite(arg["value"]):
-                    value.append(arg["value"])
+                raw = arg["value"]
+                # A nonfinite component captured through a let reaches here as a
+                # Number whose value is None (see the f32 finite guard in
+                # validate's clone()). Treat it as an invalid numeric component:
+                # report S002 and leave it out so the value falls back to the
+                # parameter default, exactly as the pinned reference does.
+                if _is_number(raw) and math.isfinite(raw):
+                    value.append(raw)
                 else:
                     push_diag("S002", arg, "Argument out of range for '%s' in %s() (got %s, requires a finite number)"
-                              % (def_["name"], call.get("name"), _js_string(arg["value"])))
+                              % (def_["name"], call.get("name"), _js_string(raw)))
             elif arg.get("type") in _AUTOMATION_FIELDS:
                 value.append(_compile_automation_descriptor(arg, resolve_enum, push_diag))
             else:
