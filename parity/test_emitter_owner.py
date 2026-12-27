@@ -13,7 +13,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
 
-from noisemaker_blender.compiler import compile_graph  # noqa: E402
+from noisemaker_blender.compiler import (  # noqa: E402
+    compile as compile_program,
+    compile_graph,
+)
 
 HEAD = "search synth, points, render\nseed 7\n"
 
@@ -216,6 +219,95 @@ class LabelledParticleOwnerTests(unittest.TestCase):
                     for value in p.get("outputs", {}).values():
                         if value.startswith(("global_xyz", "global_vel", "global_rgba")):
                             self.assertIn(value, expected)
+
+
+class InheritedSeedStreamTests(unittest.TestCase):
+    """Labelling the emitter must not disturb the inherited seed stream.
+
+    ``noise()`` carries no explicit seed, so the chain draws its values from
+    ``seed 7``: 8 for the noise synth, 39 for the labelled emitter and 93 for
+    the unlabelled one, then 210 for the life matrix either way. Only the
+    emitter draw differs between the labelled chain and its control.
+    """
+
+    NOISE_SEED = 8
+    LABELLED_EMITTER_SEED = 39
+    UNLABELLED_EMITTER_SEED = 93
+    LIFE_MATRIX_SEED = 210
+
+    def steps(self, points_emit):
+        """Validated plan steps, keyed by op, for one emitter chain."""
+        program = compile_program(chain(points_emit))
+        self.assertEqual(program["seed"], 7)
+        return {step["op"]: step for step in program["plans"][0]["chain"]}
+
+    def uniforms(self, points_emit, func, prog):
+        """The uniform bag of the pass that actually owns ``func``/``prog``."""
+        return only(passes(chain(points_emit)), func, prog)[0]["uniforms"]
+
+    def assert_seed_stream(self, points_emit, emitter_seed):
+        steps = self.steps(points_emit)
+
+        # Nothing in the chain authors a seed: the program seed is inherited.
+        noise_step = steps["synth.noise"]
+        emitter_step = steps["render.pointsEmit"]
+        life_step = steps["points.life"]
+        self.assertEqual(noise_step["inheritedSeeds"], {"seed": True})
+        self.assertEqual(emitter_step["inheritedSeeds"], {"seed": True})
+        self.assertEqual(life_step["inheritedSeeds"], {"matrixSeed": True})
+
+        # The validated plan already carries the drawn values.
+        self.assertEqual(noise_step["args"]["seed"], self.NOISE_SEED)
+        self.assertEqual(emitter_step["args"]["seed"], emitter_seed)
+        self.assertEqual(life_step["args"]["matrixSeed"], self.LIFE_MATRIX_SEED)
+
+        # The expanded pass folds those same draws into its uniform bag, and
+        # the life modifier inherits the emitter's seed rather than re-drawing.
+        self.assertEqual(
+            self.uniforms(points_emit, "noise", "noise")["seed"],
+            self.NOISE_SEED,
+        )
+        self.assertEqual(
+            self.uniforms(points_emit, "pointsEmit", "init")["seed"],
+            emitter_seed,
+        )
+        matrix = self.uniforms(points_emit, "life", "matrix")
+        self.assertEqual(matrix["seed"], emitter_seed)
+        self.assertEqual(matrix["matrixSeed"], self.LIFE_MATRIX_SEED)
+        return emitter_seed
+
+    def test_labelled_emitter_keeps_the_inherited_seed_stream(self):
+        measured = self.assert_seed_stream(
+            '_id: "emit"', self.LABELLED_EMITTER_SEED)
+        self.assertEqual(measured, self.LABELLED_EMITTER_SEED)
+
+    def test_unlabelled_control_keeps_the_inherited_seed_stream(self):
+        measured = self.assert_seed_stream("", self.UNLABELLED_EMITTER_SEED)
+        self.assertEqual(measured, self.UNLABELLED_EMITTER_SEED)
+
+    def test_the_label_moves_only_the_emitter_draw(self):
+        labelled = self.steps('_id: "emit"')
+        control = self.steps("")
+        self.assertEqual(labelled["synth.noise"]["args"]["seed"],
+                         control["synth.noise"]["args"]["seed"])
+        self.assertEqual(labelled["points.life"]["args"]["matrixSeed"],
+                         control["points.life"]["args"]["matrixSeed"])
+        self.assertNotEqual(labelled["render.pointsEmit"]["args"]["seed"],
+                            control["render.pointsEmit"]["args"]["seed"])
+
+    def test_the_program_seed_drives_the_whole_stream(self):
+        # The chain authors no seed and noise() carries no explicit seed, so
+        # nothing in the stream is a fixed constant: moving the program seed
+        # moves every draw in the same order.
+        moved = compile_program(chain("").replace("seed 7", "seed 8"))
+        self.assertEqual(moved["seed"], 8)
+        steps = moved["plans"][0]["chain"]
+        self.assertEqual(
+            steps[1]["inheritedSeeds"], {"seed": True})
+        self.assertNotEqual(steps[0]["args"]["seed"], self.NOISE_SEED)
+        self.assertNotEqual(steps[1]["args"]["seed"], self.UNLABELLED_EMITTER_SEED)
+        self.assertNotEqual(
+            steps[2]["args"]["matrixSeed"], self.LIFE_MATRIX_SEED)
 
 
 if __name__ == "__main__":
