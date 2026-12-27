@@ -2,9 +2,9 @@
 """Declared noise draws survive a copy of a blend partial.
 
 Production Python regression: ``let b = a`` (a plain copy, not a call) must not
-re-draw or shift the seeds already declared inside ``a``.  The JS reference
-substitutes the saved graph as-is, so the outer ``noise()`` calls keep the draws
-they were given at the copy site instead of inheriting seeds from the partial.
+re-draw or shift the seeds already declared inside ``a``.  The effects inside a
+let are counted once, where written, so a copy does not move the seeds of later
+elements; it only repeats the inline noise of ``a``.
 """
 
 import sys
@@ -51,11 +51,27 @@ class SeedCopyTests(unittest.TestCase):
             'noise().b().b().noise().write(o0)\n'
             'render(o0)')
         seeds = noise_seeds(source)
-        # The copied partial's own draw stays at its declaration site (22); the
-        # outer noise draws keep one declared 61 and reuse it, never advancing.
+        # The first outer noise is 22.  Each use of the copy repeats the inline
+        # noise of ``a``, 61; the last outer noise is 61 too.
         self.assertEqual(seeds, [22, 61, 61, 61])
-        self.assertEqual(list(dict.fromkeys(seeds)), [22, 61])
         self.assertEqual(blend_count(source), 2)
+
+    def test_copy_let_keeps_original_draw(self):
+        copied = noise_seeds(
+            SEARCH +
+            'let a = noise()\n'
+            'let d = a\n'
+            'let d = noise()\n'
+            'd().write(o0)\n'
+            'render(o0)')
+        omitted = noise_seeds(
+            SEARCH +
+            'let a = noise()\n'
+            'let d = noise()\n'
+            'd().write(o0)\n'
+            'render(o0)')
+        self.assertEqual(copied, [47])
+        self.assertEqual(omitted, [71])
 
     def test_copy_of_call_at_saving_let_keeps_outer_draws(self):
         source = (
