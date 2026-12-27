@@ -287,11 +287,13 @@ def parse(tokens, options=None):
                 )
 
         resolved = {}
-        for i, param_name in enumerate(param_order):
+        pos_cursor = 0
+        for param_name in param_order:
             if kwargs.get(param_name) is not None:
                 resolved[param_name] = kwargs[param_name]
-            elif i < len(args):
-                resolved[param_name] = args[i]
+            elif pos_cursor < len(args):
+                resolved[param_name] = args[pos_cursor]
+                pos_cursor += 1
             elif defaults.get(param_name) is not None:
                 resolved[param_name] = defaults[param_name]
 
@@ -1318,31 +1320,14 @@ def parse(tokens, options=None):
         args = []
         kwargs = {}
         keyword = False
-        positional = False
-        allow_mixed = name_token["lexeme"] in ("midi", "audio", "use")
         skip_comments()
         if peek()["type"] != "RPAREN":
             while True:
                 nxt = tok_at(state["current"] + 1)
                 if peek()["type"] == "IDENT" and nxt is not None and nxt.get("type") == "COLON":
-                    if positional and not allow_mixed:
-                        t = peek()
-                        raise parser_error(
-                            "P007",
-                            f"Cannot mix positional and keyword arguments {loc_suffix(t)}",
-                            t,
-                        )
                     keyword = True
                     parse_kwarg(kwargs)
                 else:
-                    if keyword and not allow_mixed:
-                        t = peek()
-                        raise parser_error(
-                            "P007",
-                            f"Cannot mix positional and keyword arguments {loc_suffix(t)}",
-                            t,
-                        )
-                    positional = True
                     args.append(parse_arg())
                 skip_comments()
                 if peek()["type"] != "COMMA":
@@ -1355,6 +1340,10 @@ def parse(tokens, options=None):
         call = {"type": "Call", "name": name_token["lexeme"], "args": args, "loc": tok_loc(name_token)}
         if keyword:
             call["kwargs"] = kwargs
+            if args:
+                # Mixed positional + keyword call: positionals fill the next
+                # slot that no keyword has claimed instead of index i.
+                call["_mixedArgs"] = True
         name = name_token["lexeme"]
         if name == "from":
             return transform_from_invocation(call, name_token)

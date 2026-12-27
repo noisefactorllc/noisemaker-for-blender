@@ -610,9 +610,17 @@ class CompilerTests(unittest.TestCase):
                 self.assertEqual(ctx.exception.diagnostic["code"], code)
 
     def test_use_mixed_form_does_not_enable_other_mixed_calls(self):
-        parse(lex('search synth\nuse(layer, _id: "a").write(o0)'))
+        # Mixed positional + keyword arguments bind for every call, not only
+        # use(): the keyword fills its own parameter and each remaining
+        # positional fills the next still-unbound slot in spec order.
+        use = parse(lex('search synth\nuse(layer, _id: "a").write(o0)'))
+        self.assertEqual(use["plans"][0]["chain"][0]["type"], "Use")
+        read = parse(lex('search synth\nread(o1, _id: "a").write(o0)'))
+        self.assertEqual(read["plans"][0]["chain"][0]["type"], "Read")
+        self.assertEqual(read["plans"][0]["chain"][0]["_id"]["value"], "a")
+        # use() still takes exactly one part; a second positional stays invalid.
         with self.assertRaises(SyntaxError) as ctx:
-            parse(lex('search synth\nread(o1, _id: "a").write(o0)'))
+            parse(lex("search synth\nnoise().use(o0, o1)"))
         self.assertEqual(ctx.exception.diagnostic["code"], "P007")
 
     def test_chained_variable_alias_syntax(self):
@@ -1487,9 +1495,9 @@ class CompilerTests(unittest.TestCase):
             ("from namespace not an identifier", "search synth\nlet x = from(1, probe())", "'from' namespace argument must be an identifier at line 2 col 9", 2, 9),
             ("from second argument not a call", "search synth\nlet x = from(synth, 1)", "'from' second argument must be a call expression at line 2 col 9", 2, 9),
             ("inline namespace", "search synth\nnd.noise()", "Inline namespace syntax 'nd.noise()' is not allowed. Use 'search nd' at the start of the program instead, at line 2 col 1", 2, 1),
-            ("positional then keyword", "search synth\ndiagProbe(1, x: 2)", "Cannot mix positional and keyword arguments at line 2 col 14", 2, 14),
-            ("keyword then positional", "search synth\ndiagProbe(x: 1, 2)", "Cannot mix positional and keyword arguments at line 2 col 17", 2, 17),
-            ("CRLF tab and UTF-16", "// 😀\r\nsearch synth\r\n\tdiagProbe(1, x: 2)", "Cannot mix positional and keyword arguments at line 3 col 15", 3, 15),
+            ("positional then keyword", "search synth\nnoise().use(o0, o1)", "use() takes one part, and its other arguments by name, at line 2 col 9", 2, 9),
+            ("keyword then positional", "search synth\nlet x = from(synth, probe(), 2)", "'from' requires exactly two arguments (namespace, call) at line 2 col 9", 2, 9),
+            ("CRLF tab and UTF-16", "// 😀\r\nsearch synth\r\n\tnoise().use(o0, 1)", "use() takes one part, and its other arguments by name, at line 3 col 10", 3, 10),
             ("UTF-16 inline namespace column", 'search synth\nlet x = "😀"; nd.noise()', "Inline namespace syntax 'nd.noise()' is not allowed. Use 'search nd' at the start of the program instead, at line 2 col 15", 2, 15),
         ]
         for name, source, message, expected_line, expected_col in cases:
@@ -1518,8 +1526,7 @@ class CompilerTests(unittest.TestCase):
             "search synth\nlet x = from(1, probe())",
             "search synth\nlet x = from(synth, 1)",
             "search synth\nnd.noise()",
-            "search synth\ndiagProbe(1, x: 2)",
-            "search synth\ndiagProbe(x: 1, 2)",
+            "search synth\nnoise().use(o0, o1)",
         ]
         for source in cases:
             for coords in [{}, {"line": 1}, {"line": 0, "col": 1}, {"line": 1, "col": float("nan")}]:

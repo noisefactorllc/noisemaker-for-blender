@@ -92,11 +92,18 @@ class MidiDeviceSelectionTests(unittest.TestCase):
                 with self.assertRaisesRegex(SyntaxError, message):
                     compile_scale_x(expression)
 
-    def test_non_midi_calls_still_reject_mixed_arguments(self):
+    def test_non_midi_calls_accept_mixed_arguments(self):
+        # Mixed positional + keyword arguments now bind for every call: the
+        # keyword fills scaleX and the positional fills the next free slot.
         source = "search synth\nnoise(scaleX: 1, 2).write(o0)\nrender(o0)"
+        result = compile(source)
 
-        with self.assertRaisesRegex(SyntaxError, "Cannot mix positional and keyword arguments"):
-            compile(source)
+        self.assertEqual(result.get("diagnostics"), [])
+        args = result["plans"][0]["chain"][0]["args"]
+        # scaleX is taken by keyword, so the positional fills the first free
+        # slot (type) instead of overwriting scaleX.
+        self.assertEqual(1, args["scaleX"])
+        self.assertEqual(2, args["type"])
 
 
 if __name__ == "__main__":

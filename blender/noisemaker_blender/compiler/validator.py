@@ -640,6 +640,8 @@ def validate(ast):
                         merged_kw[k] = v
                 merged = {"type": "Call", "name": val.get("name"), "args": merged_args}
                 _copy_let_marks(val, merged)
+                if val.get("_mixedArgs") or call.get("_mixedArgs"):
+                    merged["_mixedArgs"] = True
                 merged["letCallName"] = name
                 merged["heldByLet"] = True
                 location = call.get("loc")
@@ -751,6 +753,8 @@ def validate(ast):
                 if c.get("namespace"):
                     mapped_call["namespace"] = c["namespace"]
                 _copy_let_marks(c, mapped_call)
+                if c.get("_mixedArgs"):
+                    mapped_call["_mixedArgs"] = True
                 if len(resolving) > 0 or c.get("heldByLet"):
                     mapped_call["heldByLet"] = True
                 if c.get("kwargs"):
@@ -768,6 +772,8 @@ def validate(ast):
             if node.get("namespace"):
                 mapped_call["namespace"] = node["namespace"]
             _copy_let_marks(node, mapped_call)
+            if node.get("_mixedArgs"):
+                mapped_call["_mixedArgs"] = True
             if len(resolving) > 0 or node.get("heldByLet"):
                 mapped_call["heldByLet"] = True
             if node.get("kwargs"):
@@ -1764,11 +1770,29 @@ def validate(ast):
                     seen.add("_seed")
 
                 if inherits:
-                    for param_index, parameter in enumerate(spec_args):
+                    # A seed is authored when its name is passed by keyword, or
+                    # when it is one of the slots the positionals fill. A mixed
+                    # call skips the keyword names; a plain call keeps index i.
+                    if call.get("_mixedArgs"):
+                        authored_slots = set(kwargs or {})
+                        free_params = [
+                            p for p in spec_args if p["name"] not in authored_slots
+                        ]
+                        authored_slots.update(
+                            p["name"] for p in free_params[: len(call.get("args") or [])]
+                        )
+                    else:
+                        authored_slots = set(kwargs or {})
+                        authored_slots.update(
+                            parameter["name"]
+                            for index, parameter in enumerate(spec_args)
+                            if index < len(call.get("args") or [])
+                        )
+                    for parameter in spec_args:
                         name = parameter["name"]
                         if not _ops_mod.is_seed_param(name, parameter):
                             continue
-                        if name in kwargs or param_index < len(call.get("args") or []):
+                        if name in authored_slots:
                             meta.setdefault("authoredSeeds", []).append(name)
                             continue
                         low, high = parameter.get("min"), parameter.get("max")
@@ -1820,9 +1844,16 @@ def validate(ast):
                             push_diag("S001", kw[key], "Unknown argument '%s' for %s()" % (key, call.get("name")))
 
                 positionals = call.get("args") or []
-                if len(positionals) > len(spec_args):
+                if call.get("_mixedArgs"):
+                    # A keyword claims its own parameter, so only the free slots
+                    # take positionals; the first leftover sits right after them.
+                    bound = len({k for k in (kw or {}) if k in {p["name"] for p in spec_args}})
+                    excess_at = len(spec_args) - bound
+                else:
+                    excess_at = len(spec_args)
+                if len(positionals) > excess_at:
                     name = call["name"]
-                    push_diag("S009", positionals[len(spec_args)] or call,
+                    push_diag("S009", positionals[excess_at] or call,
                               f"Too many positional arguments for {name}(): '{name}' takes {len(spec_args)}")
 
                 # No validator hooks are registered in the reference compile()
@@ -2029,13 +2060,22 @@ def _resolve_args(
 ):
     i = 0
     n = len(spec_args)
+    # Positional arguments fill the next slot that no keyword has claimed, but
+    # only for a mixed call: a plain call keeps the reference index rule.
+    positional_args = call.get("args") or []
+    mixed = bool(call.get("_mixedArgs"))
+    pos_cursor = 0
     while i < n:
         def_ = spec_args[i]
         if kw and kw.get(def_["name"], _UNDEF) is not _UNDEF:
             raw_node = kw[def_["name"]]
         else:
-            call_args = call.get("args") or []
-            raw_node = call_args[i] if i < len(call_args) else _UNDEF
+            if mixed:
+                raw_node = positional_args[pos_cursor] if pos_cursor < len(positional_args) else _UNDEF
+                if raw_node is not _UNDEF:
+                    pos_cursor += 1
+            else:
+                raw_node = positional_args[i] if i < len(positional_args) else _UNDEF
         if (
             authored_inputs is not None
             and raw_node is not _UNDEF
@@ -2757,6 +2797,7 @@ def _compile_automation_descriptor(node, resolve_enum, push_diag, depth=0):
                 node.get("oscType"), "oscKind", 0, set(range(7)), "osc", "type",
                 resolve_enum, push_diag,
             ),
+            # osc() bounds are clamped to [0,1] exactly like the engine does.
             "min": _resolve_automation_number(
                 node.get("min"), "osc", "min", 0, resolve_enum, push_diag,
                 allow_boolean=True, allow_automation=True, clamp01=True, depth=depth,
