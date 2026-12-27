@@ -48,7 +48,13 @@ from noisemaker_blender.ops import bake
 
 PROGRAM = ('search synth\nmigration 12\n'
            'noise(octaves: 2.5, _id: "hero").write(o0)\nrender(o0)\n')
+# The Deck 2.5 seeded particle program: same file intake, different DSL text.
+POINTS_PROGRAM = ('search synth, points, render\nseed 7\n'
+                  'noise().pointsEmit(_id: "emit").life().pointsRender().write(o0)\nrender(o0)\n')
+POINTS_CONTROL = ('search synth, points, render\nseed 7\n'
+                  'noise().pointsEmit().life().pointsRender().write(o0)\nrender(o0)\n')
 UNSUPPORTED = 'search synth\nshaders 99\nnoise(octaves: 2.5).write(o0)\nrender(o0)\n'
+POINTS_LABEL = "emit"
 
 
 def intake(text):
@@ -65,6 +71,41 @@ def intake(text):
         return source
 
 
+def points_deposits(graph):
+    """The pointsRender deposit passes; velocity-free draws land here."""
+    return [p for p in graph["passes"]
+            if p.get("func") == "pointsRender" and p.get("progName") == "deposit"]
+
+
+def points_emitter_step(plan):
+    """The chain's emitter step: keyed ``pointsEmit_1``, or renamed to the label."""
+    for step in plan["plans"][0]["chain"]:
+        key = step.get("keyName") or ""
+        if "pointsEmit" in key or key == POINTS_LABEL:
+            return step
+    raise AssertionError("no emitter step: %r" % (plan["plans"][0]["chain"],))
+
+
+def points_facts(source):
+    """One DSL text -> authored seed, draw bindings, and the plan's emitter step."""
+    graph, seed = compile_graph(intake(source), with_seed=True)
+    plan = compile(intake(source))
+    emit = points_emitter_step(plan)
+    draws = points_deposits(graph)
+    assert draws, "no pointsRender deposit pass"
+    return {
+        "seed": seed,
+        "seed_is_int": isinstance(seed, int) and not isinstance(seed, bool),
+        "surface": graph["renderSurface"],
+        "draw_count": len(draws),
+        "draw_xyz": sorted({p["inputs"]["xyzTex"] for p in draws}),
+        "draw_rgba": sorted({p["inputs"]["rgbaTex"] for p in draws}),
+        "draw_inputs": sorted({k for p in draws for k in p["inputs"]}),
+        "emit_key": emit["keyName"],
+        "emit_id": (emit.get("args") or {}).get("_id"),
+    }
+
+
 out = {"target": json.loads((repo / "export-kit/kit.config.json").read_text())["inject"]["target"]}
 
 graph, seed = compile_graph(intake(PROGRAM), with_seed=True)
@@ -76,6 +117,9 @@ out["render_surface"] = graph["renderSurface"]
 step = compile(PROGRAM)["plans"][0]["chain"][0]
 out["key_name"] = step["keyName"]
 out["arg_id"] = step["args"]["_id"]
+
+out["points_labelled"] = points_facts(POINTS_PROGRAM)
+out["points_control"] = points_facts(POINTS_CONTROL)
 
 try:
     compile_graph(intake(UNSUPPORTED), with_seed=True)
@@ -127,6 +171,37 @@ class KitProgramTests(unittest.TestCase):
         # The graph drops _id; the compiled plan keeps the hero id.
         self.assertEqual(self.found["key_name"], "hero")
         self.assertEqual(self.found["arg_id"], "hero")
+
+    def test_points_program_compiles_through_the_bake_intake(self):
+        labelled = self.found["points_labelled"]
+        self.assertTrue(labelled["seed_is_int"])
+        # The authored `seed 7`, not a drawn one, reaches the graph and the plan.
+        self.assertEqual(labelled["seed"], 7)
+        self.assertEqual(labelled["surface"], "o0")
+        # The _id survives intake to the compiled plan's emitter step.
+        self.assertEqual(labelled["emit_key"], "emit")
+        self.assertEqual(labelled["emit_id"], "emit")
+
+    def test_points_render_consumes_the_labelled_xyz_and_rgba(self):
+        labelled = self.found["points_labelled"]
+        emit = "id_emit@render.pointsEmit"
+        self.assertEqual(labelled["draw_count"], 3)
+        self.assertEqual(labelled["draw_xyz"], ["global_xyz_" + emit])
+        self.assertEqual(labelled["draw_rgba"], ["global_rgba_" + emit])
+        # Position and colour only; the draw never binds velocity.
+        self.assertEqual(labelled["draw_inputs"], ["rgbaTex", "xyzTex"])
+        for run in (self.found["points_labelled"], self.found["points_control"]):
+            self.assertEqual(run["seed"], 7)
+
+    def test_plain_emitter_control_uses_node_scoped_particles(self):
+        control = self.found["points_control"]
+        self.assertEqual(control["seed"], 7)
+        self.assertEqual(control["surface"], "o0")
+        self.assertEqual(control["draw_count"], 3)
+        self.assertEqual(control["draw_xyz"], ["global_xyz_node_1"])
+        self.assertEqual(control["draw_rgba"], ["global_rgba_node_1"])
+        self.assertEqual(control["draw_inputs"], ["rgbaTex", "xyzTex"])
+        self.assertIsNone(control["emit_id"])
 
     def test_unsupported_shaders_version_fails_before_execution(self):
         self.assertEqual(self.found["unsupported_code"], "P014")
