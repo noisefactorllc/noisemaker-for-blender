@@ -257,10 +257,14 @@ def validate(ast):
             return _js_string(value)
         return "[%s]" % (node.get("type") or "unknown")
 
-    def push_diag(code, node, message=_UNDEF):
+    def push_diag(code, node, message=_UNDEF, *, source=None):
         # Identifier nodes that already have their S003 for a read before the
         # let get no other diagnostic (upstream's readsBeforeLet WeakSet).
-        if isinstance(node, dict) and id(node) in reads_before_let:
+        # A positioned copy reports through ``source``, the node it came from.
+        if isinstance(node, dict) and (
+            id(node) in reads_before_let
+            or (source is not None and id(source) in reads_before_let)
+        ):
             return
         if message is _UNDEF:
             message = DIAGNOSTICS[code]["message"]
@@ -2107,21 +2111,26 @@ def _js_string(value):
 # ``for (let i = 0; i < specArgs.length; i++)`` block.
 
 
-def _choice_names_for(def_):
-    """Names this parameter defines itself as inline choices.
+def _choice_values_for(def_):
+    """Registered choice names for a parameter, in spec order.
 
     Read straight from the effect's own spec (registry JSON), so no choice
     list is hardcoded here.
     """
     choices = def_.get("choices") if isinstance(def_, dict) else None
     if not isinstance(choices, dict):
-        return frozenset()
+        return []
     # Category headers (``'Shapes:'``) are labels, not choices; ``choices()``
     # skips them the same way.
-    return frozenset(
+    return [
         name for name in choices
         if isinstance(name, str) and name and not name.endswith(":") and name.isidentifier()
-    )
+    ]
+
+
+def _choice_names_for(def_):
+    """The registered choice names as a set, for same-name lookups."""
+    return frozenset(_choice_values_for(def_))
 
 
 def bind_arguments(node, def_, substitute):
@@ -2623,6 +2632,26 @@ def _resolve_string(def_, node, args, arg_key, op_name, original, push_diag):
     args[arg_key] = value
 
 
+def _positioned(node):
+    """A copy of an identifier node carrying the public ``loc`` its private
+    position holds.
+
+    The parser keeps identifier coordinates out of the AST, so a diagnostic
+    about the name itself has to materialize them, as the read-before-let
+    S003 does. The copy keeps the caller's node -- and the raw kwargs the plan
+    records verbatim -- free of position data; callers pass the original as
+    ``source`` to ``push_diag`` so its read-before-let identity check holds.
+    """
+    if not isinstance(node, dict) or node.get("loc"):
+        return node
+    position = getattr(node, "position", None)
+    if not position:
+        return node
+    positioned = dict(node)
+    positioned["loc"] = {"line": position["line"], "column": position["column"]}
+    return positioned
+
+
 def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_enum, *,
                      call_seed, legacy_1x=False):
     default = def_.get("default")
@@ -2698,15 +2727,37 @@ def _resolve_numeric(spec, def_, node, args, arg_key, call, push_diag, resolve_e
             value = clamp(resolved, def_.get("min"), def_.get("max"))
         elif isinstance(resolved, dict) and resolved.get("type") == "Number":
             value = clamp(resolved["value"], def_.get("min"), def_.get("max"))
+        elif isinstance(def_.get("choices"), dict) and def_["choices"]:
+            # An unbound name is still S003, but the pinned pre.27 message
+            # names the value, the parameter and its registered choices.
+            # Checked before the plain S003 so the bare diagnostic below is
+            # only used for enum-valued parameters with no choice list.
+            push_diag(
+                "S003",
+                _positioned(node),
+                "Unknown value '%s' for '%s'. Valid values: %s"
+                % (node["name"], def_["name"], ", ".join(_choice_values_for(def_))),
+                source=node,
+            )
+            value = default
         else:
             push_diag("S003", node)
             value = default
     elif node and node.get("type") == "Ident" and def_.get("choices"):
-        choice_val = def_["choices"].get(node["name"])
+        choices = def_["choices"]
+        choice_val = choices.get(node["name"])
         if _is_number(choice_val):
             value = clamp(choice_val, def_.get("min"), def_.get("max"))
         else:
-            push_diag("S003", node)
+            # An unknown choice name keeps S003 and names the value, the
+            # parameter and the registered choices (engine pre.27 message).
+            push_diag(
+                "S003",
+                _positioned(node),
+                "Unknown value '%s' for '%s'. Valid values: %s"
+                % (node["name"], def_["name"], ", ".join(_choice_values_for(def_))),
+                source=node,
+            )
             value = default
     else:
         if node and node.get("type") == "Ident" and node.get("name") not in _STATE_VALUES:
