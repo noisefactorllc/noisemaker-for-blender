@@ -1101,7 +1101,14 @@ def validate(ast):
         let_keys.pop(id(v), None)
         record_let_calls(v.get("expr"))
         drawn = is_random_let(v.get("expr"))
-        expr = substitute(clone(v.get("expr")), [v["name"]])
+        # A redeclaration shadows a binding that already exists, so a read of
+        # the name inside its own right-hand side resolves to that prior
+        # binding (GAP-437).  Only a name with no binding in scope yet is a
+        # first-declaration self-reference, and only that one starts out
+        # marked as already resolving in its own expression.
+        expr = substitute(
+            clone(v.get("expr")), [] if v["name"] in symbols else [v["name"]]
+        )
         if (
             isinstance(expr, dict)
             and expr.get("type") in ("Call", "Chain")
