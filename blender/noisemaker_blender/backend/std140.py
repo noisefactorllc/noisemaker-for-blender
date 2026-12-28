@@ -82,7 +82,9 @@ _TYPE_KW = frozenset((
     "mat2", "mat3", "mat4", "mat2x2", "mat3x3", "mat4x4",
     "sampler2D", "sampler3D", "samplerCube", "isampler2D", "usampler2D"))
 
-_TOKEN = __import__("re").compile(r"//[^\n]*|/\*.*?\*/|[A-Za-z_]\w*|\s+|.", __import__("re").DOTALL)
+# A line comment ends at LF *or* a lone CR: a CR-only saved shader must not let `// ...`
+# swallow the rest of the file (the token would otherwise eat every following statement).
+_TOKEN = __import__("re").compile(r"//[^\n\r]*|/\*.*?\*/|[A-Za-z_]\w*|\s+|.", __import__("re").DOTALL)
 
 # GLSL builtin functions the corpus shadows with local variables, e.g. the inlined rgb->hsl
 # helper's `float max = max(r, max(g, b)); float min = min(r, min(g, b));`. Blender's MSL
@@ -208,9 +210,13 @@ def const_array_params(src):
 # member of one MSL class, where a prototype + definition is "class member cannot be redeclared"
 # (ANGLE accepts it; members are visible regardless of order, so the prototype is pure redundancy).
 # Anchored at line start with a real return type, so call statements (`return foo(x);`) never match.
+# `^` under re.M is LF-only, so a CR-only shader only matched a prototype on its first line.
+# Line start is spelled out as "start of source, or just after LF *or* CR": the same anchor set
+# the LF path gets, so the rewrite is line-ending agnostic.
+_LINE_START = r"(?:^|(?<=[\r\n]))"
 _PROTO_LINE = __import__("re").compile(
-    r"^[ \t]*(?:i?vec[234]|u?vec[234]|bvec[234]|float|int|uint|bool|void|mat[234])"
-    r"\s+(\w+)\s*\([^()]*\)\s*;[ \t]*\n", __import__("re").M)
+    _LINE_START + r"[ \t]*(?:i?vec[234]|u?vec[234]|bvec[234]|float|int|uint|bool|void|mat[234])"
+    r"\s+(\w+)\s*\([^()]*\)\s*;[ \t]*(?:\r\n|\r|\n)")
 
 
 def remove_redundant_prototypes(src, keep_prototypes=False):
@@ -243,11 +249,12 @@ def strip_descriptor_declared(src, descriptor):
     whose names the descriptor already declares (samplers / fragmentOut)."""
     re_ = __import__("re")
     for _slot, _stype, name in descriptor.get("samplers", []):
-        src = re_.sub(r"^[ \t]*uniform[ \t]+sampler2D[ \t]+" + re_.escape(name)
-                      + r"[ \t]*;[^\n]*\n?", "", src, flags=re_.M)
+        src = re_.sub(_LINE_START + r"[ \t]*uniform[ \t]+sampler2D[ \t]+" + re_.escape(name)
+                      + r"[ \t]*;[^\n\r]*[ \t]*(?:\r\n|\r|\n)?", "", src)
     for _slot, _otype, name in descriptor.get("fragmentOut", []):
-        src = re_.sub(r"^[ \t]*layout[ \t]*\([ \t]*location[ \t]*=[ \t]*\d+[ \t]*\)[ \t]*out[ \t]+"
-                      r"vec4[ \t]+" + re_.escape(name) + r"[ \t]*;[^\n]*\n?", "", src, flags=re_.M)
+        src = re_.sub(_LINE_START + r"[ \t]*layout[ \t]*\([ \t]*location[ \t]*=[ \t]*\d+[ \t]*\)[ \t]*out[ \t]+"
+                      r"vec4[ \t]+" + re_.escape(name)
+                      + r"[ \t]*;[^\n\r]*[ \t]*(?:\r\n|\r|\n)?", "", src)
     return src
 
 
@@ -309,6 +316,18 @@ _REFLECT_HELPERS = (
     "  float k = 1.0 - eta * eta * (1.0 - d * d);\n"
     "  if (k < 0.0) return 0.0;\n"
     "  return eta * I - (eta * d + sqrt(k)) * N; }\n")
+
+
+def _after_first_line(src):
+    """Index just past the first line break of any kind (``\\r\\n``, lone ``\\r`` or ``\\n``),
+    or -1 when the source is a single line. A CR-only shader has no ``\\n`` at all, so a plain
+    ``find("\\n")`` would report "no line break" and the helpers would land *above* a leading
+    ``#version``/``#extension``/``#define`` — invalid GLSL. Helpers are inserted here."""
+    cuts = [i for i in (src.find("\r\n"), src.find("\r"), src.find("\n")) if i >= 0]
+    if not cuts:
+        return -1
+    i = min(cuts)
+    return i + 2 if src.startswith("\r\n", i) else i + 1
 
 
 def fix_scalar_reflect_refract(src):
@@ -398,8 +417,8 @@ def fix_scalar_reflect_refract(src):
     if not changed:
         return src
     out = "".join(toks)
-    nl = out.find("\n")                                        # keep any leading directive first
-    return out[:nl + 1] + _REFLECT_HELPERS + out[nl + 1:] if nl >= 0 else _REFLECT_HELPERS + out
+    nl = _after_first_line(out)                                # keep any leading directive first
+    return out[:nl] + _REFLECT_HELPERS + out[nl:] if nl >= 0 else _REFLECT_HELPERS + out
 
 
 # packHalf2x16/unpackHalf2x16 polyfill. Blender's GLSL->MSL codegen has no builtin under either
@@ -448,8 +467,8 @@ def inject_pack_half2x16(src):
     packed-record sort key). No-op otherwise. See _PACK_HALF_HELPERS."""
     if not _PACK_HALF_RE.search(src):
         return src
-    nl = src.find("\n")                                        # keep any leading directive first
-    return src[:nl + 1] + _PACK_HALF_HELPERS + src[nl + 1:] if nl >= 0 else _PACK_HALF_HELPERS + src
+    nl = _after_first_line(src)                                # keep any leading directive first
+    return src[:nl] + _PACK_HALF_HELPERS + src[nl:] if nl >= 0 else _PACK_HALF_HELPERS + src
 
 
 def rename_cpp_alt_tokens(src):
