@@ -551,9 +551,13 @@ def expand(compilation_result, options=None):
 
                 if _defined(tex3d) and tex3d and tex3d.get("name") != "none" and current_input3d:
                     target_vol = "global_%s" % tex3d.get("name")
-                    exported_textures[target_vol] = current_input3d
+                    # The export is a copy: freeze the producer's spec now, so a
+                    # later re-write of the source surface cannot resize it.
                     if texture_specs.get(current_input3d) is not None:
+                        exported_textures.pop(target_vol, None)
                         texture_specs[target_vol] = dict(texture_specs[current_input3d])
+                    else:
+                        exported_textures[target_vol] = current_input3d
                     if pipeline_uniforms.get("volumeSize", _UNDEFINED) is not _UNDEFINED:
                         written_volumes[target_vol] = {"param": current_volume_size_param,
                                                        "value": pipeline_uniforms["volumeSize"]}
@@ -573,9 +577,12 @@ def expand(compilation_result, options=None):
 
                 if _defined(geo) and geo and geo.get("name") != "none" and current_input_geo:
                     target_geo = "global_%s" % geo.get("name")
-                    exported_textures[target_geo] = current_input_geo
+                    # Same copy semantics as the volume lane above.
                     if texture_specs.get(current_input_geo) is not None:
+                        exported_textures.pop(target_geo, None)
                         texture_specs[target_geo] = dict(texture_specs[current_input_geo])
+                    else:
+                        exported_textures[target_geo] = current_input_geo
                     if current_input_geo != target_geo:
                         geo_blit_pass = {
                             "id": "%s_write3d_geo_blit" % node_id,
