@@ -19,7 +19,9 @@ The token contract (what later compiler stages can rely on):
     (lexeme length 4/7/9 including '#'); otherwise '#' is an unexpected character (error).
   - Arrow function ``() => expr`` becomes a FUNC token whose lexeme is the trimmed expr text
     (the ``()`` / ``=>`` and surrounding spaces are stripped); the scan stops at a top-level
-    ',' ';' newline or '}', or at the matching ')'.
+    ',' ';' newline or '}', or at the ')' closing the enclosing argument list. Balanced
+    '(' / '[' pairs nest, and commas/parens inside quoted strings or comments are ignored.
+    An empty body, an unclosed opener or a mismatched closer raises L001.
   - Numbers: leading-dot (``.5``) and ``int[.frac]`` forms; a trailing '.' not followed by a
     digit is a separate DOT token.
   - Strings: triple-quoted ``\"\"\"...\"\"\"`` (multi-line; checked before single quotes), and
@@ -95,6 +97,87 @@ def _is_ident_char(c):
 class Token(dict):
     """Token dictionary subclass carrying private position metadata."""
     position: dict | None = None
+
+
+_CLOSERS = {"(": ")", "[": "]"}
+
+
+def _scan_arrow_body(src, start, fail, coords):
+    """Return the end offset of an arrow-function body beginning at ``start``.
+
+    Mirrors the reference ``scanArrowSource``: the scan stops at a top-level
+    ',' ';' newline '}' or at the ')' that closes the enclosing argument list.
+    Quoted strings and block/line comments are skipped so commas and parens
+    inside them cannot end the body, and '(' / '[' are matched by depth, so a
+    body may carry balanced nested delimiters. An empty body, an unclosed
+    opener or a mismatched closer raises L001.
+    """
+    n = len(src)
+    j = start
+    open_stack = []  # (char, offset) of unmatched openers
+    while j < n:
+        c = src[j]
+        if c == '"' or c == "'":
+            k = j + 1
+            while k < n and src[k] != c and src[k] != "\n":
+                k += 2 if src[k] == "\\" and k + 1 < n else 1
+            if k >= n or src[k] == "\n":
+                fail(
+                    "L002",
+                    "Unterminated string literal at line %d col %d" % coords(j),
+                    j,
+                    k,
+                )
+            j = k + 1
+            continue
+        if c == "/" and j + 1 < n and src[j + 1] == "*":
+            k = src.find("*/", j + 2)
+            if k < 0:
+                fail(
+                    "L003",
+                    "Unterminated comment at line %d col %d" % coords(j),
+                    j,
+                    n,
+                )
+            j = k + 2
+            continue
+        if c == "/" and j + 1 < n and src[j + 1] == "/":
+            while j < n and src[j] != "\n":
+                j += 1
+            continue
+        if c in _CLOSERS:
+            open_stack.append((c, j))
+        elif c == "]" or c == ")":
+            if not open_stack:
+                if c == ")":
+                    break  # closes the enclosing argument list
+                fail(
+                    "L001",
+                    "Unexpected character ']' at line %d col %d" % coords(j),
+                    j,
+                    j + 1,
+                )
+            opener, offset = open_stack.pop()
+            if _CLOSERS[opener] != c:
+                fail(
+                    "L001",
+                    "Mismatched '%s' for '%s' opened at line %d col %d"
+                    % (c, opener, coords(offset)[0], coords(offset)[1]),
+                    j,
+                    j + 1,
+                )
+        elif not open_stack and (c == "," or c == ";" or c == "\n" or c == "}"):
+            return j
+        j += 1
+    if open_stack:
+        opener, offset = open_stack[-1]
+        fail(
+            "L001",
+            "Unclosed '%s' in arrow function body at line %d col %d" % ((opener,) + coords(offset)),
+            offset,
+            offset + 1,
+        )
+    return j
 
 
 def strip_leading_bom(src):
@@ -404,21 +487,17 @@ def lex(src):
                 j += 2
                 while j < n and (src[j] == " " or src[j] == "\t"):
                     j += 1
-                depth = 0
                 expr_start = j
-                while j < n:
-                    c = src[j]
-                    if c == "(":
-                        depth += 1
-                    elif c == ")":
-                        if depth == 0:
-                            break
-                        depth -= 1
-                    elif depth == 0:
-                        if c == "," or c == ";" or c == "\n" or c == "}":
-                            break
-                    j += 1
+                j = _scan_arrow_body(src, expr_start, fail, coords)
                 expr = src[expr_start:j].strip(_JS_TRIM_CHARS)
+                if not expr:
+                    fail(
+                        "L001",
+                        "Empty arrow function body at line %d col %d"
+                        % (start_line, start_col),
+                        i,
+                        j,
+                    )
                 add("FUNC", expr, start_line, start_col, j)
                 col += j - i
                 i = j
