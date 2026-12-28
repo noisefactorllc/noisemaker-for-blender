@@ -163,7 +163,11 @@ def lex(src):
 
     # Only scan source coordinates on failure. Successful tokens and legacy
     # error messages retain their existing position bookkeeping.
-    def fail(code, message, start, end):
+    def coords(start):
+        """Accurate 1-based (line, column) of source offset ``start``.
+
+        Columns count UTF-16 code units, mirroring JS string indexing.
+        """
         error_line = 1
         column = 1
         for ch_ in src[:start]:
@@ -172,6 +176,10 @@ def lex(src):
                 column = 1
             else:
                 column += 2 if ord(ch_) > 0xFFFF else 1
+        return error_line, column
+
+    def fail(code, message, start, end):
+        error_line, column = coords(start)
         start_u16 = len(src[:start].encode("utf-16-le")) // 2
         end_u16 = len(src[:end].encode("utf-16-le")) // 2
         err = SyntaxError_(message)
@@ -518,7 +526,8 @@ def lex(src):
             if j >= n or src[j] == "\n":
                 fail(
                     "L002",
-                    "Unterminated string literal at line %d col %d" % (line, col),
+                    "Unterminated string literal at line %d col %d"
+                    % coords(i),
                     i,
                     j,
                 )
