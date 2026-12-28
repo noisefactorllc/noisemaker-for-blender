@@ -32,6 +32,7 @@ import bpy
 # Pure-Python imports are safe at module top (the gates never import this module, but the
 # heavy gpu-dependent backend is imported lazily in execute() to keep import side-effect free).
 from ..compiler import compile_graph, CompilationError, ExpansionError
+from ..compiler.error_formatter import describe_failure
 from ..runtime import graph_loader, pipeline
 
 # .../noisemaker_blender/ops/bake.py -> .../noisemaker_blender/shaders/effects
@@ -142,7 +143,7 @@ class _BakeJob:
             self.error = "DSL compile failed: %s" % e
             return
         except Exception as e:                                       # lex/parse/validate errors
-            self.error = "DSL error: %s" % e
+            self.error = describe_failure(src, e) or ("DSL error: %s" % e)
             return
 
         # Render via the gpu backend (imported lazily — needs a live GPU context).
