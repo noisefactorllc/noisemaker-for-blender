@@ -205,7 +205,7 @@ def source_for_instance(instance, *, max_chars=2_000_000):
             filepath = bpy.path.abspath(filepath)
         except ImportError:
             pass
-        with Path(filepath).open("r", encoding="utf-8") as stream:
+        with Path(filepath).open("r", encoding="utf-8-sig") as stream:
             source = stream.read(max_chars + 1)
     else:
         raise ValueError("invalid DSL source mode")

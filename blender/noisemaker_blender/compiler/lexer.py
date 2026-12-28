@@ -91,12 +91,26 @@ class Token(dict):
     position: dict | None = None
 
 
+def strip_leading_bom(src):
+    """Return ``src`` with one leading U+FEFF byte-order mark removed.
+
+    Callers that read DSL text from a file or Text block may hand the lexer a
+    decoded string that still starts with a UTF-8 BOM; stripping it here keeps
+    the first keyword an IDENT/KEYWORD and keeps line/column/offset arithmetic
+    anchored to the real source. Any other characters are returned unchanged.
+    """
+    if isinstance(src, str) and src.startswith("\ufeff"):
+        return src[1:]
+    return src
+
+
 def lex(src):
     """Tokenize DSL source.
 
     :param src: source code string
     :returns: list of token dicts {"type","lexeme","line","col"}
     """
+    src = strip_leading_bom(src)
     tokens = []
     n = len(src)
     i = 0

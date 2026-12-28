@@ -68,7 +68,7 @@ def _read_source(op, scene_settings):
         path = bpy.path.abspath(path)
         if not os.path.exists(path):
             return None, "DSL file not found: %s" % path
-        with open(path) as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             return fh.read(), None
 
     return None, "No DSL source set (pick a Text block or a .dsl file)"

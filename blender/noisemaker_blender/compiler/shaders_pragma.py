@@ -142,7 +142,7 @@ def _resolve_from_manifest(version: str, parsed: dict, root: str) -> dict | None
     manifest_path = os.path.join(root, "manifest.json")
     if not os.path.isfile(manifest_path):
         return None
-    with open(manifest_path, "r", encoding="utf-8") as fh:
+    with open(manifest_path, "r", encoding="utf-8-sig") as fh:
         manifest = json.load(fh)
     releases = manifest.get("releases") if isinstance(manifest, dict) else None
     lines = manifest.get("lines") if isinstance(manifest, dict) else None

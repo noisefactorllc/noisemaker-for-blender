@@ -411,7 +411,7 @@ class GpuBackend:
             base = os.path.join(self.shaders_root, namespace, func, prog)
             with open(base + ".frag") as stream:
                 frag = stream.read()
-            with open(base + ".createinfo.json") as stream:
+            with open(base + ".createinfo.json", encoding="utf-8-sig") as stream:
                 desc = json.load(stream)
             vert = None
             if desc.get("vertex"):

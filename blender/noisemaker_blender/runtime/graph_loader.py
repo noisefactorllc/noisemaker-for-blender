@@ -48,7 +48,7 @@ class Graph:
 
 
 def load(path):
-    with open(path) as f:
+    with open(path, encoding="utf-8-sig") as f:
         return Graph(json.load(f))
 
 

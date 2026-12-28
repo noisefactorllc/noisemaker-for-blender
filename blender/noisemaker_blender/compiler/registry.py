@@ -74,7 +74,7 @@ def load_from_dir(effects_dir: str) -> tuple[dict[str, dict], list[dict]]:
             if not filename.endswith(".json"):
                 continue
             path = os.path.join(ns_dir, filename)
-            with open(path, "r", encoding="utf-8") as fh:
+            with open(path, "r", encoding="utf-8-sig") as fh:
                 definition = json.load(fh)
             definition.setdefault("namespace", namespace)
             definition.setdefault("func", filename[: -len(".json")])
@@ -174,7 +174,7 @@ def load(force: bool = False) -> int:
                 if not filename.endswith(".json"):
                     continue
                 path = os.path.join(ns_dir, filename)
-                with open(path, "r", encoding="utf-8") as fh:
+                with open(path, "r", encoding="utf-8-sig") as fh:
                     definition = json.load(fh)
                 # Trust the JSON's own namespace/func; fall back to the path.
                 definition.setdefault("namespace", namespace)

@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import re
 
+from .lexer import strip_leading_bom
+
 DEFAULT_CONTEXT_LINES = 2
 
 _LOCATION_RE = re.compile(r"at line (\d+) col(?:umn)? (\d+)")
@@ -71,10 +73,16 @@ def describe_failure(source, error):
 
 
 def _split_lines(source):
-    """Lines of ``source`` split on LF only, with a CRLF's trailing CR removed."""
+    """Lines of ``source`` split on LF only, with a CRLF's trailing CR removed.
+
+    A leading UTF-8 BOM is dropped from the first line so the rendered text
+    matches the columns the lexer reports (it strips the same mark).
+    """
     lines = []
     for line in (source or "").split("\n"):
         lines.append(line[:-1] if line.endswith("\r") else line)
+    if lines:
+        lines[0] = strip_leading_bom(lines[0])
     return lines
 
 
