@@ -128,13 +128,15 @@ class HexTokenTests(unittest.TestCase):
                 )
                 self.assertEqual(color_node(upper)["loc"], {"line": 2, "col": 14})
 
-    def test_rule_11_takes_the_greedy_hex_prefix_then_falls_through(self):
-        # Canonical rule 11 consumes every hex digit, then gates on length, so a
-        # trailing non-hex char leaves a shorter-but-valid lexeme: HEX + IDENT.
-        self.assertEqual(
-            [(t["type"], t["lexeme"]) for t in tokens("#123456g")],
-            [("HEX", "#123456"), ("IDENT", "g"), ("EOF", "")],
-        )
+    def test_rule_11_rejects_a_hex_run_followed_by_an_identifier_char(self):
+        # Rule 11 also requires a non-identifier boundary after the greedy hex
+        # run, so a trailing letter/underscore does not leave a shorter valid
+        # HEX lexeme plus an IDENT -- '#' falls through and raises L001.
+        for literal in ("#123g", "#123456z", "#123_", "#fff_"):
+            with self.subTest(literal=literal):
+                diag = diagnostic_of(lex, literal)
+                self.assertEqual(diag["code"], "L001")
+                self.assertEqual(diag["location"], {"line": 1, "column": 1})
 
     def test_hex_token_is_followed_by_no_stray_token(self):
         self.assertEqual(

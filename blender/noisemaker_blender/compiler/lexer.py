@@ -16,7 +16,9 @@ The token contract (what later compiler stages can rely on):
     by the required pattern falls through to IDENT, and so does a ref whose digit run is
     followed by an identifier character (``o0_foo``, ``rgba0_bg``).
   - HEX color literal ``#...`` is only a HEX token when it has exactly 3, 6, or 8 hex digits
-    (lexeme length 4/7/9 including '#'); otherwise '#' is an unexpected character (error).
+    (lexeme length 4/7/9 including '#') AND the hex run is not followed by an identifier
+    character ``[A-Za-z0-9_]``; otherwise '#' is an unexpected character (error L001), so
+    ``#123g`` and ``#123_`` fail as a whole rather than yielding HEX + IDENT.
   - Arrow function ``() => expr`` becomes a FUNC token whose lexeme is the trimmed expr text
     (the ``()`` / ``=>`` and surrounding spaces are stripped); the scan stops at a top-level
     ',' ';' newline or '}', or at the ')' closing the enclosing argument list. Balanced
@@ -471,7 +473,11 @@ def lex(src):
             while j < n and _is_hex(src[j]):
                 j += 1
             length = j - i
-            if length == 4 or length == 7 or length == 9:
+            # Rule 11 only matches when the greedy hex run is also bounded by a
+            # non-identifier character; otherwise '#' falls through to the
+            # catch-all, so '#123g' / '#123_' raise L001 instead of leaving a
+            # shorter HEX lexeme followed by an IDENT.
+            if (length == 4 or length == 7 or length == 9) and not _is_ident_char(at(j)):
                 lexeme = src[i:j]
                 add("HEX", lexeme, start_line, start_col, j)
                 col += length

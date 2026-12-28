@@ -88,7 +88,7 @@ through to rule 18 as one `IDENT`: `o0_foo`, `o0a`, `s1_copy`, `vol0_tmp`, `geo1
 8. **`vel` ref**: `v e l` + digit → `VEL_REF` (agent velocity surface); same guard. NOTE: rule 5 (`vol`) is tested before rule 8 (`vel`); `v` disambiguated by 3rd char.
 9. **`rgba` ref**: `r g b a` + digit at `i..i+4` → `RGBA_REF`; same guard.
 10. **`mesh` ref**: `m e s h` + digit at `i..i+4` → `MESH_REF`; same guard.
-11. **Hex color** `#`: consume `[0-9a-fA-F]`. Emit `HEX` ONLY if total length (including `#`) is exactly 4, 7, or 9 (i.e. 3/6/8 hex digits). Otherwise the `#` rule does *not* match and falls through (which then hits the catch-all `throw` at the bottom, since `#` matches no later rule).
+11. **Hex color** `#`: consume the greedy `[0-9a-fA-F]` run. Emit `HEX` ONLY if total length (including `#`) is exactly 4, 7, or 9 (i.e. 3/6/8 hex digits) **and** the character after that run is not an identifier character (`[A-Za-z0-9_]`). Otherwise the `#` rule does *not* match and falls through (which then hits the catch-all `throw` at the bottom, since `#` matches no later rule), so `#123g` and `#123_` are whole-literal `L001` failures rather than a shorter `HEX` plus an `IDENT`.
 12. **Arrow function** `()` `=>`: char `(` and `src[i+1]===')'`. Skip spaces/tabs, require `=` `>`. Then skip spaces/tabs and capture the body expression by scanning with paren depth tracking: increment on `(`, decrement on `)` (break if depth 0 at `)`), and at depth 0 break on `,` `;` `\n` `}`. Emit `FUNC` with lexeme = trimmed expression source (no `()=>`). `col += j-i`.
 13. **Leading-dot number** `.D`: `.` followed by digit. Consume digits → `NUMBER` with lexeme like `.5`.
 14. **Single-char punctuation** (each emits its type, `i++`, `col++`):
@@ -103,7 +103,7 @@ through to rule 18 as one `IDENT`: `o0_foo`, `o0a`, `s1_copy`, `vol0_tmp`, `geo1
 PARITY HAZARDS (lexer):
 - `isLetter` is ASCII-only (`a-z`,`A-Z`); `isDigit` is `0-9`. No Unicode letters. Identifiers cannot contain non-ASCII.
 - Surface-prefix rules (4–10) are fixed-offset character compares (e.g. `xyz5` matches on `x y z` + digit at index 3), so `xyzzy` (no digit at index 3) falls through to the identifier rule and becomes `IDENT "xyzzy"`. Each rule additionally requires that the greedy digit run not be followed by `[A-Za-z0-9_]`, so a ref prefix inside a longer word (`o0_foo`, `vol0_tmp`, `mesh0_hi`) is one `IDENT` — "prefix-letters + immediate digit + non-identifier boundary", including that `volume`/`velocity`/`geometry`/`meshes`/`rgbaX` only tokenize specially when a digit immediately follows the prefix.
-- HEX lengths are gated to {3,6,8} hex digits; 4 or 5 digit hex falls through to error.
+- HEX lengths are gated to {3,6,8} hex digits; 4 or 5 digit hex falls through to error. The greedy hex run must also end on a non-identifier boundary, so `#123g` and `#123_` are `L001` errors, not `HEX` + `IDENT`.
 
 ---
 
