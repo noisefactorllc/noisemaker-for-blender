@@ -53,6 +53,8 @@ from .shaders_pragma import is_legacy_1x_edition
 
 # /^(?:o|vol|geo|xyz|vel|rgba)[0-7]$/
 _SURFACE_REF_PATTERN = re.compile(r"^(?:o|vol|geo|xyz|vel|rgba)[0-7]$")
+# State/pipeline words that are never a concrete ``write``/``render`` surface.
+_RESERVED_SURFACE_NAMES = frozenset(["feedback", "read", "write", "output", "selfTex", "inputTex"])
 # /^global_(xyz|vel|rgba|points_trail|life_data|[a-z]+_base_color)$/
 _PARTICLE_TEX_PATTERN = re.compile(r"^global_(xyz|vel|rgba|points_trail|life_data|[a-z]+_base_color)$")
 
@@ -348,6 +350,27 @@ def _resolve_global_surface_ref(name):
     if _SURFACE_REF_PATTERN.match(name):
         return "global_%s" % name
     return name
+
+
+def _write_target(plan):
+    """Return ``(name, prefix)`` for ``plan.write``, or ``None`` if unusable.
+
+    ``plan.write`` is a bare surface string or a ``{name, kind}`` descriptor.
+    Anything else (non-strings, empty/missing names, reserved state words such
+    as ``feedback``/``read``/``write``/``output``) is not a concrete surface
+    and must not be turned into a ``global_``/``feedback_`` texture.
+    """
+    write = plan.get("write")
+    if isinstance(write, dict):
+        name = write.get("name")
+        kind = write.get("kind") or "output"
+    else:
+        name, kind = write, "output"
+    if not isinstance(name, str) or not name:
+        return None
+    if name in _RESERVED_SURFACE_NAMES:
+        return None
+    return name, ("feedback" if kind == "feedback" else "global")
 
 
 def _collect_global_texture_users(chain):
@@ -1436,12 +1459,9 @@ def expand(compilation_result, options=None):
                         elif tex_ref == "midiNoteGrid":
                             pass_obj["inputs"][uniform_name] = "midiNoteGrid"
                         elif tex_ref == "feedback" or tex_ref == "selfTex":
-                            if plan.get("write"):
-                                pw = plan["write"]
-                                out_name = pw["name"] if isinstance(pw, dict) else pw
-                                out_kind = (pw.get("kind") if isinstance(pw, dict) else None) or "output"
-                                prefix = "feedback" if out_kind == "feedback" else "global"
-                                pass_obj["inputs"][uniform_name] = "%s_%s" % (prefix, out_name)
+                            target = _write_target(plan) if plan.get("write") else None
+                            if target:
+                                pass_obj["inputs"][uniform_name] = "%s_%s" % (target[1], target[0])
                             else:
                                 pass_obj["inputs"][uniform_name] = current_input or "global_inputTex"
                         elif effect_def.get("externalTexture") and tex_ref == effect_def.get("externalTexture"):
@@ -1495,12 +1515,12 @@ def expand(compilation_result, options=None):
                             is_last_step = step is chain[len(chain) - 1]
                             is_last_pass = i == len(effect_passes) - 1
                             if is_last_step and is_last_pass and plan.get("write"):
-                                pw = plan["write"]
-                                out_name = pw["name"] if isinstance(pw, dict) else pw
-                                out_kind = (pw.get("kind") if isinstance(pw, dict) else None) or "output"
-                                prefix = "feedback" if out_kind == "feedback" else "global"
-                                virtual_tex = "%s_%s" % (prefix, out_name)
-                                last_written_surface = out_name
+                                target = _write_target(plan)
+                                if target:
+                                    virtual_tex = "%s_%s" % (target[1], target[0])
+                                    last_written_surface = target[0]
+                                else:
+                                    virtual_tex = "%s_out" % node_id
                             else:
                                 virtual_tex = "%s_out" % node_id
                             texture_map[virtual_tex] = virtual_tex
@@ -1674,9 +1694,9 @@ def expand(compilation_result, options=None):
                     current_input_rgba = virtual_id
 
         # Handle the final output of the chain (.write(o0)).
-        if plan.get("write") and current_input:
-            pw = plan["write"]
-            out_name = pw["name"] if isinstance(pw, dict) else pw
+        target = _write_target(plan) if plan.get("write") else None
+        if target and current_input:
+            out_name = target[0]
             last_written_surface = out_name
 
             already_written = (
@@ -1765,8 +1785,9 @@ def expand(compilation_result, options=None):
                 scoped["volumeSize"] = source["param"]
 
     # Determine the render surface.
-    if compilation_result.get("render"):
-        render_surface = compilation_result["render"]
+    requested_render = compilation_result.get("render")
+    if isinstance(requested_render, str) and requested_render:
+        render_surface = requested_render
     elif last_written_surface:
         render_surface = last_written_surface
     else:
