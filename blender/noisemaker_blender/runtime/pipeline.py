@@ -671,6 +671,13 @@ def default_engine(size, time, frame, delta_time=0.0, *, width=None, height=None
                    seed=0):
     width = size if width is None else width
     height = size if height is None else height
+    # Screen dimensions feed divisions (aspect, invFullResolution): a zero,
+    # negative or non-finite size would divide by zero or poison every uniform
+    # with NaN, so it degrades to the 1px floor instead.
+    if not _finite_dimension_number(width) or width < 1:
+        width = 1
+    if not _finite_dimension_number(height) or height < 1:
+        height = 1
     near, far = 0.1, 1000.0
     tangent = math.tan(math.pi / 6)
     focal = 1 / tangent
@@ -750,7 +757,13 @@ def _is_volume_size_uniform(name):
 def _clamp_volume_size(value, max_texture_size):
     """Clamp a volume atlas edge power-of-two-down to the device texture limit."""
     if (not isinstance(value, (int, float)) or isinstance(value, bool) or
-            not max_texture_size or value * value <= max_texture_size):
+            not max_texture_size or not _finite_dimension_number(max_texture_size)):
+        return value
+    if not _finite_dimension_number(value) or value < 1:
+        # A non-finite or non-positive atlas edge is not a size at all; fall
+        # back to the power-of-two floor below instead of propagating NaN/0.
+        return 16
+    if value * value <= max_texture_size:
         return value
     clamped = 16
     while (clamped * 2) ** 2 <= max_texture_size and clamped * 2 < value:
@@ -880,6 +893,18 @@ def _transform_dimension_number(value, spec):
     return value if _finite_dimension_number(value) else None
 
 
+def _floor_dimension(value, floor):
+    """Floor-and-clamp a resolved dimension, guarding zero/negative/non-finite
+    intermediates so a bad spec can never reach ``int(math.floor())`` (which
+    raises OverflowError/ValueError) or produce a degenerate 0px buffer."""
+    if not _finite_dimension_number(value):
+        return floor
+    try:
+        return max(floor, int(math.floor(value)))
+    except (OverflowError, ValueError):
+        return floor
+
+
 def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned=None,
                       minimum=1):
     """Resolve an authored dimension expression against screen size and uniforms.
@@ -892,13 +917,22 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
     if uniforms is None:
         uniforms = {}
     floor = minimum if _finite_dimension_number(minimum) else 1
+    if not _finite_dimension_number(screen_size) or screen_size < floor:
+        screen_size = floor
     if isinstance(spec, (int, float)) and not isinstance(spec, bool):
-        return max(floor, int(math.floor(spec)))
+        return _floor_dimension(spec, floor)
     if isinstance(spec, str):
         if spec in ("screen", "auto", "input", "resolution"):
-            return screen_size
+            return _floor_dimension(screen_size, floor)
         if spec.endswith("%"):
-            return max(floor, int(math.floor(screen_size * float(spec[:-1]) / 100.0)))
+            try:
+                percent = float(spec[:-1])
+            except ValueError:
+                percent = None
+            if not _finite_dimension_number(percent):
+                _record_dimension_fallback(spec, screen_size, diagnostics, warned)
+                return _floor_dimension(screen_size, floor)
+            return _floor_dimension(screen_size * percent / 100.0, floor)
         _record_dimension_fallback(spec, screen_size, diagnostics, warned)
         return screen_size
     if isinstance(spec, dict):
@@ -920,27 +954,40 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
             if (spec.get("power") is not None or spec.get("multiply") is not None) \
                     and uniforms.get(spec["param"]) is None and _finite_dimension_number(spec.get("default")):
                 val = spec["default"]
-            return max(floor, int(math.floor(val)))
+            return _floor_dimension(val, floor)
         if spec.get("screenDivide") is not None:
             div = uniforms.get(spec["screenDivide"], spec.get("default", 1)) or 1
-            if not isinstance(div, (int, float)) or isinstance(div, bool) or not math.isfinite(div):
+            # A non-numeric divisor (e.g. a legacy wrapper uniform) uses the
+            # authored numeric default, as it always has; if that default is
+            # itself non-finite/zero the divisor degrades to 1 so the division
+            # below can never raise ZeroDivisionError.
+            if not _finite_dimension_number(div):
                 div = spec.get("default", 1) or 1
-            return max(floor, int(round(screen_size / div)))
+                if not _finite_dimension_number(div) or div == 0:
+                    div = 1
+            return _floor_dimension(round(screen_size / div), floor)
         if spec.get("scale") is not None:
-            computed = math.floor(screen_size * spec["scale"])
+            # A non-finite NaN/inf scale raises ValueError/OverflowError out of
+            # math.floor; a non-numeric scale raises TypeError. All three fall
+            # back to the screen size rather than escaping.
+            try:
+                computed = math.floor(screen_size * spec["scale"])
+            except (ArithmeticError, TypeError, ValueError):
+                _record_dimension_fallback(spec, screen_size, diagnostics, warned)
+                return _floor_dimension(screen_size, floor)
             clamp = spec.get("clamp")
             if isinstance(clamp, dict):
-                if clamp.get("min") is not None:
+                if _finite_dimension_number(clamp.get("min")):
                     computed = max(clamp["min"], computed)
-                if clamp.get("max") is not None:
+                if _finite_dimension_number(clamp.get("max")):
                     computed = min(clamp["max"], computed)
-            return max(floor, computed)
+            return _floor_dimension(computed, floor)
     # An unknown object form (no param/screenDivide/scale key) keeps the
     # historical screen-size fallback but records it; an absent spec
     # (None) is a default, not an unknown form, and adds no diagnostic.
     if spec is not None:
         _record_dimension_fallback(spec, screen_size, diagnostics, warned)
-    return screen_size
+    return _floor_dimension(screen_size, floor)
 
 
 def resolve_surface_format(spec, diagnostics=None, warned=None):
