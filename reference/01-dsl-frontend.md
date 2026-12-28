@@ -70,16 +70,24 @@ The lexer is a single `while (i < src.length)` loop. Each iteration tests rules 
 first match wins, then `continue`. Ordering is load-bearing (e.g. triple-quote before single-quote,
 surface refs before identifiers).
 
+**Surface-ref boundary (rules 4-10).** Every surface-ref rule matches a fixed prefix plus an
+immediate digit, then greedily consumes the following digit run, and finally requires that the
+character after that run is **not** an identifier character (`[A-Za-z0-9_]`). A word whose digit
+run is the head of a longer identifier therefore does not match the ref rule at all and falls
+through to rule 18 as one `IDENT`: `o0_foo`, `o0a`, `s1_copy`, `vol0_tmp`, `geo1x`, `xyz0_pos`,
+`vel2_in`, `rgba0_bg`, `mesh0_hi`. Consequences: `o8_custom` is a plain `IDENT` (no L004), and
+`o8` alone still raises L004 (rule 4's range check runs only on the `OUTPUT_REF` path).
+
 1. **Whitespace**: ` `, `\t`, `\r` → skip, `col++`. `\n` → `line++`, `col=1`.
 2. **Line comment** `//…`: scan to `\n` (exclusive). Emit `COMMENT` with full lexeme including `//`. `col += len`.
 3. **Block comment** `/*…*/`: scan to `*/`. Tracks `endLine`/`endCol` across newlines. Unterminated → `throw SyntaxError("Unterminated comment at line L col C")`. Emit `COMMENT` with full lexeme including delimiters. Final `col = endCol + 2`.
-4. **Output/Source ref**: char is `o` or `s` AND `src[i+1]` is a digit. Greedily consume following digits. `o`→`OUTPUT_REF`, `s`→`SOURCE_REF`. Lexeme e.g. `o0`, `s3`. **NOTE**: for `OUTPUT_REF`, if not a member segment (`tokens[-1].type === 'DOT'`), lexeme must match `/^o[0-7]$/` or throws `SyntaxError` ("Output surface reference '<lexeme>' is out of range; expected o0-o7 at line L col C").
-5. **`vol` ref**: `v o l` + digit at `i..i+3` → `VOL_REF`, consume digits from `i+3`.
-6. **`geo` ref**: `g e o` + digit → `GEO_REF`.
-7. **`xyz` ref**: `x y z` + digit → `XYZ_REF` (agent position surface).
-8. **`vel` ref**: `v e l` + digit → `VEL_REF` (agent velocity surface). NOTE: rule 5 (`vol`) is tested before rule 8 (`vel`); `v` disambiguated by 3rd char.
-9. **`rgba` ref**: `r g b a` + digit at `i..i+4` → `RGBA_REF`.
-10. **`mesh` ref**: `m e s h` + digit at `i..i+4` → `MESH_REF`.
+4. **Output/Source ref**: char is `o` or `s` AND `src[i+1]` is a digit. Greedily consume following digits. If the next character is an identifier character (`[A-Za-z0-9_]`), this rule does **not** match (rule 18 takes the whole word). Otherwise `o`→`OUTPUT_REF`, `s`→`SOURCE_REF`. Lexeme e.g. `o0`, `s3`. **NOTE**: for `OUTPUT_REF`, if not a member segment (`tokens[-1].type === 'DOT'`), lexeme must match `/^o[0-7]$/` or throws `SyntaxError` ("Output surface reference '<lexeme>' is out of range; expected o0-o7 at line L col C").
+5. **`vol` ref**: `v o l` + digit at `i..i+3` → `VOL_REF`, consume digits from `i+3`; no match if the run ends on an identifier character.
+6. **`geo` ref**: `g e o` + digit → `GEO_REF`; same trailing-identifier-char guard.
+7. **`xyz` ref**: `x y z` + digit → `XYZ_REF` (agent position surface); same guard.
+8. **`vel` ref**: `v e l` + digit → `VEL_REF` (agent velocity surface); same guard. NOTE: rule 5 (`vol`) is tested before rule 8 (`vel`); `v` disambiguated by 3rd char.
+9. **`rgba` ref**: `r g b a` + digit at `i..i+4` → `RGBA_REF`; same guard.
+10. **`mesh` ref**: `m e s h` + digit at `i..i+4` → `MESH_REF`; same guard.
 11. **Hex color** `#`: consume `[0-9a-fA-F]`. Emit `HEX` ONLY if total length (including `#`) is exactly 4, 7, or 9 (i.e. 3/6/8 hex digits). Otherwise the `#` rule does *not* match and falls through (which then hits the catch-all `throw` at the bottom, since `#` matches no later rule).
 12. **Arrow function** `()` `=>`: char `(` and `src[i+1]===')'`. Skip spaces/tabs, require `=` `>`. Then skip spaces/tabs and capture the body expression by scanning with paren depth tracking: increment on `(`, decrement on `)` (break if depth 0 at `)`), and at depth 0 break on `,` `;` `\n` `}`. Emit `FUNC` with lexeme = trimmed expression source (no `()=>`). `col += j-i`.
 13. **Leading-dot number** `.D`: `.` followed by digit. Consume digits → `NUMBER` with lexeme like `.5`.
@@ -94,7 +102,7 @@ surface refs before identifiers).
 
 PARITY HAZARDS (lexer):
 - `isLetter` is ASCII-only (`a-z`,`A-Z`); `isDigit` is `0-9`. No Unicode letters. Identifiers cannot contain non-ASCII.
-- Surface-prefix rules (4–10) rely on bare character compares at fixed offsets, e.g. `xyz5` lexes as `XYZ_REF` but `xyzzy` (no digit at index 3) falls through to the identifier rule and becomes `IDENT "xyzzy"`. A C# port must replicate "prefix-letters + immediate digit" exactly, including that `volume`/`velocity`/`geometry`/`meshes`/`rgbaX` only tokenize specially when a digit immediately follows the prefix.
+- Surface-prefix rules (4–10) are fixed-offset character compares (e.g. `xyz5` matches on `x y z` + digit at index 3), so `xyzzy` (no digit at index 3) falls through to the identifier rule and becomes `IDENT "xyzzy"`. Each rule additionally requires that the greedy digit run not be followed by `[A-Za-z0-9_]`, so a ref prefix inside a longer word (`o0_foo`, `vol0_tmp`, `mesh0_hi`) is one `IDENT` — "prefix-letters + immediate digit + non-identifier boundary", including that `volume`/`velocity`/`geometry`/`meshes`/`rgbaX` only tokenize specially when a digit immediately follows the prefix.
 - HEX lengths are gated to {3,6,8} hex digits; 4 or 5 digit hex falls through to error.
 
 ---

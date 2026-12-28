@@ -13,7 +13,8 @@ The token contract (what later compiler stages can rely on):
   - Surface references are lexed BEFORE identifiers: ``o<n>``/``s<n>`` -> OUTPUT_REF/SOURCE_REF,
     ``vol<n>``/``geo<n>``/``xyz<n>``/``vel<n>``/``rgba<n>``/``mesh<n>`` -> *_REF. Note ``vol``
     and ``vel`` both start with 'v'; vol is tested first. A bare ``o``/``s``/``v`` not followed
-    by the required pattern falls through to IDENT.
+    by the required pattern falls through to IDENT, and so does a ref whose digit run is
+    followed by an identifier character (``o0_foo``, ``rgba0_bg``).
   - HEX color literal ``#...`` is only a HEX token when it has exactly 3, 6, or 8 hex digits
     (lexeme length 4/7/9 including '#'); otherwise '#' is an unexpected character (error).
   - Arrow function ``() => expr`` becomes a FUNC token whose lexeme is the trimmed expr text
@@ -84,6 +85,11 @@ def _is_letter(c):
 
 def _is_hex(c):
     return ("0" <= c <= "9") or ("a" <= c <= "f") or ("A" <= c <= "F")
+
+
+def _is_ident_char(c):
+    """True for any character the identifier rule (rule 18) would absorb."""
+    return _is_letter(c) or _is_digit(c) or c == "_"
 
 
 class Token(dict):
@@ -270,69 +276,75 @@ def lex(src):
             i = j
             continue
 
-        # output or source reference
+        # output or source reference (rule 4) - only when the digit run is not the
+        # head of a longer identifier (rule 18 wins for `o0_foo`/`o0a`/`s1_copy`)
         if (ch == "o" or ch == "s") and _is_digit(at(i + 1)):
             j = i + 1
             while j < n and _is_digit(src[j]):
                 j += 1
-            lexeme = src[i:j]
-            token_type = "OUTPUT_REF" if ch == "o" else "SOURCE_REF"
-            is_member_segment = bool(tokens and tokens[-1]["type"] == "DOT")
-            if token_type == "OUTPUT_REF" and not is_member_segment and not _OUTPUT_REF_RE.match(lexeme):
-                fail(
-                    "L004",
-                    f"Output surface reference '{lexeme}' is out of range; expected o0-o7 at line {start_line} col {start_col}",
-                    i,
-                    j,
-                )
-            add(token_type, lexeme, start_line, start_col, j)
-            col += j - i
-            i = j
-            continue
+            if not _is_ident_char(at(j)):
+                lexeme = src[i:j]
+                token_type = "OUTPUT_REF" if ch == "o" else "SOURCE_REF"
+                is_member_segment = bool(tokens and tokens[-1]["type"] == "DOT")
+                if token_type == "OUTPUT_REF" and not is_member_segment and not _OUTPUT_REF_RE.match(lexeme):
+                    fail(
+                        "L004",
+                        f"Output surface reference '{lexeme}' is out of range; expected o0-o7 at line {start_line} col {start_col}",
+                        i,
+                        j,
+                    )
+                add(token_type, lexeme, start_line, start_col, j)
+                col += j - i
+                i = j
+                continue
 
         # volume reference (vol0-vol7)
         if ch == "v" and at(i + 1) == "o" and at(i + 2) == "l" and _is_digit(at(i + 3)):
             j = i + 3
             while j < n and _is_digit(src[j]):
                 j += 1
-            lexeme = src[i:j]
-            add("VOL_REF", lexeme, start_line, start_col, j)
-            col += j - i
-            i = j
-            continue
+            if not _is_ident_char(at(j)):
+                lexeme = src[i:j]
+                add("VOL_REF", lexeme, start_line, start_col, j)
+                col += j - i
+                i = j
+                continue
 
         # geometry reference (geo0-geo7)
         if ch == "g" and at(i + 1) == "e" and at(i + 2) == "o" and _is_digit(at(i + 3)):
             j = i + 3
             while j < n and _is_digit(src[j]):
                 j += 1
-            lexeme = src[i:j]
-            add("GEO_REF", lexeme, start_line, start_col, j)
-            col += j - i
-            i = j
-            continue
+            if not _is_ident_char(at(j)):
+                lexeme = src[i:j]
+                add("GEO_REF", lexeme, start_line, start_col, j)
+                col += j - i
+                i = j
+                continue
 
         # xyz reference (xyz0-xyz7) - agent position surfaces
         if ch == "x" and at(i + 1) == "y" and at(i + 2) == "z" and _is_digit(at(i + 3)):
             j = i + 3
             while j < n and _is_digit(src[j]):
                 j += 1
-            lexeme = src[i:j]
-            add("XYZ_REF", lexeme, start_line, start_col, j)
-            col += j - i
-            i = j
-            continue
+            if not _is_ident_char(at(j)):
+                lexeme = src[i:j]
+                add("XYZ_REF", lexeme, start_line, start_col, j)
+                col += j - i
+                i = j
+                continue
 
         # vel reference (vel0-vel7) - agent velocity surfaces
         if ch == "v" and at(i + 1) == "e" and at(i + 2) == "l" and _is_digit(at(i + 3)):
             j = i + 3
             while j < n and _is_digit(src[j]):
                 j += 1
-            lexeme = src[i:j]
-            add("VEL_REF", lexeme, start_line, start_col, j)
-            col += j - i
-            i = j
-            continue
+            if not _is_ident_char(at(j)):
+                lexeme = src[i:j]
+                add("VEL_REF", lexeme, start_line, start_col, j)
+                col += j - i
+                i = j
+                continue
 
         # rgba reference (rgba0-rgba7) - agent color surfaces
         if (
@@ -345,11 +357,12 @@ def lex(src):
             j = i + 4
             while j < n and _is_digit(src[j]):
                 j += 1
-            lexeme = src[i:j]
-            add("RGBA_REF", lexeme, start_line, start_col, j)
-            col += j - i
-            i = j
-            continue
+            if not _is_ident_char(at(j)):
+                lexeme = src[i:j]
+                add("RGBA_REF", lexeme, start_line, start_col, j)
+                col += j - i
+                i = j
+                continue
 
         # mesh reference (mesh0-mesh7) - mesh geometry surfaces
         if (
@@ -362,11 +375,12 @@ def lex(src):
             j = i + 4
             while j < n and _is_digit(src[j]):
                 j += 1
-            lexeme = src[i:j]
-            add("MESH_REF", lexeme, start_line, start_col, j)
-            col += j - i
-            i = j
-            continue
+            if not _is_ident_char(at(j)):
+                lexeme = src[i:j]
+                add("MESH_REF", lexeme, start_line, start_col, j)
+                col += j - i
+                i = j
+                continue
 
         # html hex color literal
         if ch == "#":
