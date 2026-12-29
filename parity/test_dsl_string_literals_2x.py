@@ -160,5 +160,29 @@ class TripleQuotedTests(unittest.TestCase):
                     diag["message"])
 
 
+    def test_unterminated_message_matches_location_after_legacy_drift(self):
+        # A preceding literal whose backslash swallows an LF leaves the legacy
+        # line counter one short. The triple-quote message must use recomputed
+        # coordinates, exactly like the single-quote path.
+        for src, line, column in (
+            ("\"a" + BS + LF + "b\"\n  " + TRIPLE + "oops", 3, 3),
+            (TRIPLE + "a" + LF + "b" + TRIPLE + "\n  " + TRIPLE + "oops", 3, 3),
+        ):
+            with self.subTest(src=src):
+                with self.assertRaises(SyntaxError_) as ctx:
+                    lex(src)
+                diag = ctx.exception.diagnostic
+                self.assertEqual("L002", diag["code"])
+                self.assertEqual({"line": line, "column": column}, diag["location"])
+                self.assertEqual(
+                    "Unterminated triple-quoted string at line %d col %d" % (line, column),
+                    diag["message"])
+        # No drift: the pinned shape from parity/test_compiler.py still holds.
+        with self.assertRaises(SyntaxError_) as ctx:
+            lex("\n  " + TRIPLE + "a\nb")
+        self.assertEqual("Unterminated triple-quoted string at line 2 col 3",
+                         ctx.exception.diagnostic["message"])
+
+
 if __name__ == "__main__":
     unittest.main()

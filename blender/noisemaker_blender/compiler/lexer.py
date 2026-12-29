@@ -611,7 +611,7 @@ def lex(src):
                 fail(
                     "L002",
                     "Unterminated triple-quoted string at line %d col %d"
-                    % (start_line, start_col),
+                    % coords(i),
                     i,
                     n,
                 )
