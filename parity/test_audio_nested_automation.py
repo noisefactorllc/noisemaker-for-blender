@@ -126,6 +126,73 @@ render(o0)"""
         self.assertEqual(8, depth)
         self.assertEqual("rate1", node["_varRef"])
 
+    def test_audio_channel_bounds_are_inclusive_and_reject_the_edges_beyond(self):
+        for channel in (1, 32):
+            _, descriptor = compile_scale_x(
+                'audio(band: audioBand.low, channel: %d, name: "Input")' % channel
+            )
+            self.assertEqual(channel, descriptor["channel"])
+            self.assertFalse(descriptor["_invalid"])
+
+        # An integral float is a channel number; a fractional one is not.
+        _, descriptor = compile_scale_x(
+            'audio(band: audioBand.low, channel: 3.0, name: "Input")'
+        )
+        self.assertEqual(3, descriptor["channel"])
+        self.assertFalse(descriptor["_invalid"])
+
+        for expression in (
+            'audio(band: audioBand.low, channel: 0, name: "Input")',
+            'audio(band: audioBand.low, channel: 33, name: "Input")',
+            'audio(band: audioBand.low, channel: 1.5, name: "Input")',
+        ):
+            with self.subTest(expression=expression):
+                result, descriptor = compile_scale_x(expression)
+                messages = "\n".join(
+                    item["message"] for item in result["diagnostics"]
+                )
+                self.assertIn("channel must be a positive integer from 1 to 32",
+                              messages)
+                self.assertTrue(descriptor["_invalid"])
+                self.assertNotIn("channel", descriptor)
+
+    def test_out_of_range_audio_band_is_dropped_not_defaulted_to_low(self):
+        result, descriptor = compile_scale_x(
+            'audio(band: 5, channel: 1, name: "Input")'
+        )
+        messages = "\n".join(item["message"] for item in result["diagnostics"])
+        self.assertIn("band must resolve to an integer from 0 to 4", messages)
+        self.assertTrue(descriptor["_invalid"])
+        # Falling back to band 0 would silently select the low band instead of
+        # failing closed, so the field must stay absent.
+        self.assertNotIn("band", descriptor)
+
+    def test_audio_range_endpoints_clamp_without_diagnostics(self):
+        _, descriptor = compile_scale_x(
+            'audio(band: audioBand.low, min: -3, max: 4)'
+        )
+        self.assertEqual(0, descriptor["min"])
+        self.assertEqual(1, descriptor["max"])
+
+        result, descriptor = compile_scale_x(
+            'audio(band: audioBand.low, min: 2.5)'
+        )
+        self.assertEqual([], result["diagnostics"])
+        self.assertEqual(1, descriptor["min"])
+        self.assertEqual(1, descriptor["max"])
+
+    def test_cycle_through_an_audio_range_endpoint_is_reported(self):
+        source = """search synth
+let rate = audio(band: audioBand.low, min: rate, channel: 1, name: "In")
+noise(scaleX: rate).write(o0)
+render(o0)"""
+
+        result = compile(source)
+        messages = "\n".join(item["message"] for item in result["diagnostics"])
+
+        self.assertRegex(messages, r"(?i)automation cycle")
+        self.assertIn("rate -> rate", messages)
+
     def test_nested_audio_rate_field_falls_back_to_unit_range(self):
         source = "search synth\nlet rate = audio(band: audioBand.low, min: 0, max: 1)\nnoise(scaleX: osc(type: oscKind.saw, speed: rate)).write(o0)\nrender(o0)"
 
@@ -137,6 +204,43 @@ render(o0)"""
         self.assertEqual(0, speed["min"])
         self.assertEqual(1, speed["max"])
         self.assertEqual(0, speed["band"])
+
+    def test_nesting_limit_reached_through_an_audio_range_endpoint_reports_cleanly(self):
+        # audio() participates in automation nesting through its min/max
+        # endpoints, so the depth guard must fire there too -- as a diagnostic,
+        # not as an exception, and the descriptor must still be produced.
+        lets = ['let rate1 = audio(band: audioBand.low, channel: 1, name: "In")']
+        for level in range(2, 11):
+            lets.append(
+                'let rate%d = audio(band: audioBand.low, min: rate%d, '
+                'channel: 1, name: "In")' % (level, level - 1)
+            )
+        lets.append("let carrier = osc(type: oscKind.saw, speed: rate10)")
+        source = "search synth\n%s\nnoise(scaleX: carrier).write(o0)\nrender(o0)" % "\n".join(lets)
+
+        result = compile(source)
+        messages = "\n".join(item["message"] for item in result["diagnostics"])
+        descriptor = result["plans"][0]["chain"][0]["args"]["scaleX"]
+
+        self.assertIn("maximum depth of 8", messages)
+        self.assertEqual(["S001"], sorted({item["code"] for item in result["diagnostics"]}))
+        self.assertEqual("Oscillator", descriptor["type"])
+        self.assertEqual("carrier", descriptor["_varRef"])
+
+    def test_nested_selected_audio_keeps_both_identity_fields(self):
+        source = """search synth
+let rate = audio(band: audioBand.mid, channel: 7, name: "Studio")
+noise(scaleX: osc(type: oscKind.saw, speed: rate)).write(o0)
+render(o0)"""
+
+        result = compile(source)
+        speed = result["plans"][0]["chain"][0]["args"]["scaleX"]["speed"]
+
+        self.assertEqual([], result["diagnostics"])
+        self.assertEqual(1, speed["band"])
+        self.assertEqual(7, speed["channel"])
+        self.assertEqual("Studio", speed["name"])
+        self.assertEqual("rate", speed["_varRef"])
 
 
 if __name__ == "__main__":

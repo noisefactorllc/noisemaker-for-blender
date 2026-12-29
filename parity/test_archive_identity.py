@@ -26,9 +26,34 @@ ADDON_DIR = ROOT / "blender" / "noisemaker_blender"
 LICENSE_SHA = "e502d1baf14c5fde7a7476f8a860665352d31d26f75b7a6977943606c8b51259"
 
 
+# The documented command in README.md is
+#   cd blender && zip -r noisemaker_blender.zip noisemaker_blender -x '*/__pycache__/*' '*.pyc'
+# so interpreter caches and OS/editor droppings are never part of the inventory.
+EXCLUDED_SUFFIXES = (".pyc", ".pyo", ".blend1")
+EXCLUDED_NAMES = (".DS_Store",)
+
+
+def packaged_files():
+    """Files the documented archive command ships: the addon tree, no dev artifacts."""
+    return sorted(
+        p for p in ADDON_DIR.rglob("*")
+        if p.is_file()
+        and "__pycache__" not in p.parts
+        and p.suffix not in EXCLUDED_SUFFIXES
+        and p.name not in EXCLUDED_NAMES
+    )
+
+
+def packaged_inventory():
+    """Archive member names the documented / builder packaging produces."""
+    return sorted(
+        p.relative_to(ADDON_DIR.parent).as_posix() for p in packaged_files()
+    )
+
+
 def build_standalone_zip():
     """Replicate the documented / builder packaging: zip the addon directory."""
-    entries = sorted(p for p in ADDON_DIR.rglob("*") if p.is_file())
+    entries = packaged_files()
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for p in entries:
@@ -81,12 +106,41 @@ class StandaloneArchiveIdentityTests(unittest.TestCase):
         self.assertEqual(bl_info["version"], (0, 1, 43))
         self.assertEqual(bl_info["version"], noisemaker_blender.VERSION,
                          "bl_info version must stay in lockstep with VERSION")
-        # The zip ships the same tree the checkout does (inventory identity).
-        tracked = sorted(
-            p.relative_to(ADDON_DIR.parent).as_posix()
-            for p in ADDON_DIR.rglob("*") if p.is_file()
-        )
-        self.assertEqual(sorted(zf.namelist()), tracked)
+        # The zip ships the same tree the checkout does (inventory identity),
+        # but only for the files the documented command packages: a pre-existing
+        # __pycache__/ or editor drop on disk must never leak into the archive.
+        self.assertEqual(sorted(zf.namelist()), packaged_inventory())
+        for name in zf.namelist():
+            self.assertNotIn("__pycache__", name.split("/"))
+            self.assertNotIn(name.rsplit(".", 1)[-1], ("pyc", "pyo"))
+            self.assertNotEqual(name.rsplit("/", 1)[-1], ".DS_Store")
+
+    def test_preexisting_interpreter_cache_stays_out_of_the_archive(self):
+        # The documented zip command excludes caches, so a warm cache left behind
+        # by an earlier import must not change the packaged inventory.
+        cache_dir = ADDON_DIR / "__pycache__"
+        stale = cache_dir / "__init__.cpython-000.pyc"
+        dropped = ADDON_DIR / ".DS_Store"
+        had_cache = cache_dir.exists()
+        try:
+            cache_dir.mkdir(exist_ok=True)
+            stale.write_bytes(b"\x00stale")
+            dropped.write_bytes(b"\x00junk")
+            zf = zipfile.ZipFile(io.BytesIO(build_standalone_zip()))
+            self.assertEqual(sorted(zf.namelist()), packaged_inventory())
+            self.assertFalse(
+                [n for n in zf.namelist() if n.endswith(".pyc") or ".DS_Store" in n],
+                "cache/editor droppings leaked into the standalone archive",
+            )
+        finally:
+            stale.unlink()
+            if dropped.exists():
+                dropped.unlink()
+            if not had_cache and cache_dir.exists():
+                try:
+                    cache_dir.rmdir()
+                except OSError:
+                    pass
 
     def test_kit_config_ships_the_license_notice_to_the_enclosing_kit(self):
         config = json.loads((ROOT / "export-kit" / "kit.config.json").read_text())

@@ -318,11 +318,16 @@ def validate(ast):
             src = node["src"]
             return "{%s%s}" % (src[:30], "..." if len(src) > 30 else "")
         if node.get("name"):
-            return node.get("name")
+            name = node.get("name")
+            # Only a literal name is a usable identifier; on descriptor nodes the
+            # field holds a nested node, which must not reach the message.
+            return name if isinstance(name, str) else None
         if _js_truthy(node.get("value")):
             value = node.get("value")
             if isinstance(value, list):
                 return ",".join(_js_string(component) for component in value)
+            # A structured value (nested node) stringifies like JS String(value);
+            # returning it raw would put a dict into the diagnostic message.
             return _js_string(value)
         return "[%s]" % (node.get("type") or "unknown")
 
@@ -2254,6 +2259,12 @@ def _js_string(value):
             return "-Infinity" if value < 0 else "Infinity"
         if value.is_integer():
             return str(int(value))
+    if isinstance(value, (dict, list)):
+        # JS String({...}) / String([...]) are not element-wise; a nested node
+        # stringifies to the opaque object tag rather than its serialisation.
+        return "[object Object]" if isinstance(value, dict) else ",".join(
+            _js_string(v) for v in value
+        )
     return str(value)
 
 
