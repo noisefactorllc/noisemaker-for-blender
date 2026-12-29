@@ -877,8 +877,6 @@ def parse(tokens, options=None):
                 if len(leading_comments) > 0:
                     trailing_comments.extend(leading_comments)
                 break
-            if peek()["type"] == "SEMICOLON":
-                continue
             if peek()["type"] == "SEARCH":
                 if plans or variables or parts or render["value"]:
                     t = peek()
