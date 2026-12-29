@@ -203,6 +203,45 @@ class FeedbackIdentityTests(unittest.TestCase):
                          {"src": other_read["outputs"]["fragColor"]})
         self.assertNotEqual(o0_writers[0]["inputs"], o1_writers[0]["inputs"])
 
+    def test_duplicate_id_leaves_owner_history_untouched_and_uses_a_local_one(self):
+        # A reused _id is S010; the first occurrence keeps the id-keyed history
+        # and the duplicate must fall back to a pass-local surface rather than
+        # reading or depositing into the owner's buffer.
+        compiled = compile_dsl(
+            'search synth, filter\n'
+            'noise().feedback(_id: "hero").write(o0)\n'
+            'noise().feedback(_id: "hero").write(o1)\n'
+            'render(o0)\n'
+        )
+        self.assertEqual([d.get("code") for d in compiled["diagnostics"]], ["S010"])
+        expanded = expand(compiled)
+        self.assertEqual(expanded["errors"], [])
+
+        self.assertEqual(list(expanded["elementKeys"]), ["hero"])
+        self.assertEqual(expanded["elementKeys"]["hero"]["state"],
+                         {"_selfTex": _HERO_HISTORY})
+
+        owner_readers = [p for p in expanded["passes"]
+                         if (p.get("inputs") or {}).get("selfTex") == _HERO_HISTORY]
+        owner_writers = [p for p in expanded["passes"]
+                         if (p.get("outputs") or {}).get("fragColor") == _HERO_HISTORY]
+        self.assertEqual((len(owner_readers), len(owner_writers)), (1, 1))
+
+        other_feedback = [p for p in expanded["passes"]
+                          if p.get("effectFunc") == "feedback" and p not in owner_readers
+                          and p not in owner_writers]
+        self.assertEqual(len(other_feedback), 2)
+        dup_read, dup_write = other_feedback
+        local = dup_read["inputs"]["selfTex"]
+        # One local history, self-consistent, and never the owner's.
+        self.assertNotEqual(local, _HERO_HISTORY)
+        self.assertIn(local, expanded["textureSpecs"])
+        self.assertEqual(dup_write["outputs"], {"fragColor": local})
+        self.assertNotIn(local, expanded["elementKeys"]["hero"]["state"].values())
+        for step in (dup_read, dup_write):
+            self.assertNotIn(_HERO_HISTORY, (step.get("outputs") or {}).values())
+            self.assertNotIn(_HERO_HISTORY, (step.get("inputs") or {}).values())
+
 
 if __name__ == "__main__":
     unittest.main()

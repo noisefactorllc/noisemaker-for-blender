@@ -1210,11 +1210,13 @@ def _global_surface_name(tid):
     """reference ``Pipeline.parseGlobalName`` plus its mesh-texture guard:
     the surface name of a ``global_*`` texture id, or None. Mesh-linked
     textures (``global_mesh0_positions``, chain-suffixed in this port) are
-    never graph feedback surfaces (reference ``meshTexturePattern``)."""
+    never graph feedback surfaces (reference ``meshTexturePattern``); a bare
+    ``global_`` prefix names no surface at all, so it yields None rather than
+    the empty name (which is neither allocatable nor persistable)."""
     if not isinstance(tid, str) or not tid.startswith("global_"):
         return None
     name = tid[len("global_"):]
-    return None if _MESH_SURFACE.match(name) else name
+    return None if not name or _MESH_SURFACE.match(name) else name
 
 
 def feedback_surface_plan(graph):
@@ -1251,9 +1253,9 @@ def feedback_surface_plan(graph):
                     written.add(name)
     feedback = read_before_write & written
     persistent = {
-        tid[len("global_"):] for tid, spec in (graph.textures or {}).items()
-        if tid.startswith("global_")
-        and isinstance(spec, dict) and spec.get("persistent") is True}
+        name for tid, spec in (graph.textures or {}).items()
+        if isinstance(spec, dict) and spec.get("persistent") is True
+        for name in (_global_surface_name(tid),) if name is not None}
     return feedback, persistent
 
 

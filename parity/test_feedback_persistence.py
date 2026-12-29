@@ -126,6 +126,44 @@ class FeedbackSurfacePlanTests(unittest.TestCase):
         self.assertEqual(persistent, set())
         self.assertEqual(feedback_surface_plan(_Graph([])), (set(), set()))
 
+    def test_any_number_of_reads_before_the_first_write_marks_feedback(self):
+        # The predicate is "read at least once before the first write", so a
+        # surface sampled by several passes, or sampled and written by the same
+        # blended pass, is still graph feedback.
+        graph = _Graph([
+            _pass(inputs={"a": "global_o1"}),
+            _pass(inputs={"b": "global_o1"}),
+            _pass(outputs={"color": "global_o1"}),
+        ])
+        self.assertEqual(feedback_surface_plan(graph), ({"o1"}, set()))
+
+        blended = _Graph([_pass(inputs={"prev": "global_o1", "src": "global_o0"},
+                               outputs={"color": "global_o1"})])
+        self.assertEqual(feedback_surface_plan(blended), ({"o1"}, set()))
+
+    def test_bare_global_prefix_and_mesh_identity_suffix_are_ignored(self):
+        # `global_` alone names no surface; mesh-linked textures stay ignored
+        # even when their id-derived suffix would otherwise look like a name.
+        graph = _Graph([
+            _pass(inputs={"a": "global_"}, outputs={"color": "global_"}),
+            _pass(inputs={"pos": "global_mesh1_normals_id_hero"},
+                  outputs={"color": "global_mesh0_uvs_chain_0"}),
+        ])
+        feedback, persistent = feedback_surface_plan(graph)
+        self.assertEqual(feedback, set())
+        self.assertEqual(persistent, set())
+
+    def test_persistent_flag_requires_the_boolean_true(self):
+        # Truthy-but-not-True flags (1, non-empty strings, None) do not mark a
+        # surface persistent; only an explicit JSON `true` does.
+        graph = _Graph([_pass(outputs={"color": "global_o1"})], textures={
+            "global_o1": {"persistent": 1},
+            "global_o2": {"persistent": None},
+            "global_o3": {"persistent": True},
+        })
+        _, persistent = feedback_surface_plan(graph)
+        self.assertEqual(persistent, {"o3"})
+
 
 class SimulationTests(unittest.TestCase):
     def test_grid_wrap_pause_and_jump(self):
