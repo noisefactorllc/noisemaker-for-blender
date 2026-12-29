@@ -37,6 +37,7 @@ production. ``parse(tokens)`` is the primary entry point; ``parse_source(src)`` 
 """
 
 import math
+import sys
 
 from .lang_data import DIAGNOSTICS, STD_ENUMS
 from .shaders_pragma import is_valid_shaders_pragma
@@ -71,6 +72,16 @@ VALID_NAMESPACES = (
     "user",
 )
 _VALID_NAMESPACES_SET = frozenset(VALID_NAMESPACES)
+
+# Maximum expression nesting depth accepted by the parser. Deeper nesting is a
+# located ``P001`` syntax error, never an uncaught ``RecursionError``.
+MAX_EXPRESSION_DEPTH = 512
+
+# Interpreter frames each nesting level needs through the expression grammar
+# (primary -> unary -> multiplicative -> additive -> primary chain). One level
+# costs ~9 frames, so this headroom reaches MAX_EXPRESSION_DEPTH with margin.
+_FRAMES_PER_NESTING_LEVEL = 16
+_MIN_PARSE_RECURSION_LIMIT = 2000
 
 
 def _is_valid_namespace(namespace_id):
@@ -142,8 +153,29 @@ def parse(tokens, options=None):
     :param options: optional dict of parser options (e.g. {"subchainArguments": "strict"})
     :returns: the Program AST (a nested dict / list structure)
     :raises SyntaxError_: on malformed input (same cases as the reference parser)
+
+    A recursive-descent parser needs several interpreter frames per nesting
+    level (measured ~7 for groups, more for nested calls), so the recursion
+    limit is raised for the duration of the parse -- enough to reach
+    ``MAX_EXPRESSION_DEPTH`` (which rejects deeper input with a located
+    ``P001``) and restored in ``finally`` so Blender's process-wide limit is
+    never left changed.
     """
-    state = {"current": 0}
+    previous_limit = sys.getrecursionlimit()
+    needed_limit = max(_MIN_PARSE_RECURSION_LIMIT,
+                       _FRAMES_PER_NESTING_LEVEL * MAX_EXPRESSION_DEPTH + previous_limit)
+    if needed_limit > previous_limit:
+        sys.setrecursionlimit(needed_limit)
+    try:
+        return _parse_tokens(tokens, options)
+    finally:
+        if needed_limit > previous_limit:
+            sys.setrecursionlimit(previous_limit)
+
+
+def _parse_tokens(tokens, options=None):
+    """Recursive-descent core of :func:`parse`; see there for the contract."""
+    state = {"current": 0, "depth": 0, "call_depth": 0}
 
     # Track the search order for the program (set by search directive - REQUIRED).
     program_search_order = {"value": None}
@@ -218,6 +250,41 @@ def parse(tokens, options=None):
             "span": span,
         }
         return error
+
+    def descend():
+        """Enter one expression nesting level, or reject past the budget."""
+        state["depth"] += 1
+        if state["depth"] > MAX_EXPRESSION_DEPTH:
+            state["depth"] -= 1
+            token = peek()
+            raise parser_error(
+                "P001",
+                f"Expression nesting exceeds {MAX_EXPRESSION_DEPTH} levels {loc_suffix(token)}",
+                token,
+            )
+
+    def ascend():
+        state["depth"] -= 1
+
+    def descend_call():
+        """Enter one call-argument nesting level, or reject past the budget.
+
+        A call adds a nesting level for its argument list (``f(f(f(1)))``), on
+        its own counter so a call does not also consume the level its single
+        argument expression would take.
+        """
+        state["call_depth"] += 1
+        if state["call_depth"] > MAX_EXPRESSION_DEPTH:
+            state["call_depth"] -= 1
+            token = peek()
+            raise parser_error(
+                "P001",
+                f"Expression nesting exceeds {MAX_EXPRESSION_DEPTH} levels {loc_suffix(token)}",
+                token,
+            )
+
+    def ascend_call():
+        state["call_depth"] -= 1
 
     def expect(type_, msg):
         token = peek()
@@ -1388,11 +1455,15 @@ def parse(tokens, options=None):
         skip_comments()
         if peek()["type"] != "RPAREN":
             while True:
-                if peek_kwarg_shape() is not None:
-                    keyword = True
-                    parse_kwarg(kwargs)
-                else:
-                    args.append(parse_arg())
+                descend_call()
+                try:
+                    if peek_kwarg_shape() is not None:
+                        keyword = True
+                        parse_kwarg(kwargs)
+                    else:
+                        args.append(parse_arg())
+                finally:
+                    ascend_call()
                 skip_comments()
                 if peek()["type"] != "COMMA":
                     break
@@ -1504,10 +1575,18 @@ def parse(tokens, options=None):
     def parse_unary():
         if peek()["type"] == "PLUS":
             advance()
-            return parse_unary()
+            descend()
+            try:
+                return parse_unary()
+            finally:
+                ascend()
         if peek()["type"] == "MINUS":
             advance()
-            val = parse_unary()
+            descend()
+            try:
+                val = parse_unary()
+            finally:
+                ascend()
             if is_deferred(val):
                 return {"type": "Unary", "op": "-", "arg": val, **expression_loc(val)}
             return {
@@ -1566,14 +1645,22 @@ def parse(tokens, options=None):
             elements = []
             skip_comments()
             if peek()["type"] != "RBRACKET":
-                elements.append(parse_arg())
+                descend()
+                try:
+                    elements.append(parse_arg())
+                finally:
+                    ascend()
                 skip_comments()
                 while peek()["type"] == "COMMA":
                     advance()
                     skip_comments()
                     if peek()["type"] == "RBRACKET":
                         break
-                    elements.append(parse_arg())
+                    descend()
+                    try:
+                        elements.append(parse_arg())
+                    finally:
+                        ascend()
                     skip_comments()
             if peek()["type"] != "RBRACKET":
                 t = peek()
@@ -1688,7 +1775,11 @@ def parse(tokens, options=None):
             return {"type": "MeshRef", "name": token["lexeme"]}
         if tt == "LPAREN":
             advance()
-            expr = parse_additive()
+            descend()
+            try:
+                expr = parse_additive()
+            finally:
+                ascend()
             expect("RPAREN", "Expect ')'")
             return expr
         raise parser_error(
