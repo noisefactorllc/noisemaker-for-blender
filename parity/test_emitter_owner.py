@@ -196,6 +196,78 @@ class LabelledParticleOwnerTests(unittest.TestCase):
         self.assertNotEqual(chains[0][1]["outputs"]["outData"],
                             chains[1][1]["outputs"]["outData"])
 
+    def test_only_the_emitter_label_renames_particle_state(self):
+        # Labelling the life modifier or the draw must leave the emitter's
+        # node-scoped state names untouched, and a draw label must scope only
+        # the trail buffer it owns -- never the state the deposit samples.
+        for life_args, draw_args in (('_id: "life"', ""),
+                                     ("", '_id: "draw"'),
+                                     ('_id: "life"', '_id: "draw"')):
+            with self.subTest(life=life_args or "-", draw=draw_args or "-"):
+                control_passes = self.resolve("")
+                control = control_passes[0]
+                graph_passes = compile_graph(
+                    HEAD
+                    + "noise().pointsEmit().life(%s).pointsRender(%s).write(o0)\n"
+                    % (life_args, draw_args)
+                    + "render(o0)"
+                )["passes"]
+                labelled_init = only(graph_passes, "pointsEmit", "init")[0]
+                agent = only(graph_passes, "life", "agent")[0]
+                deposits = only(graph_passes, "pointsRender", "deposit")
+                blend = only(graph_passes, "pointsRender", "blend")[0]
+                for slot in ("outXYZ", "outVel", "outRGBA"):
+                    self.assertEqual(labelled_init["outputs"][slot],
+                                     control["outputs"][slot])
+                self.assertEqual(agent["inputs"]["xyzTex"],
+                                 control["outputs"]["outXYZ"])
+                self.assertEqual(agent["outputs"]["outXYZ"],
+                                 control["outputs"]["outXYZ"])
+                for deposit in deposits:
+                    self.assertEqual(deposit["inputs"]["xyzTex"],
+                                     control["outputs"]["outXYZ"])
+                    self.assertEqual(deposit["inputs"]["rgbaTex"],
+                                     control["outputs"]["outRGBA"])
+                self.assertNotIn("id_life", str(
+                    [agent["inputs"][k] for k in ("xyzTex", "velTex", "rgbaTex")]))
+                # The life label still scopes the modifier's own side data.
+                if life_args:
+                    self.assertIn("id_life@points.life", agent["inputs"]["dataTex"])
+                else:
+                    self.assertIn("chain_0", agent["inputs"]["dataTex"])
+                self.assertEqual(blend["outputs"]["fragColor"], "node_3_out")
+                # The draw's own label scopes the trail buffer, or the chain's
+                # default scope when the draw is unlabelled.
+                trail = "global_points_trail_"
+                expected_trail = (trail + "id_draw@render.pointsRender"
+                                  if draw_args else trail + "chain_0")
+                self.assertEqual(blend["inputs"]["trailTex"], expected_trail)
+                for deposit in deposits:
+                    self.assertEqual(deposit["outputs"]["fragColor"],
+                                     expected_trail)
+
+    def test_duplicate_emitter_label_falls_back_to_node_scope(self):
+        # The second element reusing an _id is rejected (S010) and keeps its
+        # own node-scoped state instead of silently sharing the first's.
+        source = (
+            HEAD
+            + 'noise().pointsEmit(_id: "emit").life().pointsRender().write(o0)\n'
+            + 'noise().pointsEmit(_id: "emit").life().pointsRender().write(o1)\n'
+            + "render(o0)"
+        )
+        # The program (not the expanded graph) carries the diagnostic.
+        self.assertIn("S010", [d.get("code")
+                               for d in compile_program(source).get("diagnostics", [])])
+        graph = compile_graph(source)
+        inits = only(graph["passes"], "pointsEmit", "init")
+        self.assertEqual(
+            [p["outputs"]["outXYZ"] for p in inits],
+            ["global_xyz_id_emit@render.pointsEmit", "global_xyz_node_6"],
+        )
+        agents = only(graph["passes"], "life", "agent")
+        self.assertEqual([a["inputs"]["xyzTex"] for a in agents],
+                         [p["outputs"]["outXYZ"] for p in inits])
+
     def test_no_pass_falls_back_to_a_stale_chain_key(self):
         for points_emit, scope in (
             ('_id: "emit"', "id_emit@render.pointsEmit"),

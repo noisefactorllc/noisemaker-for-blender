@@ -213,6 +213,54 @@ class DefinitionFieldsTests(unittest.TestCase):
                     register_portable_effect(raw)
                 self.assertIsNone(registry.get_effect("user.%s" % raw["func"]))
 
+    def test_sampling_radius_nesting_depth_boundary(self):
+        # Depth 8 is the documented limit; depth 9 must fail closed.
+        shallow = {"px": 1}
+        for _ in range(8):
+            shallow = {"max": [shallow]}
+        self.assertEqual(
+            register_portable_effect(
+                make_v2_def("depthEight", {"samplingRadius": shallow}))["func"],
+            "depthEight",
+        )
+
+        too_deep = {"px": 1}
+        for _ in range(9):
+            too_deep = {"max": [too_deep]}
+        with self.assertRaises(PortableEffectError):
+            register_portable_effect(
+                make_v2_def("depthNine", {"samplingRadius": too_deep}))
+        self.assertIsNone(registry.get_effect("user.depthNine"))
+
+    def test_non_finite_sampling_radius_fails_closed(self):
+        for name, value in (("nanRadius", float("nan")),
+                            ("infRadius", float("inf")),
+                            ("negInfRadius", float("-inf"))):
+            with self.subTest(func=name):
+                with self.assertRaises(PortableEffectError):
+                    register_portable_effect(
+                        make_v2_def(name, {"samplingRadius": value}))
+                self.assertIsNone(registry.get_effect("user.%s" % name))
+
+    def test_oversized_integer_literal_fails_closed(self):
+        # A JSON number with more digits than a float can hold parses to an
+        # int that math.isfinite cannot convert; validation must report it
+        # instead of letting OverflowError escape.
+        huge = int("9" * 400)
+        cases = (
+            ("bigRadius", {"samplingRadius": huge}),
+            ("bigPx", {"samplingRadius": {"px": huge}}),
+            ("bigScale", {"samplingRadius": {"param": "radius", "scale": huge}}),
+            ("bigOrder", {"globals": {
+                "radius": {"type": "float", "default": 2.0, "uniform": "radius",
+                           "displayOrder": huge}}}),
+        )
+        for name, overrides in cases:
+            with self.subTest(func=name):
+                with self.assertRaises(PortableEffectError):
+                    register_portable_effect(make_v2_def(name, overrides))
+                self.assertIsNone(registry.get_effect("user.%s" % name))
+
 
 if __name__ == "__main__":
     unittest.main()

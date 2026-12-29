@@ -481,7 +481,14 @@ def _has_source(source) -> bool:
 
 
 def _is_finite_number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        # An integer literal too large for a float (e.g. from JSON) is not a
+        # finite number; fail closed instead of raising out of validation.
+        return False
 
 
 _RADIUS_PX_KEYS = frozenset(["px", "renderScale"])
