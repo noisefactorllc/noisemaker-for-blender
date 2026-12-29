@@ -242,6 +242,21 @@ def parse(tokens, options=None):
         while peek().get("type") == "COMMENT":
             advance()
 
+    def skip_comments_before(type_):
+        """Skip comments only if ``type_`` follows them; return whether it does.
+
+        Used by the ``if`` statement, where a comment is trivia before
+        ``elif``/``else`` but must not be eaten when the branch is absent.
+        """
+        idx = state["current"]
+        while (tok_at(idx) or {}).get("type") == "COMMENT":
+            idx += 1
+        if (tok_at(idx) or {}).get("type") != type_:
+            return False
+        while state["current"] < idx:
+            advance()
+        return True
+
     def peek_kwarg_shape(start=None):
         """``IDENT COLON`` lookahead that, like whitespace, tolerates comments.
 
@@ -996,20 +1011,28 @@ def parse(tokens, options=None):
         tt = peek()["type"]
         if tt == "IF":
             advance()
+            # Canonical skips comments at the branch punctuation: before '(',
+            # around the condition, and between a closing '}' and 'elif'/'else'.
+            skip_comments()
             expect("LPAREN", "Expect '('")
+            skip_comments()
             condition = parse_additive()
+            skip_comments()
             expect("RPAREN", "Expect ')'")
             then = parse_block()
             elif_branches = []
-            while peek()["type"] == "ELIF":
+            while skip_comments_before("ELIF"):
                 advance()
+                skip_comments()
                 expect("LPAREN", "Expect '('")
+                skip_comments()
                 ec = parse_additive()
+                skip_comments()
                 expect("RPAREN", "Expect ')'")
                 body = parse_block()
                 elif_branches.append({"condition": ec, "then": body})
             else_branch = None
-            if peek()["type"] == "ELSE":
+            if skip_comments_before("ELSE"):
                 advance()
                 else_branch = parse_block()
             return {
