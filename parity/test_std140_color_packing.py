@@ -48,6 +48,25 @@ class Std140ColorPackingTests(unittest.TestCase):
         overlength = std140.pack_with_layout({"color": [1, 2, 3, 99]}, layout, 1)
         self.assertEqual(tuple(overlength), (1.0, 2.0, 3.0, 0.0))
 
+    def test_pack_with_layout_hex_honors_slot_and_first_component_offset(self):
+        # A hex color written into the yzw tail of slot 1 must land at
+        # slot*4 + 1..3 and leave the x lane and slot 0 untouched.
+        layout = {"color": {"slot": 1, "components": "yzw"}}
+        packed = std140.pack_with_layout({"color": "#FF804080"}, layout, 2)
+        self.assertEqual(len(packed), 8)
+        self.assertEqual(packed[:4].tolist(), [0.0, 0.0, 0.0, 0.0])
+        self.assertEqual(packed[4], 0.0)
+        for actual, expected in zip(packed[5:8], (1.0, 128 / 255, 64 / 255)):
+            self.assertAlmostEqual(actual, expected)
+        # RGB hex widened into a 4-component slot appends an opaque alpha.
+        alpha = std140.pack_with_layout({"color": "#ff8040"},
+                                        {"color": {"slot": 0, "components": "xyzw"}}, 1)
+        self.assertAlmostEqual(alpha[3], 1.0)
+        # Hex is refused for a 2-component slot (matches vector_components).
+        with self.assertRaises(TypeError):
+            std140.pack_with_layout({"color": "#ff8040"},
+                                    {"color": {"slot": 0, "components": "xy"}}, 1)
+
     def test_malformed_hex_strings_raise_type_error(self):
         with self.assertRaises(TypeError):
             std140.pack([("VEC3", "color")], {"color": "#not-a-color"})

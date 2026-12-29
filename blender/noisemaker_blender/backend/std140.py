@@ -654,7 +654,12 @@ def pack(fields, values):
             if isinstance(v, (str, bytes)) or len(v) != width * width:
                 raise ValueError(f"{name} expects a flat column-major {ctype}")
             for column in range(width):
-                values_in_column = v[column * width:(column + 1) * width]
+                # A JSON-cloned null becomes None after the graph round-trip; the vector path
+                # (and gpu_backend._set_uniform on the push-constant path, which shares these
+                # same uniforms) coerces it to 0.0, so a matrix column must too — otherwise the
+                # same value packs on one path and raises struct.error on the UBO path.
+                values_in_column = [0.0 if c is None else c
+                                    for c in v[column * width:(column + 1) * width]]
                 _struct.pack_into(f"<{width}f", buf, off + 16 * column, *values_in_column)
         elif ctype in ("IVEC2", "IVEC3", "IVEC4"):
             for i, c in enumerate(vector_components(v, int(ctype[-1]), name=name)[0]):

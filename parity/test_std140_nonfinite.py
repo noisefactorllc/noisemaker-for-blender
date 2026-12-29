@@ -87,6 +87,37 @@ class Std140NonFinitePackingTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<4f", raw, offsets["bounds"]), (0.0, 0.0, 3.0, 4.0))
         self.assertEqual(struct.unpack_from("<2i", raw, offsets["grid"]), (0, 7))
 
+    def test_std140_pack_coerces_none_matrix_components_to_zero(self):
+        # The UBO path and the push-constant path share these uniforms; gpu_backend
+        # _set_uniform zeroes a null component, so std140.pack must too (it used to
+        # raise struct.error: required argument is not a float).
+        fields = [("MAT3", "basis"), ("MAT4", "view"), ("FLOAT", "after")]
+        entries, nfloats = std140.layout(fields)
+        offsets = {name: off for _, name, off in entries}
+        packed = std140.pack(
+            fields,
+            {"basis": [None] + list(range(1, 9)), "view": [None] + [0] * 14 + [1], "after": 7},
+        )
+        raw = packed.tobytes()
+        self.assertEqual(len(packed), nfloats)
+        # std140 mat3 is three 16-byte-padded COLUMNS, not 9 contiguous floats: each
+        # column is <3f at +0/+16/+32 and the 4th word of each column is padding.
+        self.assertEqual(
+            [struct.unpack_from("<3f", raw, offsets["basis"] + 16 * c) for c in range(3)],
+            [(0.0, 1.0, 2.0), (3.0, 4.0, 5.0), (6.0, 7.0, 8.0)],
+        )
+        for column in range(3):
+            self.assertEqual(
+                struct.unpack_from("<f", raw, offsets["basis"] + 16 * column + 12), (0.0,)
+            )
+        self.assertEqual(
+            struct.unpack_from("<16f", raw, offsets["view"]), (0.0,) * 15 + (1.0,)
+        )
+        self.assertEqual(struct.unpack_from("<f", raw, offsets["after"]), (7.0,))
+        # Layout is unchanged by the coercion: mat3 -> 16 B columns (48 total), so mat4
+        # starts at basis+48 and the trailing float at view+64.
+        self.assertEqual([offsets["basis"], offsets["view"], offsets["after"]], [0, 48, 112])
+
     def test_gpu_backend_set_uniform_coerces_none_vector_components_to_zero(self):
         class FakeShader:
             def __init__(self):
