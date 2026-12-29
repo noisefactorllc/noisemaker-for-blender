@@ -1035,12 +1035,18 @@ def _parse_tokens(tokens, options=None):
         }
         return program
 
-    def parse_block(part=False):
+    def parse_block(part=False, pre_comments=None):
         expect("LBRACE", "Expect '{'")
         body = []
+        # Comments collected before the '{' join the first statement's leading
+        # trivia, exactly as a comment just inside the brace would.
+        pending = list(pre_comments or ())
         while True:
             # Comments attach to the next statement, as at top level
             leading_comments = collect_comments()
+            if len(pending) > 0:
+                leading_comments = pending + leading_comments
+                pending = []
             if peek()["type"] == "RBRACE":
                 # Comments before '}' have no statement. The reference keeps
                 # them on the block as a non-enumerable trailingComments list;
@@ -1100,7 +1106,7 @@ def _parse_tokens(tokens, options=None):
             condition = parse_additive()
             skip_comments()
             expect("RPAREN", "Expect ')'")
-            then = parse_block()
+            then = parse_block(pre_comments=collect_comments())
             elif_branches = []
             while skip_comments_before("ELIF"):
                 advance()
@@ -1110,12 +1116,12 @@ def _parse_tokens(tokens, options=None):
                 ec = parse_additive()
                 skip_comments()
                 expect("RPAREN", "Expect ')'")
-                body = parse_block()
+                body = parse_block(pre_comments=collect_comments())
                 elif_branches.append({"condition": ec, "then": body})
             else_branch = None
             if skip_comments_before("ELSE"):
                 advance()
-                else_branch = parse_block()
+                else_branch = parse_block(pre_comments=collect_comments())
             return {
                 "type": "IfStmt",
                 "condition": condition,

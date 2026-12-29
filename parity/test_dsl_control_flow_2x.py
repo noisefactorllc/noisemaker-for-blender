@@ -6,9 +6,11 @@ Canonical contract (noisemaker 2.x ``shaders/src/lang/parser.js``
 sec. 3.3 and ``blender/noisemaker_blender/compiler/parser.py``):
 
 * ``if``/``elif``/``else`` is ``'if' '(' Additive ')' Block``, then zero or more
-  ``'elif' ...`` blocks, then an optional ``else`` block.  A block comment is
-  trivia before ``(``, around the condition, before ``)``, and between a closing
-  ``}`` and a following ``elif``/``else``.
+  ``'elif' ...`` blocks, then an optional ``else`` block.  Comments are trivia
+  before ``(``, around the condition, before ``)``, between ``)`` and the ``{``
+  that opens a branch, and between a closing ``}`` and a following
+  ``elif``/``else``.  A comment before the opening ``{`` attaches to the
+  branch's first statement, like a comment just inside the brace.
 * Inside a block ``break``, ``continue``, bare ``return`` and ``return <expr>``
   all parse; ``return`` takes its value only when the next token starts an
   expression.
@@ -97,11 +99,47 @@ class IfElifElseTests(unittest.TestCase):
         self.assertEqual(["/*c*/"], program[1]["leadingComments"])
         self.assertEqual(["o1"], writes(program[1:]))
 
-    def test_comment_before_block_brace_is_not_skipped(self):
-        # The canonical skipping sites are the parens and the branch keywords.
-        diag = diagnostic_for(PREAMBLE + "if (1) /*c*/ { noise().write(o0) }\n")
-        self.assertEqual("P001", diag["code"])
-        self.assertIn("Expect '{'", diag["message"])
+    def test_comment_before_block_brace_attaches_to_first_statement(self):
+        # A comment between ')' and the branch '{' is trivia, not a token the
+        # brace is required at: the block opens and the comment joins the
+        # branch's first statement, the same as a comment just inside '{'.
+        node = first_if("if (1) /*c*/ { noise().write(o0) }")
+        self.assertEqual(["/*c*/"], node["then"][0]["leadingComments"])
+        self.assertEqual(["o0"], writes(node["then"]))
+        self.assertEqual([], node["elif"])
+        self.assertIsNone(node["else"])
+
+    def test_comments_before_each_branch_brace_lead_their_first_statement(self):
+        node = first_if(
+            "if (1) /*a*/ { break } elif (0) /*b*/ { continue } "
+            "else /*c*/ { return }")
+        self.assertEqual(["Break"], [stmt["type"] for stmt in node["then"]])
+        self.assertEqual(["/*a*/"], node["then"][0]["leadingComments"])
+        self.assertEqual(1, len(node["elif"]))
+        self.assertEqual(["Continue"], [stmt["type"] for stmt in node["elif"][0]["then"]])
+        self.assertEqual(["/*b*/"], node["elif"][0]["then"][0]["leadingComments"])
+        self.assertEqual(["Return"], [stmt["type"] for stmt in node["else"]])
+        self.assertEqual(["/*c*/"], node["else"][0]["leadingComments"])
+
+    def test_line_comments_before_branch_braces_lead_their_first_statement(self):
+        node = first_if(
+            "if (1) //a\n{ break } elif (0) //b\n{ continue } else //c\n{ return }")
+        self.assertEqual(["//a"], node["then"][0]["leadingComments"])
+        self.assertEqual(["//b"], node["elif"][0]["then"][0]["leadingComments"])
+        self.assertEqual(["//c"], node["else"][0]["leadingComments"])
+
+    def test_comment_before_brace_still_fails_when_brace_is_missing(self):
+        # The true missing-brace case is unaffected: with a comment the brace is
+        # expected after it, so the diagnostic lands on the statement that
+        # follows (2:14); without a comment it lands on that statement too (2:8).
+        for source, column in (("if (1) break\n", 8), ("if (1) /*a*/ break\n", 14)):
+            with self.subTest(source=source):
+                diag = diagnostic_for(PREAMBLE + source)
+                self.assertEqual("P001", diag["code"])
+                self.assertIn("Expect '{'", diag["message"])
+                self.assertEqual(
+                    (2, column),
+                    (diag["location"]["line"], diag["location"]["column"]))
 
 
 class BlockControlTests(unittest.TestCase):
