@@ -370,7 +370,13 @@ def lex(src):
             if not _is_ident_char(at(j)):
                 lexeme = src[i:j]
                 token_type = "OUTPUT_REF" if ch == "o" else "SOURCE_REF"
-                is_member_segment = bool(tokens and tokens[-1]["type"] == "DOT")
+                # Member segment when the last significant token is a DOT; emitted
+                # COMMENT tokens sit between the '.' and the ref (foo. /*c*/ o8)
+                # and must not re-expose the ref to the range check.
+                prev = len(tokens) - 1
+                while prev >= 0 and tokens[prev]["type"] == "COMMENT":
+                    prev -= 1
+                is_member_segment = prev >= 0 and tokens[prev]["type"] == "DOT"
                 if token_type == "OUTPUT_REF" and not is_member_segment and not _OUTPUT_REF_RE.match(lexeme):
                     fail(
                         "L004",
