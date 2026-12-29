@@ -380,7 +380,8 @@ def lex(src):
                 if token_type == "OUTPUT_REF" and not is_member_segment and not _OUTPUT_REF_RE.match(lexeme):
                     fail(
                         "L004",
-                        f"Output surface reference '{lexeme}' is out of range; expected o0-o7 at line {start_line} col {start_col}",
+                        "Output surface reference '%s' is out of range; expected o0-o7 at line %d col %d"
+                        % ((lexeme,) + coords(i)),
                         i,
                         j,
                     )
@@ -686,7 +687,7 @@ def lex(src):
 
         fail(
             "L001",
-            "Unexpected character '%s' at line %d col %d" % (ch, line, col),
+            "Unexpected character '%s' at line %d col %d" % ((ch,) + coords(i)),
             i,
             i + 1,
         )
