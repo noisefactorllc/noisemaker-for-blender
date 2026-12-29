@@ -1276,6 +1276,9 @@ def parse(tokens, options=None):
             err = parser_error(code, message, token)
             subchain_argument_diagnostics.append(err.diagnostic)
 
+        # A comment right after '(' is trivia, like whitespace: the argument
+        # list may open with `/* c */ "name"` or `/* c */ name: "name"`.
+        skip_comments()
         if peek()["type"] != "RPAREN":
             if peek()["type"] == "STRING":
                 kwargs["name"] = {"type": "String", "value": advance()["lexeme"]}
