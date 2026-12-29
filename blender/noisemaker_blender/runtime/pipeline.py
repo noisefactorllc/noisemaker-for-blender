@@ -1108,7 +1108,11 @@ def build_texture_pooling_plan(graph, held=()):
     partially_written = set()
     for pass_ in graph.passes:
         inputs = set((pass_.get("inputs") or {}).values())
-        outputs = list((pass_.get("outputs") or {}).values())
+        # Effective write targets, matching the backend's compute->render
+        # conversion: a compute-style pass writes through `storageTextures`
+        # when it has no explicit `outputs` (`outputs` wins if both exist).
+        outputs = list((pass_.get("outputs")
+                        or pass_.get("storageTextures") or {}).values())
         # A pass that does not fully overwrite its target (scatter draw modes,
         # blending against the destination, a viewport sub-region without a
         # full clear) leaves the texture's previous contents observable, so
