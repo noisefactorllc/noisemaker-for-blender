@@ -99,6 +99,31 @@ class ShadersPragmaTests(unittest.TestCase):
         self.assertFalse(is_valid_shaders_pragma("2"))
         self.assertFalse(is_valid_shaders_pragma("1.00"))
 
+    def test_shaders_version_accepts_no_trailing_newline_or_whitespace(self):
+        # The end anchor must be end-of-string: a trailing newline once validated and
+        # produced a bogus versionPath like "/1.0\n/".
+        for bad in ("1.0\n", "1\n", "1.5.0\n", "1.0\n\n", "1.0\r", "1.0 ", " 1.0", "\n1.0"):
+            self.assertFalse(is_valid_shaders_pragma(bad), repr(bad))
+            self.assertIsNone(parse_shaders_pragma(bad), repr(bad))
+            self.assertFalse(is_legacy_1x_edition(bad), repr(bad))
+        self.assertFalse(is_legacy_1x_edition({"shaders": "1.0\n"}))
+
+    def test_shaders_version_rejects_split_and_non_1x_forms_with_p014(self):
+        # A space-split version ("1.0.3 53") and a non-1 major ("0") must both be P014,
+        # not silently accepted or truncated.
+        for src in (
+            "search synth\nshaders 1.0.3 53\nnoise().write(o0)\nrender(o0)\n",
+            "search synth\nshaders 0\nnoise().write(o0)\nrender(o0)\n",
+            "search synth\nshaders 1.0.353.4\nnoise().write(o0)\nrender(o0)\n",
+        ):
+            with self.assertRaises(SyntaxError_) as ctx:
+                parse(lex(src))
+            self.assertEqual(ctx.exception.diagnostic["code"], "P014", f"failed on:\n{src}")
+        # A trailing semicolon or comment is an allowed terminator, not P014.
+        for terminator in (";", " // pin", ";" + " // pin"):
+            src = f"search synth\nshaders 1.5{terminator}\nnoise().write(o0)\nrender(o0)\n"
+            self.assertEqual(parse(lex(src))["shaders"]["value"], "1.5", terminator)
+
     def test_shaders_call_syntax_is_not_intercepted(self):
         ast = parse(lex("search synth\nshaders().write(o0)\nrender(o0)\n"))
         self.assertNotIn("shaders", ast)

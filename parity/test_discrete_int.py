@@ -72,6 +72,38 @@ class DiscreteIntTests(unittest.TestCase):
             coerce_discrete_int(float("inf"), None, 10, True), (False, None, False)
         )
 
+    def test_exact_limit_endpoints_and_fractional_near_limit(self):
+        # Both endpoints of (-2**24, 2**24) are excluded; one step inside is accepted.
+        self.assertEqual(coerce_discrete_int(16777215, None, None), (True, 16777215, False))
+        self.assertEqual(coerce_discrete_int(-16777215, None, None), (True, -16777215, False))
+        self.assertEqual(coerce_discrete_int(16777216.0, None, None), (False, None, False))
+        self.assertEqual(coerce_discrete_int(-16777216.0, None, None), (False, None, False))
+        # A fractional value inside one ulp of the limit still rounds into range and passes.
+        self.assertEqual(coerce_discrete_int(16777215.4, None, None), (True, 16777215, False))
+        self.assertEqual(coerce_discrete_int(-16777215.4, None, None), (True, -16777215, False))
+        self.assertEqual(coerce_discrete_int(16777215.6, None, None), (False, None, False))
+        self.assertEqual(coerce_discrete_int(-16777215.6, None, None), (False, None, False))
+        # non-numeric / non-finite inputs are rejected, not coerced to 0.
+        for bad in (None, "3", [], {}, object()):
+            self.assertEqual(coerce_discrete_int(bad), (False, None, False), repr(bad))
+        for bad in (float("nan"), float("inf"), float("-inf"), 1e308):
+            self.assertEqual(coerce_discrete_int(bad), (False, None, False), repr(bad))
+
+    def test_clamp_flags_only_when_the_rounded_value_moves(self):
+        # Negative half rounds toward +infinity, so -0.5 needs no clamp at min 0.
+        self.assertEqual(coerce_discrete_int(-0.5, 0, None), (True, 0, False))
+        self.assertEqual(coerce_discrete_int(-0.6, 0, None), (True, 0, True))
+        # -0.0 canonicalizes to 0 and is not reported as clamped.
+        self.assertEqual(coerce_discrete_int(-0.0, 0, None), (True, 0, False))
+        self.assertEqual(coerce_discrete_int(0.0, None, None), (True, 0, False))
+        # A fractional bound is rounded with the same Math.round rule before clamping.
+        self.assertEqual(coerce_discrete_int(0, 0.6, None), (True, 1, True))
+        self.assertEqual(coerce_discrete_int(5, None, 4.5), (True, 5, False))
+        self.assertEqual(coerce_discrete_int(9, None, 4.5), (True, 5, True))
+        # Boolean input coerces to 0/1 rather than raising.
+        self.assertEqual(coerce_discrete_int(False), (True, 0, False))
+        self.assertEqual(coerce_discrete_int(True), (True, 1, False))
+
     def test_validator_rounds_int_and_emits_s016_on_overflow(self):
         res_round = compile_dsl("search synth\nnoise(seed: 2.5, octaves: 3).write(o0)\nrender(o0)\n")
         self.assertEqual(res_round["diagnostics"], [])

@@ -17,7 +17,7 @@ import threading
 from . import ops as _ops_mod
 from . import registry as _registry_mod
 
-_SHADERS_VERSION_RE = re.compile(r"^1(?:\.(?:0|[1-9][0-9]*)){0,2}$")
+_SHADERS_VERSION_RE = re.compile(r"^1(?:\.(?:0|[1-9][0-9]*)){0,2}\Z")
 _COMPILER_DIR = os.path.dirname(os.path.abspath(__file__))
 _PACKAGE_DIR = os.path.dirname(_COMPILER_DIR)
 DEFAULT_LEGACY_BUNDLES_DIR = os.path.join(_PACKAGE_DIR, "legacy_shaders")
@@ -36,7 +36,9 @@ class LegacyEditionError(RuntimeError):
 
 
 def is_valid_shaders_pragma(version) -> bool:
-    """True iff ``version`` matches ``^1(?:\\.(?:0|[1-9][0-9]*)){0,2}$``."""
+    """True iff ``version`` matches ``^1(?:\\.(?:0|[1-9][0-9]*)){0,2}`` to the end of the
+    string. Anchored with backslash-Z rather than a dollar sign, which would also accept a
+    trailing newline."""
     return isinstance(version, str) and bool(_SHADERS_VERSION_RE.match(version))
 
 
