@@ -1,5 +1,6 @@
 """Tests for 2.x renamed inputs, ALIAS_EOL_DATE (2028-06-01), MIGRATION_ENTRIES, and draw keys."""
 
+import copy
 import sys
 import unittest
 from pathlib import Path
@@ -158,6 +159,69 @@ class InputAliasAndMigrationTests(unittest.TestCase):
                     if k not in ("id", "source")
                 }
                 self.assertEqual(old_graph, canonical_graph)
+
+    def test_alias_and_draw_key_invariants_hold_for_every_entry(self):
+        ops.rebuild()
+        self.assertEqual(ops.get_param_aliases("no.such.effect"), {})
+        # Callers mutate the returned map; the catalogue must not be clobbered.
+        ops.get_param_aliases("points.flow")["fieldTex"] = "clobbered"
+        self.assertEqual(ops.get_param_aliases("points.flow"), {"fieldTex": "heightTex"})
+        kwargs = {"a": 1}
+        self.assertEqual(ops.resolve_param_aliases("no.such.effect", kwargs), [])
+        self.assertEqual(kwargs, {"a": 1})
+
+        # A renamed input maps back to its pre-rename draw key and is idempotent;
+        # an untouched input and an unknown op pass through unchanged.
+        self.assertEqual(migration.draw_key_param_name("classicNoisedeck.cellNoise", "cellSmooth"), "smooth")
+        self.assertEqual(migration.draw_key_param_name("synth.noise", "scaleX"), "scaleX")
+        self.assertEqual(migration.draw_key_param_name("no.such.op", "a"), "a")
+        self.assertEqual(migration.draw_key_effect_name("no.such.op"), "no.such.op")
+        for entry in migration.MIGRATION_ENTRIES:
+            if entry.get("kind") != "renameParam":
+                continue
+            op = entry["op"]
+            self.assertEqual(migration.draw_key_param_name(op, entry["to"]), entry["from"])
+            self.assertEqual(
+                migration.draw_key_param_name(op, migration.draw_key_param_name(op, entry["from"])),
+                entry["from"],
+            )
+
+        # A self-merge is not a move; a real move resolves forward to its target.
+        self.assertIsNone(migration.moved_effect_target("synth.noise"))
+        for entry in migration.MIGRATION_ENTRIES:
+            if entry.get("kind") not in ("renameEffect", "mergeEffect") or entry["from"] == entry["to"]:
+                continue
+            self.assertEqual(migration.draw_key_effect_name(entry["from"]), entry["from"])
+            self.assertEqual(migration.moved_effect_target(entry["from"]), entry["to"])
+
+        # Every migration rename is registered in the catalogue, and every
+        # catalogue alias targets a live input rather than an alias of itself.
+        by_op = {f"{d['namespace']}.{d['func']}": d for d in registry.all_effects()}
+        self.assertTrue(by_op)
+        for op, aliases in ops._PARAM_ALIASES.items():
+            definition = by_op[op]
+            served = migration.renamed_input_aliases_for(op)
+            for old_name, new_name in served.items():
+                self.assertEqual(aliases.get(old_name), new_name, op)
+            live = set(definition.get("textures") or {})
+            live |= set(definition.get("uniformLayout") or {})
+            live |= set(definition.get("globals") or {})
+            for old_name, new_name in aliases.items():
+                self.assertNotEqual(old_name, new_name, op)
+                self.assertNotIn(old_name, live, op)
+                self.assertIn(new_name, live, op)
+
+    def test_self_mapping_alias_preserves_the_live_value_and_is_silent(self):
+        # A catalogue alias that maps a name onto itself must not be treated as
+        # a rename: deleting the source key would drop the live argument value.
+        definition = copy.deepcopy([d for d in registry.all_effects()
+                                    if f"{d['namespace']}.{d['func']}" == "synth.noise"][0])
+        definition["paramAliases"] = {"scaleX": "scaleX", "oldName": "oldName"}
+        with ops.with_edition_tables(ops.build_edition_tables([definition])):
+            kwargs = {"scaleX": 2.0, "seed": 1}
+            warnings = ops.resolve_param_aliases("synth.noise", kwargs)
+        self.assertEqual(kwargs, {"scaleX": 2.0, "seed": 1})
+        self.assertEqual(warnings, [])
 
 
 if __name__ == "__main__":

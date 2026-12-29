@@ -403,6 +403,10 @@ def resolve_param_aliases(op_name: str, kwargs: dict):
         if old_name not in kwargs:
             continue
         new_name = aliases[old_name]
+        if new_name == old_name:
+            # A self-mapping alias has no canonical other name: renaming it
+            # would delete the live value instead of preserving it.
+            continue
         if new_name not in kwargs:
             kwargs[new_name] = kwargs[old_name]
         del kwargs[old_name]

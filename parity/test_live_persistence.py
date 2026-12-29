@@ -1,5 +1,6 @@
 """Persistent Blender-owned instance identity independent of display names."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -228,5 +229,111 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(source_for_instance(instance, max_chars=20), "noise()")
         instance.source = "x" * 21
         with self.assertRaises(ValueError): source_for_instance(instance, max_chars=20)
+
+    def test_source_mode_missing_input_and_size_boundaries(self):
+        # The default bound is live behaviour, not just the explicit one.
+        positive = [value for value in source_for_instance.__kwdefaults__.values()
+                    if isinstance(value, int)]
+        self.assertTrue(positive)
+        for value in positive:
+            self.assertGreater(value, 0)
+        with self.assertRaisesRegex(ValueError, "live size limit"):
+            source_for_instance(SimpleNamespace(source_mode="INLINE", source="x" * (positive[0] + 1)))
+        text = SimpleNamespace(source_mode="TEXT", text=None, filepath="")
+        with self.assertRaisesRegex(ValueError, "Text block"):
+            source_for_instance(text, max_chars=20)
+        empty = SimpleNamespace(source_mode="FILE", filepath="", text=None)
+        with self.assertRaisesRegex(ValueError, "DSL file"):
+            source_for_instance(empty, max_chars=20)
+        with self.assertRaisesRegex(ValueError, "invalid DSL source mode"):
+            source_for_instance(SimpleNamespace(source_mode="LINKED"), max_chars=20)
+        # Only the selected mode is read: a bogus filepath never traps INLINE/TEXT.
+        inline = SimpleNamespace(source_mode="INLINE", source="noise()", filepath="/nonexistent.dsl")
+        self.assertEqual(source_for_instance(inline, max_chars=20), "noise()")
+        block = SimpleNamespace(source_mode="TEXT", filepath="/nonexistent.dsl",
+                                text=SimpleNamespace(as_string=lambda: "noise()"))
+        self.assertEqual(source_for_instance(block, max_chars=20), "noise()")
+        # FILE sources are bounded at the exact limit, count a BOM out, and refuse
+        # the next character without slurping the whole file.
+        directory = Path(tempfile.mkdtemp())
+        exact = directory / "exact.dsl"
+        exact.write_text("x" * 20, encoding="utf-8")
+        self.assertEqual(len(source_for_instance(
+            SimpleNamespace(source_mode="FILE", filepath=str(exact)), max_chars=20)), 20)
+        over = directory / "over.dsl"
+        over.write_text("\ufeff" + "x" * 21, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "live size limit"):
+            source_for_instance(SimpleNamespace(source_mode="FILE", filepath=str(over)), max_chars=20)
+        bom = directory / "bom.dsl"
+        bom.write_text("\ufeff" + "x" * 20, encoding="utf-8")
+        self.assertEqual(source_for_instance(
+            SimpleNamespace(source_mode="FILE", filepath=str(bom)), max_chars=20), "x" * 20)
+
+    def test_binding_and_migration_boundaries_are_no_ops(self):
+        class Collection(list):
+            def add(self):
+                item = SimpleNamespace(binding_name="", image=None)
+                self.append(item)
+                return item
+            def remove(self, index):
+                del self[index]
+        config = SimpleNamespace(input_bindings=Collection())
+        # Clearing an absent binding must not invent one.
+        self.assertIsNone(set_image_binding(Scene(config), config, "absent", None))
+        self.assertEqual(len(config.input_bindings), 0)
+        with self.assertRaisesRegex(ValueError, "binding name is required"):
+            set_image_binding(Scene(config), config, "", SimpleNamespace(source="FILE"))
+        # A record with no legacy raw pointer is not migrated, even with a ref.
+        plain = {"output_image_ref": ""}
+        self.assertEqual(migrate_legacy_output_refs([Scene(plain)], images=[]), 0)
+        self.assertEqual(dict(plain), {"output_image_ref": ""})
+
+    def test_duplicate_binding_identity_repair_and_pack_guards(self):
+        class Collection(list):
+            def add(self):
+                item = SimpleNamespace(binding_name="", image=None)
+                self.append(item)
+                return item
+            def remove(self, index):
+                del self[index]
+        duplicate = SimpleNamespace(input_bindings=Collection())
+        duplicate.input_bindings.extend([
+            SimpleNamespace(binding_name="b0", image=object()),
+            SimpleNamespace(binding_name="b0", image=object()),
+        ])
+        with self.assertRaisesRegex(ValueError, "duplicate persisted input binding b0"):
+            set_image_binding(Scene(duplicate), duplicate, "b0", SimpleNamespace(source="FILE"))
+        self.assertEqual(len(duplicate.input_bindings), 2)
+
+        # Repair rewrites only the blank/duplicate identity and drops its stale
+        # raw Image pointer; a unique record keeps both identity and pointer.
+        blank = SimpleNamespace(instance_id="", output_image="stale")
+        unique = SimpleNamespace(instance_id="uniq", output_image="keep")
+        changed = ensure_unique_ids([Scene(blank, unique)])
+        self.assertEqual(changed, (blank,))
+        self.assertEqual(len(blank.instance_id), 32)
+        self.assertIsNone(blank.output_image)
+        self.assertEqual((unique.instance_id, unique.output_image), ("uniq", "keep"))
+        self.assertFalse(blank.instance_id in {c.instance_id for c in ensure_unique_ids([Scene(blank, unique)])})
+
+        # A non-float owned Image is neither resolved nor packed.
+        class Image(dict):
+            library = None
+            is_float = False
+            packed_file = None
+            packed = 0
+            def pack(self):
+                self.packed += 1
+        image = Image(noisemaker_owner="one", noisemaker_image_id="id")
+        config = SimpleNamespace(instance_id="one", output_image_ref="id",
+                                 output_image=image, pack_output=True)
+        with self.assertRaisesRegex(ValueError, "local float Image"):
+            resolve_output_image(config, images=[image])
+        self.assertEqual(pack_outputs_before_save([Scene(config)]), 0)
+        self.assertEqual(image.packed, 0)
+        image.is_float = True
+        self.assertEqual(pack_outputs_before_save([Scene(config)]), 1)
+        self.assertEqual(image.packed, 1)
+
 
 if __name__ == "__main__": unittest.main()
