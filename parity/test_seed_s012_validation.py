@@ -58,10 +58,12 @@ class SeedS012Tests(unittest.TestCase):
         self.assertEqual(diag["identifier"], "-1")
 
     def test_non_finite_values(self):
+        # A literal zero divisor is deferred by the parser and reported at that
+        # deferred node; the seed check never folds it to inf/NaN.
         diag = self.assert_s012("noise(_seed: 1/0).write(o0)\nrender(o0)")
-        self.assertEqual(diag["identifier"], "Infinity")
+        self.assertEqual(diag["identifier"], "[Binary]")
         diag = self.assert_s012("noise(_seed: 0/0).write(o0)\nrender(o0)")
-        self.assertEqual(diag["identifier"], "[Number]")
+        self.assertEqual(diag["identifier"], "[Binary]")
 
     def test_out_of_range_integer(self):
         self.assert_s012("noise(_seed: 4294967296).write(o0)\nrender(o0)")

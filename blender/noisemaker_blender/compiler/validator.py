@@ -142,6 +142,38 @@ def _freeze(node, depth=0, live=None):
     return repr(node)
 
 
+def _zero_divisor_number(node):
+    """Folded ``Number`` for a literal ``x / 0`` Binary, else ``None``.
+
+    The parser keeps a zero divisor as a deferred ``Binary`` so draw-time
+    evaluation can report it; ``substitute`` turns the literal form into the
+    Infinity/-Infinity/NaN Number it evaluates to.
+    """
+    if not isinstance(node, dict) or node.get("type") != "Binary" or node.get("op") != "/":
+        return None
+    left, right = node.get("left"), node.get("right")
+    if not isinstance(left, dict) or left.get("type") != "Number":
+        return None
+    if not isinstance(right, dict) or right.get("type") != "Number":
+        return None
+    lvalue, rvalue = left.get("value"), right.get("value")
+    if type(lvalue) not in (int, float) or type(rvalue) not in (int, float):
+        return None
+    lvalue, rvalue = float(lvalue), float(rvalue)
+    if rvalue != 0:
+        return None
+    if lvalue == 0 or math.isnan(lvalue):
+        result = math.nan
+    elif math.copysign(1, lvalue) == math.copysign(1, rvalue):
+        result = math.inf
+    else:
+        result = -math.inf
+    folded = {"type": "Number", "value": result}
+    if "loc" in node:
+        folded["loc"] = node["loc"]
+    return folded
+
+
 def _copy_let_marks(src, dst):
     for mark in _LET_MARKS:
         if mark in src and src[mark] is not None:
@@ -784,6 +816,25 @@ def validate(ast):
             mapped = dict(node)
             mapped["left"] = substitute(node.get("left"), resolving)
             mapped["right"] = substitute(node.get("right"), resolving)
+            folded = _zero_divisor_number(mapped)
+            if folded is not None:
+                # A literal zero divisor evaluates to Infinity/-Infinity/NaN, but
+                # only once substitution has made both sides literal Numbers.
+                # ``op`` goes with the operands so the result is a plain Number;
+                # ``loc`` and any let marks on the original Binary are kept.
+                mapped.pop("left")
+                mapped.pop("right")
+                mapped.pop("op")
+                mapped["type"] = "Number"
+                mapped["value"] = folded["value"]
+                _copy_let_marks(node, mapped)
+                return mapped
+            return mapped
+        if t == "ArrayLiteral":
+            # Elements are plain values that can hold a deferred literal
+            # division, so they go through substitution too.
+            mapped = dict(node)
+            mapped["elements"] = [substitute(el, resolving) for el in (node.get("elements") or [])]
             return mapped
         if t == "Unary":
             mapped = dict(node)
@@ -1328,8 +1379,12 @@ def validate(ast):
             return
         own = None
         if "_seed" in kwargs:
-            own = draws.seed_value(kwargs["_seed"])
-            if draws.contains_random(kwargs["_seed"]):
+            # seed_value() rejects non-integers on its own, so a zero-divisor
+            # Binary only needs containment checks here (literal -> S012,
+            # random -> S013), never a folded substitute.
+            seed_node = kwargs["_seed"]
+            own = draws.seed_value(seed_node)
+            if draws.contains_random(seed_node):
                 push_diag("S013", use, "A random call cannot set _seed: it must be a literal")
             elif own is None:
                 push_diag("S012", use, "_seed must be a whole number from 0 to 4294967295")
@@ -1776,6 +1831,9 @@ def validate(ast):
                         if draws.contains_random(own_seed_node):
                             push_diag("S013", original, "A random call cannot set _seed: it must be a literal")
                         else:
+                            # The raw kwarg is checked: a literal zero divisor stays
+                            # a deferred Binary, so it is reported as S012 at the
+                            # node (identifier ``[Binary]``) rather than folded.
                             parsed_seed = draws.seed_value(own_seed_node)
                             if parsed_seed is None:
                                 at = own_seed_node if (isinstance(own_seed_node, dict) and own_seed_node.get("loc")) else original

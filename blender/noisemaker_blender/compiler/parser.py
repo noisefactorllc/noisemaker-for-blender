@@ -1559,7 +1559,15 @@ def _parse_tokens(tokens, options=None):
         while peek()["type"] in operators:
             op = advance()["type"]
             right = operand()
-            if is_deferred(node) or is_deferred(right):
+            # A zero divisor is never folded: division by zero stays a Binary so
+            # inf/NaN surface from the deferred evaluators, not the parser.
+            zero_divisor = (
+                op == "SLASH"
+                and not is_deferred(node)
+                and not is_deferred(right)
+                and to_number(right) == 0
+            )
+            if is_deferred(node) or is_deferred(right) or zero_divisor:
                 node = {"type": "Binary", "op": operators[op], "left": node, "right": right, **expression_loc(node)}
             else:
                 node = {"type": "Number", "value": _js_binary_number(to_number(node), to_number(right), op),

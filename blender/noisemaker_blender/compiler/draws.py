@@ -78,8 +78,12 @@ def contains_random(node):
         return any(contains_random(child) for child in node)
     if not isinstance(node, dict):
         return False
-    if node.get("type") in ("Random", "Binary", "Unary"):
+    if node.get("type") == "Random":
         return True
+    if node.get("type") == "Binary":
+        return contains_random(node.get("left")) or contains_random(node.get("right"))
+    if node.get("type") == "Unary":
+        return contains_random(node.get("arg"))
     if node.get("type") == "Call":
         return node.get("name") in ("vec2", "vec3", "vec4") and (
             contains_random(node.get("args"))
