@@ -242,6 +242,28 @@ def parse(tokens, options=None):
         while peek().get("type") == "COMMENT":
             advance()
 
+    def peek_kwarg_shape(start=None):
+        """``IDENT COLON`` lookahead that, like whitespace, tolerates comments.
+
+        A block comment separates tokens exactly like whitespace, so
+        ``f(k/*c*/: v)`` must be recognised as a keyword argument just like
+        ``f(k : v)``. Returns ``(key_token, colon_token)`` or None.
+        """
+        idx = state["current"] if start is None else start
+        key = tok_at(idx)
+        if key is None or key.get("type") != "IDENT":
+            return None
+        idx += 1
+        while True:
+            colon = tok_at(idx)
+            if colon is not None and colon.get("type") == "COMMENT":
+                idx += 1
+                continue
+            break
+        if colon is not None and colon.get("type") == "COLON":
+            return key, colon
+        return None
+
     expr_start_tokens = frozenset([
         "PLUS", "MINUS", "NUMBER", "HEX", "FUNC", "STRING",
         "IDENT", "OUTPUT_REF", "SOURCE_REF", "VOL_REF", "GEO_REF", "MESH_REF",
@@ -664,6 +686,10 @@ def parse(tokens, options=None):
                     t,
                 )
             advance()  # consume 'search'
+            # A block comment separates tokens exactly like whitespace, and the
+            # canonical parser collects comments at this site, so 'search/*c*/synth'
+            # is the same program as 'search synth'.
+            skip_comments()
             namespaces = []
 
             def validate_namespace(token):
@@ -685,8 +711,17 @@ def parse(tokens, options=None):
             advance()
             validate_namespace(first_token)
             namespaces.append(first_token["lexeme"])
-            while peek()["type"] == "COMMA":
+            while True:
+                # Comments are trivia: 'search synth/*c*/,/*c*/filter' is the same
+                # program as 'search synth, filter'. Restore the cursor when no
+                # comma follows so the comments stay available to the next statement.
+                saved_pos = state["current"]
+                skip_comments()
+                if peek()["type"] != "COMMA":
+                    state["current"] = saved_pos
+                    break
                 advance()  # consume ','
+                skip_comments()
                 ns_token = peek()
                 if ns_token["type"] not in namespace_token_types:
                     raise parser_error(
@@ -1212,17 +1247,14 @@ def parse(tokens, options=None):
         if peek()["type"] != "RPAREN":
             if peek()["type"] == "STRING":
                 kwargs["name"] = {"type": "String", "value": advance()["lexeme"]}
-            elif peek()["type"] == "IDENT" and (
-                tok_at(state["current"] + 1) is not None
-                and tok_at(state["current"] + 1).get("type") == "COLON"
-            ):
-                while peek()["type"] == "IDENT" and (
-                    tok_at(state["current"] + 1) is not None
-                    and tok_at(state["current"] + 1).get("type") == "COLON"
-                ):
+            elif peek_kwarg_shape() is not None:
+                while peek_kwarg_shape() is not None:
+                    skip_comments()
                     key_token = advance()
                     key = key_token["lexeme"]
+                    skip_comments()
                     advance()  # consume ':'
+                    skip_comments()  # comment between ':' and the value is trivia
                     if peek()["type"] != "STRING":
                         raise parser_error(
                             "P006",
@@ -1243,17 +1275,17 @@ def parse(tokens, options=None):
                             key_token,
                         )
                     kwargs[key] = {"type": "String", "value": val}
+                    skip_comments()
                     if peek()["type"] == "COMMA":
                         advance()  # consume ','
-                    elif peek()["type"] == "IDENT" and (
-                        tok_at(state["current"] + 1) is not None
-                        and tok_at(state["current"] + 1).get("type") == "COLON"
-                    ):
+                        skip_comments()
+                    elif peek_kwarg_shape() is not None:
                         report_arg_issue(
                             "P010",
                             f"Missing ',' between subchain arguments {loc_suffix(peek())}",
                             peek(),
                         )
+            skip_comments()
         expect("RPAREN", "Expect ')' after subchain arguments")
 
         expect("LBRACE", "Expect '{' to start subchain body")
@@ -1323,8 +1355,7 @@ def parse(tokens, options=None):
         skip_comments()
         if peek()["type"] != "RPAREN":
             while True:
-                nxt = tok_at(state["current"] + 1)
-                if peek()["type"] == "IDENT" and nxt is not None and nxt.get("type") == "COLON":
+                if peek_kwarg_shape() is not None:
                     keyword = True
                     parse_kwarg(kwargs)
                 else:
@@ -1645,8 +1676,13 @@ def parse(tokens, options=None):
         return node["value"]
 
     def parse_kwarg(obj):
-        key = expect("IDENT", "Expected identifier")["lexeme"]
+        key_token, _colon = peek_kwarg_shape()
+        if key_token is None:
+            expect("IDENT", "Expected identifier")  # raises the reference diagnostic
+        advance()  # key
+        skip_comments()
         expect("COLON", "Expect ':'")
+        key = key_token["lexeme"]
         skip_comments()
         if peek()["type"] not in expr_start_tokens:
             t = peek()
