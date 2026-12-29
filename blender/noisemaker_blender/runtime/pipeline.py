@@ -878,6 +878,31 @@ def _record_dimension_fallback(spec, screen_size, diagnostics, warned):
     })
 
 
+_PARSE_FLOAT_RE = re.compile(
+    r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _parse_float_prefix(text):
+    """Parse ``text`` the way JS ``parseFloat`` does.
+
+    ``parseFloat`` consumes the longest leading numeric literal and ignores
+    whatever follows (``"50abc"`` -> 50), has no hex or underscore forms
+    (``"0x10"`` -> 0, ``"1_0"`` -> 1), and returns NaN when no literal
+    starts the string. Python's ``float`` is stricter *and* looser in the
+    wrong places: it rejects the trailing garbage outright yet accepts
+    ``"1_0"`` as 10. Returns ``None`` for a NaN result, matching how the caller
+    treats an unparsable percentage.
+    """
+    match = _PARSE_FLOAT_RE.match(text.lstrip())
+    if match is None:
+        return None
+    try:
+        parsed = float(match.group(0))
+    except ValueError:  # pragma: no cover - the regex already guarantees a literal
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
 def _finite_dimension_number(value):
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return False
@@ -944,11 +969,9 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
         if spec in ("screen", "auto", "input", "resolution"):
             return _floor_dimension(screen_size, floor)
         if spec.endswith("%"):
-            try:
-                percent = float(spec[:-1])
-            except ValueError:
-                percent = None
-            if not _finite_dimension_number(percent):
+            # Reference: max(1, floor(screenSize * parseFloat(spec) / 100)).
+            percent = _parse_float_prefix(spec[:-1])
+            if percent is None:
                 _record_dimension_fallback(spec, screen_size, diagnostics, warned)
                 return _floor_dimension(screen_size, floor)
             return _floor_dimension(screen_size * percent / 100.0, floor)
@@ -1025,10 +1048,13 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
                 return _floor_dimension(screen_size, floor)
             clamp = spec.get("clamp")
             if isinstance(clamp, dict):
-                if _finite_dimension_number(clamp.get("min")):
-                    computed = max(clamp["min"], computed)
-                if _finite_dimension_number(clamp.get("max")):
-                    computed = min(clamp["max"], computed)
+                # Same early-return order as reference/02-validator.md §2.1: a
+                # firing min wins and max is not consulted, so an inverted
+                # {min, max} pair resolves to min instead of to the later max.
+                if _finite_dimension_number(clamp.get("min")) and computed < clamp["min"]:
+                    computed = clamp["min"]
+                elif _finite_dimension_number(clamp.get("max")) and computed > clamp["max"]:
+                    computed = clamp["max"]
             return _floor_dimension(computed, floor)
     # An unknown object form (no param/screenDivide/scale key) keeps the
     # historical screen-size fallback but records it; an absent spec

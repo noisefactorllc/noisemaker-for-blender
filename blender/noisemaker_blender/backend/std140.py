@@ -20,7 +20,15 @@ from ..compiler.discrete_int import DISCRETE_INT_LIMIT, round_discrete_canonical
 def _pack_discrete_int(value, name: str) -> int:
     if isinstance(value, bool):
         return 1 if value else 0
-    num = float(value)
+    try:
+        num = float(value)
+    except OverflowError:
+        # An unbounded Python int past the binary64 range has no Number value
+        # at all; report it as out-of-range instead of leaking OverflowError.
+        raise ValueError(
+            "Integer uniform '%s' value %r exceeds exact range (-%d, %d)"
+            % (name, value, DISCRETE_INT_LIMIT, DISCRETE_INT_LIMIT)
+        )
     if not np.isfinite(num) or abs(num) >= DISCRETE_INT_LIMIT:
         raise ValueError(
             "Integer uniform '%s' value %r exceeds exact range (-%d, %d)"

@@ -89,6 +89,81 @@ class DiscreteIntTests(unittest.TestCase):
         for bad in (float("nan"), float("inf"), float("-inf"), 1e308):
             self.assertEqual(coerce_discrete_int(bad), (False, None, False), repr(bad))
 
+    def test_python_ints_beyond_the_double_range_never_leak_overflow_error(self):
+        # Python ints are unbounded, so a value larger than the binary64 range
+        # (10**400) cannot go through float()/math.isfinite() at all. The
+        # contract is still "outside the exact range", reported the same way as
+        # any other out-of-range value -- never an OverflowError out of a
+        # predicate, a coercion, a pack, or a frame resolution.
+        huge = 10 ** 400
+        for value in (huge, -huge):
+            with self.subTest(value="huge" if value > 0 else "-huge"):
+                self.assertIs(is_valid_discrete_int_bound(value), False)
+                self.assertEqual(coerce_discrete_int(value), (False, None, False))
+                with self.assertRaises(ValueError):
+                    std140.pack([("INT", "a")], {"a": value})
+                with self.assertRaises(ValueError):
+                    std140.pack([("IVEC2", "v")], {"v": [value, 1]})
+        # Only the clamped result is uploaded for a frame value. A Python int
+        # past the binary64 range is an infinity in Number terms, so it is
+        # rejected exactly like an authored Infinity frame value.
+        binding = {"fn": {"_state": "frame"}, "min": 1, "max": 10}
+        with self.assertRaises(ValueError):
+            resolve_uniform_value(binding, 0, {"type": "int", "min": 1, "max": 10},
+                                  frame_state={"frame": huge})
+
+    def test_bounds_beyond_the_double_range_clamp_without_overflow(self):
+        # The same unbounded-int trap sits in the clamp path: converting an
+        # authored min/max to float raises OverflowError for 10**400. A bound
+        # that large is not a clamp target the result could ever satisfy, so it
+        # must fall out of the existing exact-range check as (False, None,
+        # False) -- never an OverflowError out of a coercion.
+        huge = 10 ** 400
+        self.assertEqual(coerce_discrete_int(5, huge, None), (False, None, False))
+        self.assertEqual(coerce_discrete_int(5, None, -huge), (False, None, False))
+        # A bound beyond the range on the other side is simply inert.
+        self.assertEqual(coerce_discrete_int(5, None, huge), (True, 5, False))
+        self.assertEqual(coerce_discrete_int(5, -huge, None), (True, 5, False))
+        # Finite bounds keep the documented rounding rule.
+        self.assertEqual(coerce_discrete_int(0, 0.6, None), (True, 1, True))
+        self.assertEqual(coerce_discrete_int(9, None, 4.5), (True, 5, True))
+        # An infinite bound is the same trap one step in: int(inf) raises.
+        self.assertEqual(
+            coerce_discrete_int(5, float("inf"), None), (False, None, False))
+        self.assertEqual(
+            coerce_discrete_int(5, None, float("-inf")), (False, None, False))
+
+    def test_non_numeric_bounds_are_inert_like_the_reference_clamp(self):
+        # reference/02-validator.md §2.1: min/max "are only applied when they
+        # are numbers". A string/list/dict/bool authored where a bound belongs
+        # must leave the value unclamped, not raise TypeError out of the
+        # coercion (which then escapes the pipeline's frame-function path).
+        for bound in ("10", "4", [], [4], {}, {"min": 1}, True, False):
+            with self.subTest(bound=bound):
+                self.assertEqual(coerce_discrete_int(5, bound, None), (True, 5, False))
+                self.assertEqual(coerce_discrete_int(5, None, bound), (True, 5, False))
+                self.assertEqual(
+                    coerce_discrete_int(5, bound, bound, True), (True, 5, False))
+        # A usable number on the other side still clamps.
+        self.assertEqual(coerce_discrete_int(5, "1", 4), (True, 4, True))
+        self.assertEqual(coerce_discrete_int(5, 6, "9"), (True, 6, True))
+
+    def test_inverted_bounds_follow_the_reference_clamp_early_return(self):
+        # reference/02-validator.md §2.1: clamp tests min first and returns it,
+        # so max is never reached when min already fires (and vice versa).
+        # Applying both bounds in sequence instead silently lands on the wrong
+        # end: min=10/max=2 would return 2 for every input below max.
+        self.assertEqual(coerce_discrete_int(5, 10, 2), (True, 10, True))
+        self.assertEqual(coerce_discrete_int(0, 10, 2), (True, 10, True))
+        self.assertEqual(coerce_discrete_int(-4, 10, 2), (True, 10, True))
+        # Above min: min is inert, so max applies normally.
+        self.assertEqual(coerce_discrete_int(11, 10, 2), (True, 2, True))
+        self.assertEqual(coerce_discrete_int(1, 10, 2), (True, 10, True))
+        # With inverted bounds some bound always fires, so the reference never
+        # returns the value untouched: 6 > max 5 fires; 5 is already min.
+        self.assertEqual(coerce_discrete_int(6, 7, 5), (True, 7, True))
+        self.assertEqual(coerce_discrete_int(5, 7, 5), (True, 7, True))
+
     def test_clamp_flags_only_when_the_rounded_value_moves(self):
         # Negative half rounds toward +infinity, so -0.5 needs no clamp at min 0.
         self.assertEqual(coerce_discrete_int(-0.5, 0, None), (True, 0, False))
@@ -218,6 +293,34 @@ class StoredIntFrameFunctionTests(unittest.TestCase):
                 render_pass, 0, {}, frame_state={"frame": 3}
             )
             self.assertIs(effective["uniforms"]["stateSize"], wrapper, extra)
+
+
+class FrameBoundTypeTests(unittest.TestCase):
+    """A malformed bound in the spec must not escape the frame resolution stage."""
+
+    def test_non_numeric_spec_bounds_still_resolve_the_frame_value(self):
+        # The compressor builds uniformSpecs from manifest min/max, but a
+        # hand-authored graph (or a JSON round-trip) can put a string where a
+        # bound belongs. The reference clamp treats that as "no bound"; the
+        # pipeline resolved it by raising TypeError out of _resolve_pass_uniforms.
+        render_pass = {
+            "uniforms": {"octaves": {"fn": {"_state": "frame"}}},
+            "uniformSpecs": {"octaves": {"type": "int", "min": "1", "max": "10"}},
+        }
+        effective = _resolve_pass_uniforms(
+            render_pass, 0, {}, frame_state={"frame": 5}
+        )
+        self.assertEqual(effective["uniforms"]["octaves"], 5)
+
+    def test_numeric_spec_bounds_still_clamp_the_frame_value(self):
+        render_pass = {
+            "uniforms": {"octaves": {"fn": {"_state": "frame"}}},
+            "uniformSpecs": {"octaves": {"type": "int", "min": 1, "max": 3}},
+        }
+        effective = _resolve_pass_uniforms(
+            render_pass, 0, {}, frame_state={"frame": 9}
+        )
+        self.assertEqual(effective["uniforms"]["octaves"], 3)
 
 
 class FuncExpressionTests(unittest.TestCase):
