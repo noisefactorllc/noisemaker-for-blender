@@ -953,7 +953,11 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
                 return _floor_dimension(screen_size, floor)
             return _floor_dimension(screen_size * percent / 100.0, floor)
         _record_dimension_fallback(spec, screen_size, diagnostics, warned)
-        return screen_size
+        # The unknown-form fallback is still a screen size, so it takes the
+        # same int/floor/max(minimum) treatment as the recognized 'screen'
+        # form above; returning screen_size raw leaked a float (and ignored
+        # `minimum`) for specs the very next branch floors.
+        return _floor_dimension(screen_size, floor)
     if isinstance(spec, dict):
         if spec.get("param") is not None:
             val = _dimension_uniform(uniforms, spec["param"],

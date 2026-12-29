@@ -90,10 +90,46 @@ class TestDimensionDiagnostics(unittest.TestCase):
         self.assertEqual(record["spec"], "zoom")
         self.assertEqual(record["fallback"], "screen")
 
+    def test_the_validator_keywords_floor_a_fractional_screen_like_screen_does(self):
+        # 'input'/'resolution' are recognized forms (no diagnostic), yet a
+        # fractional screen size must still resolve to the same floored int
+        # the 'screen' keyword produces — an int is what GPUOffScreen gets.
+        for spec in ("screen", "auto", "input", "resolution"):
+            with self.subTest(spec=spec):
+                self.assertEqual(resolve_dimension(spec, 256.7), 256)
+                self.assertIsInstance(resolve_dimension(spec, 256.7), int)
+        self.assertEqual(self.collector.records, [])
+
     def test_unknown_object_form_records_the_serialized_spec(self):
         self.assertEqual(self.resolve({"wat": 1}), 256)
         self.assertEqual(len(self.collector.records), 1)
         self.assertEqual(self.collector.records[0]["spec"], '{"wat": 1}')
+
+    def test_unknown_string_fallback_matches_the_screen_keyword_contract(self):
+        # Invariant: every non-numeric, non-param/screenDivide/scale form
+        # resolves to a screen-sized int that honours `minimum` — the same
+        # contract the recognized 'screen' keyword keeps. The unknown-form
+        # branch used to `return screen_size` raw, so a float screen size
+        # (Blender's resolution_percentage math yields ints, but a caller or
+        # a %-derived screen can be fractional) leaked a float into
+        # GPUOffScreen(w, h) and dropped the `minimum` clamp.
+        for spec in ("zoom", "banana"):
+            for screen in (256, 256.7):
+                with self.subTest(spec=spec, screen=screen):
+                    resolved = self.resolve(spec, screen)
+                    self.assertIsInstance(resolved, int)
+                    # Floor, not round/truncate-toward-zero: 256.7 -> 256.
+                    self.assertEqual(resolved, 256)
+                    self.assertEqual(resolved, resolve_dimension("screen", screen))
+        for spec in ("zoom", {"wat": 1}):
+            with self.subTest(spec=spec):
+                # minimum is honoured by the fallback, as by 'screen'.
+                self.assertEqual(resolve_dimension(spec, 4, minimum=16), 16)
+                self.assertEqual(resolve_dimension("screen", 4, minimum=16), 16)
+        self.assertEqual(self.collector.records and
+                         self.collector.records[0]["code"],
+                         "ERR_DIMENSION_FALLBACK",
+                         "flooring the fallback must not silence its diagnostic")
 
     def test_known_object_forms_add_no_diagnostic(self):
         self.assertEqual(self.resolve({"param": "n", "default": 64}), 64)

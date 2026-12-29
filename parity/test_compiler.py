@@ -2010,8 +2010,19 @@ class CompilerTests(unittest.TestCase):
         # String
         self.assertEqual(resolve_dimension("screen", 256), 256)
         self.assertEqual(resolve_dimension("auto", 256), 256)
+        self.assertEqual(resolve_dimension("input", 256), 256)
+        self.assertEqual(resolve_dimension("resolution", 256), 256)
         self.assertEqual(resolve_dimension("50%", 256), 128)
         self.assertEqual(resolve_dimension("25%", 256), 64)
+
+        # Every string form, recognized or unknown, resolves to the same
+        # floored int a fractional screen size implies (what GPUOffScreen
+        # receives); the unknown form only adds the fallback diagnostic.
+        for spec in ("screen", "auto", "input", "resolution", "zoom", "banana"):
+            with self.subTest(spec=spec):
+                resolved = resolve_dimension(spec, 256.7)
+                self.assertIsInstance(resolved, int)
+                self.assertEqual(resolved, 256)
 
         # Dict with param
         self.assertEqual(resolve_dimension({"param": "foo", "default": 32}, 256, {}), 32)
@@ -2025,6 +2036,19 @@ class CompilerTests(unittest.TestCase):
 
         # Dict with scale
         self.assertEqual(resolve_dimension({"scale": 0.5}, 256), 128)
+
+        # Boundary: the unknown string/object fallback inherits the same
+        # minimum clamp and degenerate-screen guard as 'screen', and a huge
+        # fractional screen floors instead of overflowing int().
+        for spec in ("zoom", {"wat": 1}, "screen"):
+            with self.subTest(spec=spec):
+                self.assertEqual(resolve_dimension(spec, 4, minimum=16), 16)
+                self.assertEqual(resolve_dimension(spec, 0), 1)
+                self.assertEqual(resolve_dimension(spec, -3), 1)
+                self.assertEqual(resolve_dimension(spec, float("inf")), 1)
+        # A huge fractional screen floors to the float's exact integer value
+        # instead of raising OverflowError out of int(math.floor(...)).
+        self.assertEqual(resolve_dimension("zoom", 1e300), math.floor(1e300))
 
 
 class NonFiniteNumericTests(unittest.TestCase):
