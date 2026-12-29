@@ -745,12 +745,20 @@ def parse(tokens, options=None):
         directives = {}
         directive_codes = {"seed": "P011", "gamut": "P012", "migration": "P013"}
 
+        def next_significant_tok(idx):
+            """First non-COMMENT token at or after ``idx`` (comments are trivia)."""
+            tok = tok_at(idx)
+            while tok is not None and tok.get("type") == "COMMENT":
+                idx += 1
+                tok = tok_at(idx)
+            return tok
+
         def parse_header_directive():
             t = peek()
             name = t["lexeme"]
             if t["type"] != "IDENT" or name not in directive_codes:
                 return False
-            if (tok_at(state["current"] + 1) or {}).get("type") in ("LPAREN", "DOT"):
+            if (next_significant_tok(state["current"] + 1) or {}).get("type") in ("LPAREN", "DOT"):
                 return False
             code = directive_codes[name]
             if name in directives:
@@ -760,6 +768,7 @@ def parse(tokens, options=None):
             if program_search_order["value"] is None:
                 raise parser_error(code, f"'{name}' directive must follow the search directive {loc_suffix(t)}", t)
             advance()
+            skip_comments()
             token = peek()
             value = token["lexeme"]
             if name == "gamut":
