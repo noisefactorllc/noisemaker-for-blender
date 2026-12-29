@@ -147,8 +147,17 @@ def expand_palette(index):
 
     Returns a dict with ``paletteOffset``/``paletteAmp``/``paletteFreq``/
     ``palettePhase`` (3-element lists) and ``paletteMode`` (int), or ``None`` if
-    the index is out of range (including <= 0), mirroring the reference.
+    the index is out of range (including <= 0) or is not integral, mirroring the
+    reference's null return for an entry that does not exist.
     """
+    # A non-numeric or fractional index names no PALETTES entry, so it expands to
+    # nothing instead of raising out of the expander (bool is not a palette id).
+    if isinstance(index, bool) or not isinstance(index, (int, float)):
+        return None
+    if isinstance(index, float):
+        if not index.is_integer():
+            return None
+        index = int(index)
     if index <= 0 or index > len(_PALETTES):
         return None
 
