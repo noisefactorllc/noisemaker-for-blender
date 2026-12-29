@@ -887,6 +887,20 @@ def _finite_dimension_number(value):
         return False
 
 
+def _dimension_uniform(uniforms, name, default=None):
+    """Look up a dimension spec's named uniform.
+
+    A malformed spec may author a non-string, unhashable name (a list or
+    dict) for ``param``/``screenDivide``; that is treated as an absent
+    uniform instead of raising ``TypeError: unhashable type`` out of the
+    dimension stage.
+    """
+    try:
+        return uniforms.get(name, default)
+    except TypeError:
+        return default
+
+
 def _transform_dimension_number(value, spec):
     try:
         if spec.get("multiply") is not None:
@@ -942,7 +956,8 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
         return screen_size
     if isinstance(spec, dict):
         if spec.get("param") is not None:
-            val = uniforms.get(spec["param"], spec.get("default", spec.get("paramDefault", 64)))
+            val = _dimension_uniform(uniforms, spec["param"],
+                                     spec.get("default", spec.get("paramDefault", 64)))
             if not _finite_dimension_number(val):
                 # Fall back for legacy wrappers and other nonnumeric values.
                 if _finite_dimension_number(spec.get("default")):
@@ -957,20 +972,44 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
                     else:
                         val = _transform_dimension_number(spec.get("paramDefault", 64), spec)
             if (spec.get("power") is not None or spec.get("multiply") is not None) \
-                    and uniforms.get(spec["param"]) is None and _finite_dimension_number(spec.get("default")):
+                    and _dimension_uniform(uniforms, spec["param"]) is None and _finite_dimension_number(spec.get("default")):
                 val = spec["default"]
             return _floor_dimension(val, floor)
         if spec.get("screenDivide") is not None:
-            div = uniforms.get(spec["screenDivide"], spec.get("default", 1)) or 1
-            # A non-numeric divisor (e.g. a legacy wrapper uniform) uses the
-            # authored numeric default, as it always has; if that default is
-            # itself non-finite/zero the divisor degrades to 1 so the division
-            # below can never raise ZeroDivisionError.
-            if not _finite_dimension_number(div):
-                div = spec.get("default", 1) or 1
-                if not _finite_dimension_number(div) or div == 0:
-                    div = 1
-            return _floor_dimension(round(screen_size / div), floor)
+            # Reference: `divisor = uniforms[k] ?? default ?? 1`. `??` is
+            # nullish, so an absent key AND a null value both fall through to
+            # the authored default; only a non-nullish value wins. A missing
+            # key already looks up as None, so both cases take the same path
+            # instead of letting a null value short-circuit to the `?? 1`.
+            div = _dimension_uniform(uniforms, spec["screenDivide"])
+            if div is None:
+                div = spec.get("default")
+            if div is None:
+                div = 1
+            if div == 0:  # also catches False, which is numerically zero
+                # A zero divisor cannot divide and is not nullish, so it does
+                # not inherit the default; it degrades to 1 and the screen
+                # size passes through, as it always has.
+                div = 1
+            elif not _finite_dimension_number(div):
+                # A non-numeric divisor (a legacy wrapper, a string, or the
+                # bool True) uses the authored numeric default; a degenerate
+                # default degrades to 1 so the division below can never raise
+                # ZeroDivisionError.
+                default = spec.get("default")
+                div = default if _finite_dimension_number(default) and default != 0 else 1
+            # The reference is JS ``Math.round(screenSize / divisor)``:
+            # half-UP (floor(x + 0.5)), not Python's round-half-to-even,
+            # which disagrees on exact .5 quotients (17/2 -> 8 vs 9).
+            # A quotient of 0 (tiny divisor, huge screen) or a non-finite
+            # quotient overflows int(); both degrade to the floor.
+            try:
+                quotient = screen_size / div
+            except (ArithmeticError, TypeError, ValueError):
+                quotient = None
+            if not _finite_dimension_number(quotient):
+                return floor
+            return _floor_dimension(math.floor(quotient + 0.5), floor)
         if spec.get("scale") is not None:
             # A non-finite NaN/inf scale raises ValueError/OverflowError out of
             # math.floor; a non-numeric scale raises TypeError. All three fall
