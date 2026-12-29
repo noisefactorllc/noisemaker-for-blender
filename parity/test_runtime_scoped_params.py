@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender"))
 
-from noisemaker_blender.compiler import compile_graph  # noqa: E402
+from noisemaker_blender.compiler import compile_graph, ops, registry  # noqa: E402
 from noisemaker_blender.runtime.session import Program, RenderSession  # noqa: E402
 
 
@@ -95,6 +95,65 @@ class ScopedRuntimeParameterTests(unittest.TestCase):
         self.assertEqual(invalidation, "resource")
         self.assertEqual(session.backend.uniforms["volumeSize_chain_2"], 32,
                          "the chain source's own write sizes the whole chain")
+
+    def test_two_instances_of_one_effect_keep_independent_scoped_sizes(self):
+        source = ('search user\n'
+                  'simA(_id: "pond").simA(_id: "lake").write(o0)\nrender(o0)\n')
+        element = {
+            "starter": True,
+            "textures": {
+                "global_buf": {"width": {"param": "grid", "default": 64}, "height": 64, "format": "rgba16f"},
+                "scratch": {"width": 64, "height": 64, "format": "rgba16f"},
+            },
+            "globals": {"grid": {"type": "int", "default": 64, "uniform": "grid"}},
+            "shaders": {"main": {"glsl": "void main(){}"}},
+            "passes": [
+                {"name": "p0", "program": "main", "inputs": {"b": "global_buf"}, "outputs": {"fragColor": "scratch"}},
+                {"name": "p1", "program": "main", "inputs": {"s": "scratch"}, "outputs": {"fragColor": "outputTex"}},
+            ],
+        }
+        registry.load(force=True)
+        ops.rebuild()
+        try:
+            ops.register_portable_effect(dict(element, name="simA", func="simA", namespace="user"))
+            program = Program.from_graph(source, compile_graph(source))
+            session = RenderSession(program, size=256, backend_factory=RecordingBackend)
+
+            pond, lake = "id_pond@user.simA", "id_lake@user.simA"
+            self.assertEqual(session.backend.uniforms["grid_" + pond], 64)
+            self.assertEqual(session.backend.uniforms["grid_" + lake], 64)
+            self.assertEqual(session.graph.textures["global_buf_" + pond]["width"]["param"], "grid_" + pond)
+            self.assertEqual(session.graph.textures["global_buf_" + lake]["width"]["param"], "grid_" + lake)
+
+            self.assertEqual(session.set_parameter("user.simA#1.grid", 32), "resource")
+            self.assertEqual(session.backend.uniforms["grid_" + lake], 32)
+            self.assertEqual(session.backend.uniforms["grid_" + pond], 64,
+                             "resizing one instance must leave its sibling at its own size")
+            self.assertEqual(session.backend.uniforms["grid"], 32)
+
+            # The same key in the other direction resolves to the first
+            # occurrence's own scoped uniform, not back onto the sibling.
+            self.assertEqual(session.set_parameter("user.simA#0.grid", 16), "resource")
+            self.assertEqual(session.backend.uniforms["grid_" + pond], 16)
+            self.assertEqual(session.backend.uniforms["grid_" + lake], 32,
+                             "a second scoped write must not follow the sibling")
+            scoped_passes = [p for p in session.graph.passes if p.get("scopedParams")]
+            self.assertEqual([[p["stepIndex"], p["scopedParams"]["grid"],
+                               p["uniforms"][p["scopedParams"]["grid"]]] for p in scoped_passes],
+                             [[0, "grid_id_pond@user.simA", 16],
+                              [0, "grid_id_pond@user.simA", 16],
+                              [1, "grid_id_lake@user.simA", 32],
+                              [1, "grid_id_lake@user.simA", 32]])
+
+            # Occurrences are the ones the graph actually contains; one past
+            # the last instance is not a scoped-parameter target.
+            with self.assertRaises(KeyError):
+                session.set_parameter("user.simA#2.grid", 8)
+            self.assertEqual(session.backend.uniforms["grid_" + pond], 16)
+            self.assertEqual(session.backend.uniforms["grid_" + lake], 32)
+        finally:
+            registry.load(force=True)
+            ops.rebuild()
 
 
 if __name__ == "__main__":

@@ -216,6 +216,69 @@ class StateScopeTests(unittest.TestCase):
             "stateSize_node_1",
         )
 
+    def test_duplicate_element_id_falls_back_to_the_shared_surface(self):
+        for name in ("simA", "simB"):
+            self._register({
+                "name": name,
+                "func": name,
+                "namespace": "user",
+                "starter": True,
+                "textures": {
+                    "global_buf": {"width": {"param": "grid", "default": 64}, "height": 64, "format": "rgba16f"},
+                    "scratch": {"width": 64, "height": 64, "format": "rgba16f"},
+                },
+                "globals": {"grid": {"type": "int", "default": 64, "uniform": "grid"}},
+                "shaders": {"main": {"glsl": "void main(){}"}},
+                "passes": [
+                    {"name": "p0", "program": "main", "inputs": {"b": "global_buf"}, "outputs": {"fragColor": "scratch"}},
+                    {"name": "p1", "program": "main", "inputs": {"s": "scratch"}, "outputs": {"fragColor": "outputTex"}},
+                ],
+            })
+
+        compiled = compile_dsl('search user\nsimA(_id: "pond").simA(_id: "pond").write(o0)\nrender(o0)\n')
+        self.assertEqual([d.get("code") for d in compiled["diagnostics"]], ["S010"])
+        exp = expand(compiled)
+
+        # The first occurrence owns the id-keyed state. The duplicate keeps no
+        # state of its own and must never write into the owner's private
+        # surfaces, so its passes touch only pass-local names.
+        self.assertEqual(list(exp["elementKeys"]), ["pond"])
+        self.assertEqual(exp["elementKeys"]["pond"]["key"], "id_pond@user.simA")
+        self.assertIn("global_buf_id_pond@user.simA", exp["textureSpecs"])
+        self.assertNotIn("global_buf_id_pond@user.simA@user.simA", exp["textureSpecs"])
+        self.assertEqual(
+            [(p.get("effectFunc"), p.get("name"), p.get("stateId"),
+              p["outputs"]["fragColor"], p["inputs"]["b"]) for p in exp["passes"]
+             if p.get("effectFunc") == "simA" and p.get("name") == "p0"],
+            [("simA", "p0", "id_pond@user.simA", "id_pond@user.simA_scratch",
+              "global_buf_id_pond@user.simA"),
+             ("simA", "p0", None, "node_1_scratch", "global_buf_chain_0")],
+        )
+        self.assertEqual([p.get("stateId") for p in exp["passes"]
+                          if p.get("effectFunc") == "simA"],
+                         ["id_pond@user.simA", "id_pond@user.simA", None, None])
+
+        # The same _id reused by a different effect also yields S010 and leaves
+        # the owner's keyed buffer untouched by the newcomer.
+        cross = compile_dsl('search user\nsimA(_id: "pond").simB(_id: "pond").write(o0)\nrender(o0)\n')
+        self.assertEqual([d.get("code") for d in cross["diagnostics"]], ["S010"])
+        cross_exp = expand(cross)
+        self.assertEqual(list(cross_exp["elementKeys"]), ["pond"])
+        self.assertEqual([(p.get("effectFunc"), p.get("stateId"), p["outputs"]["fragColor"])
+                          for p in cross_exp["passes"] if p.get("effectFunc")],
+                         [("simA", "id_pond@user.simA", "id_pond@user.simA_scratch"),
+                          ("simA", "id_pond@user.simA", "node_0_out"),
+                          ("simB", None, "node_1_scratch"),
+                          ("simB", None, "node_1_out")])
+        self.assertIn("global_buf_id_pond@user.simA", cross_exp["textureSpecs"])
+        self.assertNotIn("global_buf_id_pond@user.simB", cross_exp["textureSpecs"])
+
+        distinct = expand(compile_dsl(
+            'search user\nsimA(_id: "pond").simA(_id: "lake").write(o0)\nrender(o0)\n'))
+        self.assertEqual(sorted(distinct["elementKeys"]), ["lake", "pond"])
+        self.assertIn("global_buf_id_pond@user.simA", distinct["textureSpecs"])
+        self.assertIn("global_buf_id_lake@user.simA", distinct["textureSpecs"])
+
 
 if __name__ == "__main__":
     unittest.main()
