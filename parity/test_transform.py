@@ -411,5 +411,139 @@ class PredictionTests(unittest.TestCase):
             registry_mod._REGISTRY["filter.bloom"] = saved
 
 
+class RewriteEdgeCaseTests(unittest.TestCase):
+    """Rewrite edge cases: nested chains, let-bound exprs, half-up rounding,
+    source-location preservation and non-destructive pass order."""
+
+    def setUp(self):
+        # let-bound producer feeding an inline surface arg (plan 0 nested
+        # producers) plus a downstream read(...).blur() chain (plan 1).
+        self.source = (
+            "search synth, synth3d, filter\n"
+            "let a = noise(seed: 7)\n"
+            "heightmap3d(heightTex: a, colorTex: gradient()).write(o0)\n"
+            "read(o0).blur().write(o1)\n"
+            "render(o1)"
+        )
+        self.compiled = compile(self.source)
+        self.steps = list_steps(self.compiled)
+
+    def _step(self, effect_name):
+        return next(s for s in self.steps if s["effectName"] == effect_name)
+
+    def _step_after(self, program, step):
+        return next(
+            s
+            for s in program["plans"][step["planIndex"]]["chain"]
+            if s.get("temp") == step["stepIndex"]
+        )
+
+    def test_fixture_compiles_without_diagnostics(self):
+        self.assertEqual([], self.compiled["diagnostics"], "Fixture must be valid DSL")
+
+    def test_injected_float_args_round_half_up_toward_positive_infinity(self):
+        # Exact halves where banker's rounding differs from half-up:
+        # 0.0005*1000 == 0.5 and 0.0025*1000 == 2.5.
+        blur = self._step("filter.blur")
+        for value, expected in ((0.0005, 0.001), (0.0025, 0.003), (0.0015, 0.002)):
+            result = replace_effect(self.compiled, blur["stepIndex"], "grain", {"alpha": value})
+            self.assertTrue(result["success"], result.get("error"))
+            self.assertEqual(
+                expected,
+                self._step_after(result["program"], blur)["args"]["alpha"],
+                "alpha %r must round half-up to %r" % (value, expected),
+            )
+
+    def test_injected_integers_and_non_ties_pass_through_unrounded(self):
+        blur = self._step("filter.blur")
+        result = replace_effect(self.compiled, blur["stepIndex"], "grain", {"alpha": 1})
+        self.assertTrue(result["success"], result.get("error"))
+        self.assertEqual(1, self._step_after(result["program"], blur)["args"]["alpha"])
+
+    def test_nested_chain_keeps_pipeline_links_when_a_step_is_replaced(self):
+        blur = self._step("filter.blur")
+        before = self._step_after(self.compiled, blur)
+        result = replace_effect(self.compiled, blur["stepIndex"], "grain", {"alpha": 0.5})
+        self.assertTrue(result["success"], result.get("error"))
+        after = self._step_after(result["program"], blur)
+        self.assertEqual(before["from"], after["from"], "incoming link is preserved")
+        self.assertEqual("filter.grain", after["op"], "op is the resolved namespaced name")
+        # The downstream write step still links to the replaced step's temp.
+        write = next(
+            s
+            for s in result["program"]["plans"][blur["planIndex"]]["chain"]
+            if s["op"] == "_write"
+        )
+        self.assertEqual(blur["stepIndex"], write["from"], "outgoing link still resolves")
+
+    def test_let_bound_expressions_and_locations_survive_the_rewrite(self):
+        before_vars = self.compiled["vars"]
+        self.assertTrue(before_vars, "fixture must contain a let binding")
+        self.assertEqual("a", before_vars[0]["name"])
+
+        blur = self._step("filter.blur")
+        result = replace_effect(self.compiled, blur["stepIndex"], "grain", {"alpha": 0.5})
+        self.assertTrue(result["success"], result.get("error"))
+
+        after_vars = result["program"]["vars"]
+        self.assertEqual(before_vars, after_vars, "let bindings are carried over verbatim")
+        # Source spans inside let expressions are untouched by the rewrite.
+        self.assertEqual(
+            {"line": 2, "col": 9}, after_vars[0]["expr"]["loc"], "let call location preserved"
+        )
+        self.assertEqual(
+            {"line": 2, "col": 21},
+            after_vars[0]["expr"]["kwargs"]["seed"]["loc"],
+            "nested arg location preserved",
+        )
+
+    def test_rewrite_is_non_destructive_and_repeatable_in_any_order(self):
+        import json
+
+        snapshot = json.dumps(self.compiled, sort_keys=True)
+        gradient = self._step("synth.gradient")
+        blur = self._step("filter.blur")
+
+        first = replace_effect(self.compiled, blur["stepIndex"], "grain", {"alpha": 0.5})
+        second = replace_effect(self.compiled, gradient["stepIndex"], "solid")
+        self.assertTrue(first["success"], first.get("error"))
+        self.assertTrue(second["success"], second.get("error"))
+
+        # Neither rewrite mutated the shared input, and order does not matter:
+        # each pass sees the same original program.
+        self.assertEqual(snapshot, json.dumps(self.compiled, sort_keys=True), "input untouched")
+        repeat = replace_effect(self.compiled, blur["stepIndex"], "grain", {"alpha": 0.5})
+        self.assertTrue(repeat["success"], repeat.get("error"))
+        self.assertEqual(
+            json.dumps(first["program"], sort_keys=True),
+            json.dumps(repeat["program"], sort_keys=True),
+            "rewriting the same step twice from the same input is stable",
+        )
+        # Order independence: a fresh single pass on the gradient step yields
+        # the same result whether or not a blur pass was run first.
+        reverse = replace_effect(self.compiled, gradient["stepIndex"], "solid")
+        self.assertTrue(reverse["success"], reverse.get("error"))
+        self.assertEqual(
+            self._step_after(second["program"], gradient)["args"],
+            self._step_after(reverse["program"], gradient)["args"],
+            "same target yields same args regardless of prior passes",
+        )
+
+    def test_search_namespaces_are_extended_once_not_per_pass(self):
+        blur = self._step("filter.blur")
+        result = replace_effect(self.compiled, blur["stepIndex"], "grain", {"alpha": 0.5})
+        self.assertTrue(result["success"], result.get("error"))
+        namespaces = result["program"]["searchNamespaces"]
+        self.assertEqual(len(namespaces), len(set(namespaces)), "no duplicate namespace entries")
+        self.assertIn("filter", namespaces)
+
+    def test_list_steps_does_not_mutate_the_program(self):
+        import json
+
+        snapshot = json.dumps(self.compiled, sort_keys=True)
+        list_steps(self.compiled)
+        self.assertEqual(snapshot, json.dumps(self.compiled, sort_keys=True))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,7 @@ stdlib-only and self-contained: imports only sibling compiler modules + stdlib.
 from __future__ import annotations
 
 import copy
+import math
 
 from . import ops as _ops_mod
 from . import registry as _registry_mod
@@ -410,7 +411,11 @@ def replace_effect(compiled, step_index, new_effect_name, new_args=None, options
 
     for key, value in new_args.items():
         if isinstance(value, (int, float)) and not isinstance(value, bool) and not float(value).is_integer():
-            final_args[key] = round(value * 1000) / 1000
+            # Reference rounds injected non-integer floats to 3 decimals with
+            # Math.round (half-up toward +infinity). Python's round() is
+            # banker's rounding and diverges on exact halves, so emulate the
+            # reference explicitly.
+            final_args[key] = math.floor(float(value) * 1000 + 0.5) / 1000
         else:
             final_args[key] = value
 
