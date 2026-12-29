@@ -309,6 +309,22 @@ def _parse_tokens(tokens, options=None):
         while peek().get("type") == "COMMENT":
             advance()
 
+    def skip_comments_before_rparen():
+        """Skip trailing comment trivia only when a real token still follows.
+
+        Used for the last keyword argument value that has no trailing comma. If
+        the comments run straight into EOF there is no ``)`` left to find, so
+        the first comment is the token the ``)`` was expected at; a real
+        following token (``,``, ``)``, ``{``) keeps comments as whitespace.
+        """
+        idx = state["current"]
+        while (tok_at(idx) or {}).get("type") == "COMMENT":
+            idx += 1
+        if (tok_at(idx) or {}).get("type") == "EOF":
+            return
+        while state["current"] < idx:
+            advance()
+
     def skip_comments_before(type_):
         """Skip comments only if ``type_`` follows them; return whether it does.
 
@@ -1347,6 +1363,8 @@ def _parse_tokens(tokens, options=None):
         if peek()["type"] != "RPAREN":
             if peek()["type"] == "STRING":
                 kwargs["name"] = {"type": "String", "value": advance()["lexeme"]}
+                # Positional spelling: comments before ')' remain trivia.
+                skip_comments()
             elif peek_kwarg_shape() is not None:
                 while peek_kwarg_shape() is not None:
                     skip_comments()
@@ -1375,7 +1393,10 @@ def _parse_tokens(tokens, options=None):
                             key_token,
                         )
                     kwargs[key] = {"type": "String", "value": val}
-                    skip_comments()
+                    # The last value without a trailing comma ends the argument
+                    # list; a comment there stays in front of the token we
+                    # expect next instead of pushing the error to EOF.
+                    skip_comments_before_rparen()
                     if peek()["type"] == "COMMA":
                         advance()  # consume ','
                         skip_comments()
@@ -1385,7 +1406,6 @@ def _parse_tokens(tokens, options=None):
                             f"Missing ',' between subchain arguments {loc_suffix(peek())}",
                             peek(),
                         )
-            skip_comments()
         expect("RPAREN", "Expect ')' after subchain arguments")
 
         expect("LBRACE", "Expect '{' to start subchain body")

@@ -171,6 +171,49 @@ class PositionalTrailingCommaTests(unittest.TestCase):
         self.assertEqual(exc.diagnostic["location"], {"line": 2, "column": 22})
 
 
+class TrailingCommentEndsArgumentTests(unittest.TestCase):
+    """A trailing comment is trivia only when a real token still follows it.
+
+    The last keyword value without a trailing comma may be followed by comment
+    trivia and then ``)``; at EOF those comments are what ``)`` was expected at,
+    so the diagnostic names the first one rather than the end of input.
+    """
+
+    UNTERMINATED = 'read(o0).subchain(name: "a", id: "b"'
+    CLOSED = 'read(o0).subchain(name: "a", id: "b" /*x*/) { .blur() }.write(o1)'
+
+    def test_trailing_comment_at_eof_points_at_the_first_comment(self):
+        for suffix, column in ((" // tail", 38), (" /*x*/ // tail", 38), (" /*x*/", 38)):
+            source = PRELUDE + self.UNTERMINATED + suffix
+            with self.subTest(suffix=suffix):
+                exc = parse_error(source)
+                self.assertEqual(exc.diagnostic["code"], "P002")
+                self.assertEqual(exc.diagnostic["stage"], "parser")
+                self.assertEqual(exc.diagnostic["location"], {"line": 2, "column": column})
+                self.assertEqual(str(exc), "Expect ')' after subchain arguments at line 2 col %d" % column)
+
+    def test_bare_eof_still_points_at_end_of_input(self):
+        exc = parse_error(PRELUDE + self.UNTERMINATED)
+        self.assertEqual(exc.diagnostic["code"], "P002")
+        self.assertEqual(exc.diagnostic["location"], {"line": 2, "column": 37})
+
+    def test_comment_before_a_real_token_keeps_that_token_as_the_location(self):
+        # A line comment ends the line, so the real next token is '{' on line 3.
+        exc = parse_error(PRELUDE + self.UNTERMINATED + " // tail\n{ .blur() }")
+        self.assertEqual(exc.diagnostic["code"], "P002")
+        self.assertEqual(exc.diagnostic["location"], {"line": 3, "column": 1})
+        # AST node name: the block comment is followed by a real token on line 2.
+        exc = parse_error(PRELUDE + self.UNTERMINATED + " /*x*/ { .blur() }")
+        self.assertEqual(exc.diagnostic["code"], "P002")
+        self.assertEqual(exc.diagnostic["location"], {"line": 2, "column": 44})
+
+    def test_real_close_paren_keeps_the_arguments_and_body(self):
+        ast = parse(lex(PRELUDE + self.CLOSED))
+        node = [n for n in ast["plans"][0]["chain"] if n.get("type") == "Subchain"][0]
+        self.assertEqual((node["name"], node["id"]), ("a", "b"))
+        self.assertEqual([c["name"] for c in node["body"]], ["blur"])
+
+
 class P006HardErrorTests(unittest.TestCase):
     """Argument/body hard errors, with the token each diagnostic points at."""
 
