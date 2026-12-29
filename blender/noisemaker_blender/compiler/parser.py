@@ -175,7 +175,7 @@ def parse(tokens, options=None):
 
 def _parse_tokens(tokens, options=None):
     """Recursive-descent core of :func:`parse`; see there for the contract."""
-    state = {"current": 0, "depth": 0, "call_depth": 0}
+    state = {"current": 0, "depth": 0}
 
     # Track the search order for the program (set by search directive - REQUIRED).
     program_search_order = {"value": None}
@@ -269,22 +269,15 @@ def _parse_tokens(tokens, options=None):
     def descend_call():
         """Enter one call-argument nesting level, or reject past the budget.
 
-        A call adds a nesting level for its argument list (``f(f(f(1)))``), on
-        its own counter so a call does not also consume the level its single
-        argument expression would take.
+        Calls share the same nesting budget as groups, array literals and unary
+        signs: ``f(f(f(1)))`` consumes one level per enclosing call, so a mixed
+        expression cannot exceed ``MAX_EXPRESSION_DEPTH`` by alternating calls
+        with groups. The level is released by :func:`ascend_call` on unwind.
         """
-        state["call_depth"] += 1
-        if state["call_depth"] > MAX_EXPRESSION_DEPTH:
-            state["call_depth"] -= 1
-            token = peek()
-            raise parser_error(
-                "P001",
-                f"Expression nesting exceeds {MAX_EXPRESSION_DEPTH} levels {loc_suffix(token)}",
-                token,
-            )
+        descend()
 
     def ascend_call():
-        state["call_depth"] -= 1
+        ascend()
 
     def expect(type_, msg):
         token = peek()

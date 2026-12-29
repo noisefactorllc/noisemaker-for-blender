@@ -270,9 +270,11 @@ class ArithmeticErrorTests(unittest.TestCase):
 
 class NestingGuardTests(unittest.TestCase):
     def test_depth_at_the_limit_parses(self):
-        depth = MAX_EXPRESSION_DEPTH
+        # The noise(scaleX: ...) wrapper is itself one enclosing call, so it
+        # spends one of the shared MAX_EXPRESSION_DEPTH levels.
+        depth = MAX_EXPRESSION_DEPTH - 1
         self.assertEqual(number("(" * depth + "1.5" + ")" * depth), 1.5)
-        self.assertEqual(number("-" * depth + "0.5"), 0.5)
+        self.assertEqual(number("-" * depth + "0.5"), 0.5 * (-1 if depth % 2 else 1))
 
     def test_depth_past_the_limit_is_a_located_p001(self):
         depth = MAX_EXPRESSION_DEPTH + 1
