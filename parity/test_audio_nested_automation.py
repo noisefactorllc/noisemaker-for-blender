@@ -105,6 +105,39 @@ render(o0)"""
 
         self.assertIn("maximum depth of 8", messages)
 
+    def test_eight_level_automation_chain_is_accepted_and_preserved(self):
+        lets = ["let rate1 = osc(type: oscKind.sine)"]
+        for level in range(2, 9):
+            lets.append(
+                "let rate%d = osc(type: oscKind.sine, speed: rate%d)"
+                % (level, level - 1)
+            )
+        lets.append("let carrier = osc(type: oscKind.saw, speed: rate8)")
+        source = "search synth\n%s\nnoise(scaleX: carrier).write(o0)\nrender(o0)" % "\n".join(lets)
+
+        result = compile(source)
+        descriptor = result["plans"][0]["chain"][0]["args"]["scaleX"]
+        depth, node = 0, descriptor
+        while isinstance(node.get("speed"), dict):
+            node = node["speed"]
+            depth += 1
+
+        self.assertEqual([], result["diagnostics"])
+        self.assertEqual(8, depth)
+        self.assertEqual("rate1", node["_varRef"])
+
+    def test_nested_audio_rate_field_falls_back_to_unit_range(self):
+        source = "search synth\nlet rate = audio(band: audioBand.low, min: 0, max: 1)\nnoise(scaleX: osc(type: oscKind.saw, speed: rate)).write(o0)\nrender(o0)"
+
+        result = compile(source)
+        speed = result["plans"][0]["chain"][0]["args"]["scaleX"]["speed"]
+
+        self.assertEqual([], result["diagnostics"])
+        self.assertEqual("Audio", speed["type"])
+        self.assertEqual(0, speed["min"])
+        self.assertEqual(1, speed["max"])
+        self.assertEqual(0, speed["band"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -459,9 +459,14 @@ def _evaluate_audio(config, audio_state, minimum, maximum):
     elif band == 4:
         if _member(selected_state, "rawReady", False) is not True:
             return minimum
-        raw = (max(-1, min(1, _member(selected_state, "raw", 0) or 0)) + 1) * 0.5
+        sample = _member(selected_state, "raw", 0)
+        if not _finite_number(sample):
+            return minimum
+        raw = (max(-1, min(1, sample)) + 1) * 0.5
     else:
         raw = 0
+    if not _finite_number(raw):
+        return minimum
     raw = max(0, min(1, raw))
     return minimum + raw * (maximum - minimum)
 

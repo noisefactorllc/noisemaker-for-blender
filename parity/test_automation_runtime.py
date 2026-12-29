@@ -177,6 +177,100 @@ class AutomationRuntimeTests(unittest.TestCase):
         self.assertLessEqual(first, 1)
         self.assertEqual(first, repeated)
 
+    def test_nested_audio_speed_matches_the_equivalent_numeric_speed(self):
+        # The audio descriptor's own 0..1 range maps its sample onto the
+        # oscillatorSpeed field range (-20..20), so a 0.75 sample is speed 10.
+        audio_state = {"low": 0.75, "mid": 0.0, "high": 0.0, "vol": 0.0,
+                       "raw": 0.0, "rawReady": True}
+        nested = {
+            "type": "Oscillator", "oscType": 2, "min": 0, "max": 1,
+            "offset": 0, "seed": 1,
+            "speed": {"type": "Audio", "band": 0, "min": 0, "max": 1},
+        }
+        for time in (0.05, 0.25, 0.4):
+            with self.subTest(time=time):
+                self.assertAlmostEqual(
+                    resolve_uniform_value(oscillator(2, speed=10.0), time),
+                    resolve_uniform_value(nested, time, external_state={"audio": audio_state}),
+                    places=9,
+                )
+
+    def test_audio_fields_that_are_not_finite_fail_closed_to_minimum(self):
+        for band in range(4):
+            with self.subTest(band=band):
+                degraded = {"low": None, "mid": None, "high": None,
+                            "vol": None, "raw": None, "rawReady": True}
+                descriptor = {"type": "Audio", "band": band, "min": 0.25, "max": 0.75}
+                self.assertEqual(
+                    0.25, resolve_uniform_value(descriptor, 0.5, external_state={"audio": degraded})
+                )
+
+    def test_selected_raw_band_rejects_samples_that_are_not_finite_numbers(self):
+        # A NaN sample slips past min()/max() clamping, so the band-4 path must
+        # fail closed on its own rather than pinning the result to the maximum.
+        for bad in (float("nan"), float("inf"), float("-inf"), None, "0.5"):
+            with self.subTest(raw=bad):
+                state = {"low": 0.0, "mid": 0.0, "high": 0.0, "vol": 0.0,
+                         "raw": bad, "rawReady": True}
+                descriptor = {"type": "Audio", "band": 4, "min": 0.25, "max": 0.75}
+                value = resolve_uniform_value(descriptor, 0.5, external_state={"audio": state})
+                self.assertEqual(0.25, value)
+                self.assertEqual(
+                    value,
+                    resolve_uniform_value(descriptor, 0.5, external_state={"audio": state}),
+                )
+
+    def test_selected_raw_band_still_scales_finite_samples(self):
+        descriptor = {"type": "Audio", "band": 4, "min": 0, "max": 1}
+        for sample, expected in ((-1.0, 0.0), (0.0, 0.5), (1.0, 1.0), (4.0, 1.0)):
+            with self.subTest(raw=sample):
+                state = {"raw": sample, "rawReady": True}
+                self.assertAlmostEqual(
+                    expected,
+                    resolve_uniform_value(descriptor, 0.5, external_state={"audio": state}),
+                    places=9,
+                )
+
+    def test_nested_audio_with_non_finite_sample_fails_closed_and_stays_deterministic(self):
+        degraded = {"low": None, "mid": None, "high": None,
+                    "vol": None, "raw": None, "rawReady": True}
+        carrier = oscillator(2, speed={"type": "Audio", "band": 1, "min": -20, "max": 20})
+
+        first = resolve_uniform_value(carrier, 0.3, external_state={"audio": degraded})
+        repeated = resolve_uniform_value(carrier, 0.3, external_state={"audio": degraded})
+
+        self.assertTrue(math.isfinite(first))
+        self.assertEqual(0, first)
+        self.assertEqual(first, repeated)
+
+    def test_midi_falloff_is_pinned_by_an_explicit_wall_clock(self):
+        from noisemaker_blender.runtime.pipeline import _evaluate_automation
+
+        class Note:
+            key = 64
+            velocity = 127
+            gate = 1
+            time = 0.0
+
+        class Port:
+            def get_port_state(self, config):
+                return self
+
+            def get_channel(self, channel):
+                return Note()
+
+        descriptor = {"type": "Midi", "mode": 4, "min": 0, "max": 1,
+                      "sensitivity": 1, "channel": 1}
+        state = {"midi": Port()}
+
+        # Falloff uses wall-clock ms; pinning it keeps repeated frames identical.
+        self.assertEqual(1.0, _evaluate_automation(descriptor, 0.5, None, state, wall_time_ms=0.0))
+        self.assertEqual(0.0, _evaluate_automation(descriptor, 0.5, None, state, wall_time_ms=1000.0))
+        self.assertEqual(
+            _evaluate_automation(descriptor, 0.5, None, state, wall_time_ms=250.0),
+            _evaluate_automation(descriptor, 0.5, None, state, wall_time_ms=250.0),
+        )
+
     def test_render_resolves_descriptors_before_backend_execution(self):
         backend = CaptureBackend()
         graph = SimpleNamespace(
