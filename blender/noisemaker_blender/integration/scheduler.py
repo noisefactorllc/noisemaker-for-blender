@@ -1,5 +1,6 @@
 """Bounded, engine-free live work queue; Blender timer owns GPU execution."""
 from __future__ import annotations
+import math
 from dataclasses import dataclass, field
 
 from ..runtime.checkpoints import ReplayPending
@@ -27,7 +28,14 @@ class _Slot:
 
 class LiveScheduler:
     def __init__(self, *, debounce_seconds=0.15, min_interval=1 / 60):
-        if debounce_seconds < 0 or min_interval <= 0:
+        if (isinstance(debounce_seconds, bool)
+                or not isinstance(debounce_seconds, (int, float))
+                or not math.isfinite(debounce_seconds)
+                or debounce_seconds < 0
+                or isinstance(min_interval, bool)
+                or not isinstance(min_interval, (int, float))
+                or not math.isfinite(min_interval)
+                or min_interval <= 0):
             raise ValueError("scheduler intervals must be valid")
         self.debounce_seconds = debounce_seconds
         self.min_interval = min_interval
@@ -68,9 +76,16 @@ class LiveScheduler:
         self._slots[key].continuous = bool(continuous)
 
     def set_max_fps(self, key, fps):
-        if isinstance(fps, bool) or not isinstance(fps, (int, float)) or fps <= 0:
+        if (isinstance(fps, bool) or not isinstance(fps, (int, float))
+                or not math.isfinite(fps) or fps <= 0):
             raise ValueError("preview max fps must be positive")
-        self._slots[key].interval = 1.0 / fps
+        interval = 1.0 / fps
+        if not math.isfinite(interval):
+            # A subnormal fps passes the checks above yet overflows its
+            # reciprocal; next_due would become inf and the slot would never
+            # be due again.
+            raise ValueError("preview max fps must be representable")
+        self._slots[key].interval = interval
 
     def next_delay(self, *, now, idle=0.033):
         """Wake against absolute due times, excluding elapsed render work."""

@@ -1,4 +1,5 @@
 """A live preview queue never duplicates work or erases its last good result."""
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -102,5 +103,56 @@ class LiveSchedulerTests(unittest.TestCase):
         scheduler.resume_all("render")
         scheduler.tick(now=0.2)
         self.assertEqual(len(calls), 2)
+
+    def test_continuous_producer_runs_once_per_min_interval_instant(self):
+        calls = []
+        scheduler = LiveScheduler(debounce_seconds=0, min_interval=0.1)
+        scheduler.register("a", lambda: calls.append(1), continuous=True)
+        scheduler.mark_dirty("a", "time", now=0)
+        for _ in range(4):
+            scheduler.tick(now=0)
+        self.assertEqual(len(calls), 1)
+        scheduler.tick(now=0.1)
+        self.assertEqual(len(calls), 2)
+
+    def test_non_finite_cadence_configuration_is_rejected(self):
+        infinite = float("inf")
+        not_a_number = float("nan")
+
+        for kwargs in ({"min_interval": not_a_number},
+                       {"min_interval": infinite},
+                       {"debounce_seconds": not_a_number},
+                       {"debounce_seconds": infinite},
+                       {"min_interval": True},
+                       {"debounce_seconds": "0.1"}):
+            with self.subTest(kwargs=sorted(kwargs)):
+                with self.assertRaises(ValueError):
+                    LiveScheduler(**kwargs)
+
+        scheduler = LiveScheduler()
+        scheduler.register("a", lambda: "frame", continuous=True)
+        for fps in (not_a_number, infinite, True):
+            with self.subTest(fps=repr(fps)):
+                with self.assertRaises(ValueError):
+                    scheduler.set_max_fps("a", fps)
+
+    def test_subnormal_max_fps_is_rejected_before_its_interval_overflows(self):
+        scheduler = LiveScheduler()
+        scheduler.register("a", lambda: "frame", continuous=True)
+        # 1e-320 is a positive finite float whose reciprocal is infinite, so
+        # accepting it would leave the slot with an unreachable next_due.
+        with self.assertRaises(ValueError):
+            scheduler.set_max_fps("a", 1e-320)
+        self.assertIsNone(scheduler._slots["a"].interval)
+        scheduler.set_max_fps("a", 1e-300)
+        self.assertTrue(math.isfinite(scheduler._slots["a"].interval))
+        scheduler.mark_dirty("a", "time", now=0)
+        self.assertEqual("a", scheduler.tick(now=0))
+        # The accepted reciprocal is finite, so the rescheduled due time is a
+        # real instant rather than inf; the timer still gets a bounded wake.
+        next_due = scheduler._slots["a"].status.next_due
+        self.assertTrue(math.isfinite(next_due))
+        self.assertEqual(scheduler._slots["a"].interval, next_due)
+        self.assertEqual(0.033, scheduler.next_delay(now=0))
 
 if __name__ == "__main__": unittest.main()
