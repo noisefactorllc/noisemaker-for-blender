@@ -600,6 +600,11 @@ def lex(src):
             i += 1
             col += 1
             continue
+        if ch == "%":
+            add("PERCENT", "%", start_line, start_col, i + 1)
+            i += 1
+            col += 1
+            continue
 
         # Triple-quoted strings (multi-line) - must check before single quotes
         if ch == '"' and at(i + 1) == '"' and at(i + 2) == '"':

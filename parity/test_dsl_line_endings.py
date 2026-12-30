@@ -95,17 +95,17 @@ class DiagnosticPositionTests(unittest.TestCase):
         return diag
 
     def test_lex_error_line_matches_between_lf_and_crlf(self):
-        bad = "search synth\nnoise()\n%\nrender(o0)\n"
+        bad = "search synth\nnoise()\n@\nrender(o0)\n"
         lf = self.assertDiagnostic(bad, "L001", 3, 1)
         crlf = self.assertDiagnostic(bad.replace("\n", "\r\n"), "L001", 3, 1)
         self.assertEqual(lf["location"], crlf["location"])
 
     def test_lex_error_column_matches_on_crlf_line(self):
         # Error after a CRLF-joined prefix: the CR must not shift the column.
-        self.assertDiagnostic("noise()\r\n  %", "L001", 2, 3)
+        self.assertDiagnostic("noise()\r\n  @", "L001", 2, 3)
 
     def test_cr_only_is_not_treated_as_a_line_break(self):
-        diag = self.assertDiagnostic("noise()\r\n%\r", "L001", 2, 1)
+        diag = self.assertDiagnostic("noise()\r\n@\r", "L001", 2, 1)
         self.assertEqual(2, diag["location"]["line"])  # trailing CR adds no line
 
     def test_compile_accepts_crlf_saved_program(self):

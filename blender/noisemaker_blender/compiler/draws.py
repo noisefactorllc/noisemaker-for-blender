@@ -117,8 +117,19 @@ def resolve(node, seed, key, symbols, choices, automation, js_string):
         b = _number(child(node["right"], "o1"), repr(op))
         if op == "/" and not b:
             raise DrawError(node, "division by zero", non_finite=True)
-        value = {"+": float.__add__, "-": float.__sub__, "*": float.__mul__,
-                 "/": float.__truediv__}[op](float(a), float(b))
+        if op == "%" and not b:
+            raise DrawError(node, "modulo by zero", non_finite=True)
+        if op == "%" and not (math.isfinite(a) and math.isfinite(b)):
+            # ``math.fmod`` raises ValueError on an infinite dividend, while JS
+            # yields NaN for it; report a non-finite operand instead of
+            # crashing. Scoped to ``%`` so ``/`` keeps its existing behaviour.
+            raise DrawError(node, "'%' produced a non-finite number", non_finite=True)
+        if op == "%":
+            # Truncating remainder, like JS/Rust ``%``: the sign follows the dividend.
+            value = math.fmod(float(a), float(b))
+        else:
+            value = {"+": float.__add__, "-": float.__sub__, "*": float.__mul__,
+                     "/": float.__truediv__}[op](float(a), float(b))
         if not math.isfinite(value):
             raise DrawError(node, f"'{op}' produced a non-finite number", non_finite=True)
         return result("Number", value)

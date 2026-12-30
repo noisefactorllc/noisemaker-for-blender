@@ -129,6 +129,15 @@ def _js_binary_number(left, right, operator):
         result = left - right
     elif operator == "STAR":
         result = left * right
+    elif operator == "PERCENT":
+        # Truncating remainder (JS ``%`` / Rust ``%`` / C ``fmod``), not Python's
+        # floored modulo: the sign of the result follows the dividend.
+        # ``math.fmod`` raises ValueError on a zero divisor or an infinite
+        # dividend; JS yields NaN there, which the parser defers instead.
+        if right == 0 or not math.isfinite(left):
+            result = math.nan
+        else:
+            result = math.fmod(left, right)
     elif right != 0:
         result = left / right
     elif left == 0 or math.isnan(left):
@@ -1586,7 +1595,17 @@ def _parse_tokens(tokens, options=None):
                 and not is_deferred(right)
                 and to_number(right) == 0
             )
-            if is_deferred(node) or is_deferred(right) or zero_divisor:
+            # ``x % 0`` is NaN in JS; keep it deferred rather than folding (or
+            # letting math.fmod raise). Non-finite operands defer likewise,
+            # since fmod(inf, n) raises while JS yields NaN.
+            percent_deferred = (
+                op == "PERCENT"
+                and not is_deferred(node)
+                and not is_deferred(right)
+                and (to_number(right) == 0
+                     or not math.isfinite(_to_js_number(to_number(node))))
+            )
+            if is_deferred(node) or is_deferred(right) or zero_divisor or percent_deferred:
                 node = {"type": "Binary", "op": operators[op], "left": node, "right": right, **expression_loc(node)}
             else:
                 node = {"type": "Number", "value": _js_binary_number(to_number(node), to_number(right), op),
@@ -1597,7 +1616,7 @@ def _parse_tokens(tokens, options=None):
         return parse_binary(parse_multiplicative, {"PLUS": "+", "MINUS": "-"})
 
     def parse_multiplicative():
-        return parse_binary(parse_unary, {"STAR": "*", "SLASH": "/"})
+        return parse_binary(parse_unary, {"STAR": "*", "SLASH": "/", "PERCENT": "%"})
 
     def parse_unary():
         if peek()["type"] == "PLUS":

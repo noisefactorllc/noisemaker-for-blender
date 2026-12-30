@@ -210,7 +210,7 @@ class UnexpectedCharacterTests(unittest.TestCase):
         self.assertIn("Unexpected character '%s'" % char, diagnostic["message"])
 
     def test_ascii_symbols_raise(self):
-        for char in ("@", "$", "~", "?", "|", "\\", "&", "%"):
+        for char in ("@", "$", "~", "?", "|", "\\", "&"):
             with self.subTest(char=char):
                 self.assert_l001(char, 1, 1, char)
 
