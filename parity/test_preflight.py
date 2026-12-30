@@ -28,6 +28,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import MappingProxyType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
 
@@ -227,6 +228,152 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(report["formatChanges"], [])
             self.assertEqual(report["clamps"], [])
             self.assertTrue(report["backends"]["blender"]["authorable"])
+
+    def test_malformed_shader_and_texture_specs_do_not_throw(self):
+        # Contract: "never throws on malformed input". A string bucket, a
+        # non-dict texture spec in the budget path, and non-dict passes must
+        # degrade to the structural report instead of raising AttributeError.
+        report = preflight_effect(
+            {"passes": [{"program": "p", "outputs": {"a": "t1", "b": "t2"}}],
+             "textures": {"t1": ["not", "a", "spec"], "t2": {"format": "rgba32f"}}},
+            {"maxColorBytesPerSample": 32}, {"p": "void main() {}"},
+        )
+        self.assertFalse(report["backends"]["blender"]["authorable"])
+        self.assertEqual(report["formatChanges"], [])
+        report2 = preflight_effect({"passes": [42, "x", None]},
+                                   {"maxTextureSize": 64, "maxDrawBuffers": 2})
+        self.assertEqual(report2["clamps"], [])
+        self.assertTrue(report2["backends"]["blender"]["authorable"])
+
+    def test_non_numeric_budget_and_format_values_do_not_throw(self):
+        # Capabilities and specs arrive from a device/definition boundary. A
+        # non-numeric maxColorBytesPerSample must be "not checked" (like every
+        # other malformed capability), and a non-string format must cost the
+        # unlisted-format default instead of raising TypeError.
+        definition = {
+            "passes": [{"name": "e", "program": "p", "outputs": {"a": "t1", "b": "t2"}}],
+            "textures": {"t1": {"format": "rgba32f"}, "t2": {"format": ["not", "a", "name"]}},
+        }
+        for budget in ("32", [32], {"bytes": 32}, None):
+            self.assertEqual(
+                preflight_effect(definition, {"maxColorBytesPerSample": budget})["formatChanges"],
+                [], repr(budget),
+            )
+        self.assertEqual(mrt_format_bytes(["rgba32f"]), 8)
+        self.assertEqual(mrt_format_bytes(None), 8)
+
+    def test_malformed_pipeline_capabilities_are_not_checked(self):
+        # pipeline.preflight mirrors preflight_effect's "never throws" contract
+        # for a malformed capabilities argument.
+        graph = _Graph([{"name": "mrt", "program": "p", "outputs": {"a": "t1", "b": "t2"}}],
+                       {"t1": {"format": "rgba32f"}, "t2": {"format": "rgba32f"}})
+        for caps in ("x", 3, ["maxTextureSize"], None):
+            report = preflight(_StubBackend({"maxTextureSize": 8192}), graph, caps)
+            self.assertEqual(report["formatChanges"], [], repr(caps))
+            self.assertTrue(report["backends"]["blender"]["authorable"], repr(caps))
+
+    def test_mapping_capabilities_are_checked_not_dropped(self):
+        # Capabilities are a device boundary and reach preflight as any Mapping
+        # (MappingProxyType, a frozen view). Restricting to dict silently dropped
+        # every check — an authorable verdict with no reasons, no demotions and
+        # no clamps — so the drop must not come back.
+        caps = MappingProxyType({
+            "maxColorBytesPerSample": 16, "maxTextureSize": 4096, "maxDrawBuffers": 1,
+        })
+        definition = MappingProxyType({
+            "passes": (MappingProxyType({
+                "name": "e", "program": "p",
+                "outputs": MappingProxyType({"a": "t1", "b": "t2"}),
+            }),),
+            "textures": MappingProxyType({
+                "t1": MappingProxyType({"format": "rgba32f", "width": 8192}),
+                "t2": MappingProxyType({"format": "rgba32f"}),
+            }),
+        })
+        report = preflight_effect(definition, caps)
+        self.assertEqual(report["backends"]["blender"]["reasons"], [
+            "pass 'e' writes 2 color attachments, device allows 1",
+        ])
+        self.assertEqual([c["texture"] for c in report["formatChanges"]], ["t2", "t1"])
+        self.assertEqual(report["clamps"], [
+            {"texture": "t1", "field": "width", "requested": 8192, "limit": 4096},
+        ])
+
+    def test_mapping_capabilities_reach_the_pipeline_wrapper(self):
+        # Same at the pipeline boundary: a MappingProxyType capability must
+        # produce the same report as the equivalent dict.
+        passes = [{"name": "mrt", "program": "p", "outputs": {"a": "t1", "b": "t2"},
+                   "uniforms": {"volumeSize": 8192}}]
+        textures = {"t1": {"format": "rgba32f"}, "t2": {"format": "rgba32f"}}
+        backend = _StubBackend({"maxTextureSize": 64})
+        frozen = preflight(backend, _Graph(passes, textures),
+                           MappingProxyType({"maxTextureSize": 64,
+                                             "maxColorBytesPerSample": 16}))
+        plain = preflight(backend, _Graph(passes, textures),
+                          {"maxTextureSize": 64, "maxColorBytesPerSample": 16})
+        self.assertEqual(frozen, plain)
+        self.assertEqual([c["texture"] for c in frozen["formatChanges"]], ["t2", "t1"])
+        self.assertEqual(frozen["volumeClamps"], [{
+            "pass": "mrt", "uniform": "volumeSize", "requested": 8192,
+            "clamped": 16, "limit": 64,
+        }])
+
+    def test_pipeline_preflight_malformed_passes_do_not_throw(self):
+        # pipeline.preflight resolves shader buckets itself when `shaders` is
+        # omitted, so the "never throws on malformed input" contract must hold
+        # there too: an unhashable program, a non-string namespace/func/progName
+        # and a non-mapping uniforms value name no compilable source and no
+        # clamp — they must be reported, not raise TypeError/AttributeError.
+        graph = _Graph([
+            {"name": "e", "program": ["unhashable"], "outputs": {}},
+            {"name": "f", "program": "q", "namespace": 5, "func": "m", "progName": "n"},
+            {"name": "g", "program": "r", "uniforms": [{"volumeSize": 8192}]},
+            42,
+        ])
+        report = preflight(_StubBackend({"maxTextureSize": 64}), graph)
+        # No pass names a compilable source, so source availability is unknown
+        # (skipped), exactly as with no shader info at all — never invented.
+        self.assertEqual(report["backends"]["blender"], {"authorable": True, "reasons": []})
+        self.assertEqual(report["volumeClamps"], [])
+        # A malformed pass must not suppress a well-formed sibling's verdict:
+        # with one resolvable program (the builtin `blit`) the source check is
+        # informative, so every other pass is reported missing — including the
+        # unhashable program, named rather than raised on.
+        graph.passes.insert(0, {"name": "ok", "program": "p", "namespace": None,
+                                "func": "blit", "outputs": {}})
+        report = preflight(_StubBackend({"maxTextureSize": 64}), graph)
+        self.assertFalse(report["backends"]["blender"]["authorable"])
+        self.assertEqual([r.split(" has no compiled source")[0] for r in
+                          report["backends"]["blender"]["reasons"]],
+                         ["program '['unhashable']'", "program 'q'", "program 'r'"])
+
+    def test_clamps_report_every_over_limit_axis_and_reason_order(self):
+        # Diagnostic location: each offending axis is its own entry, in
+        # (texture insertion, width/height/depth) order, so a caller can point
+        # at the exact field.
+        report = preflight_effect(
+            {"passes": [{"name": "mrt", "program": "p", "outputs": {"a": "t1", "b": "t2"}}],
+             "textures": {"t1": {"format": "rgba32f", "width": 10},
+                          "t2": {"format": "rgba32f", "width": 8192, "height": 8192}}},
+            {"maxTextureSize": 4096, "maxColorBytesPerSample": 16},
+        )
+        self.assertEqual(report["clamps"], [
+            {"texture": "t2", "field": "width", "requested": 8192, "limit": 4096},
+            {"texture": "t2", "field": "height", "requested": 8192, "limit": 4096},
+        ])
+        self.assertEqual([c["texture"] for c in report["formatChanges"]], ["t2", "t1"])
+
+    def test_over_budget_demotes_until_it_fits_and_stops_at_rgba8(self):
+        # The demotion walks trailing attachments and stops as soon as the
+        # group fits; rgba8 attachments are never demoted (already minimal).
+        three = {"passes": [{"name": "e", "program": "p",
+                             "outputs": {"x": "a", "y": "b", "z": "c"}}],
+                 "textures": {t: {"format": "rgba32f"} for t in "abc"}}
+        changes = preflight_effect(three, {"maxColorBytesPerSample": 40})["formatChanges"]
+        self.assertEqual([c["texture"] for c in changes], ["c"])
+        floor = {"passes": [{"name": "e", "program": "p", "outputs": {"x": "a", "y": "b"}}],
+                 "textures": {"a": {"format": "rgba8"}, "b": {"format": "rgba8"}}}
+        self.assertEqual(preflight_effect(floor, {"maxColorBytesPerSample": 4})["formatChanges"], [])
 
 
 class PipelinePreflightTests(unittest.TestCase):

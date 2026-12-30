@@ -10,6 +10,8 @@ import os
 import re
 import time as clock
 
+from collections.abc import Mapping
+
 from .diagnostics import DIAGNOSTIC_CODES
 from .preflight import preflight_effect
 
@@ -1372,17 +1374,22 @@ def _resolved_shader_buckets(backend, graph):
     bucket is present only when the backend's compile step would actually find
     its source. Programs the compile step would fail to locate stay out of the
     map — the report then reasons "no compiled source" instead of guessing.
+    A malformed pass (non-mapping, non-string program/namespace/func/progName)
+    names no compilable source either, so it stays out of the map instead of
+    raising: preflight never throws on malformed input.
     """
     buckets = {}
     for render_pass in (getattr(graph, "passes", None) or []):
-        program = render_pass.get("program") if isinstance(render_pass, dict) else None
-        if not program or program in buckets:
+        program = render_pass.get("program") if isinstance(render_pass, Mapping) else None
+        if not program or not isinstance(program, str) or program in buckets:
             continue
         namespace = render_pass.get("namespace")
         func = render_pass.get("func")
         prog_name = render_pass.get("progName")
         if namespace is None and func == "blit":
             buckets[program] = {"frag": "<builtin:blit>"}
+            continue
+        if not all(isinstance(part, str) and part for part in (namespace, func, prog_name)):
             continue
         shaders_root = getattr(backend, "shaders_root", None)
         if not (shaders_root and namespace and func and prog_name):
@@ -1402,7 +1409,9 @@ def _predict_volume_clamps(graph, max_texture_size):
     if not max_texture_size:
         return clamps
     for render_pass in (getattr(graph, "passes", None) or []):
-        uniforms = (render_pass.get("uniforms") or {}) if isinstance(render_pass, dict) else {}
+        uniforms = render_pass.get("uniforms") if isinstance(render_pass, Mapping) else None
+        if not isinstance(uniforms, Mapping):
+            continue
         for name, value in uniforms.items():
             if not _is_volume_size_uniform(name):
                 continue
@@ -1434,7 +1443,9 @@ def preflight(backend, graph, capabilities=None, shaders=None):
       {backends: {blender: {authorable, reasons}}, formatChanges, clamps,
        volumeClamps}
     """
-    caps = dict(capabilities or {})
+    # Omitted/partial/malformed capabilities are simply not checked; any
+    # Mapping (MappingProxyType included) is accepted, as elsewhere in the port.
+    caps = dict(capabilities) if isinstance(capabilities, Mapping) else {}
     if caps.get("maxTextureSize") is None and callable(getattr(backend, "max_texture_size", None)):
         caps["maxTextureSize"] = backend.max_texture_size()
     if shaders is None:
@@ -1592,8 +1603,12 @@ class FrameStepper:
         self.prev_tt = None
         self.defaults = collect_default_uniforms(graph)
         backend.setup(graph, self.defaults)
-        self.width = getattr(backend, "width", backend.size)
-        self.height = getattr(backend, "height", backend.size)
+        self.width = getattr(backend, "width", None)
+        self.height = getattr(backend, "height", None)
+        if self.width is None or self.height is None:
+            size = getattr(backend, "size", 1)
+            self.width = size if self.width is None else self.width
+            self.height = size if self.height is None else self.height
         self.step_passes = simulation_passes(graph, self.width, self.height, self.defaults)
         self.sim_clock = SimulationClock() if self.step_passes else None
         self.out_name = graph.render_surface  # surface name, e.g. "o1"
@@ -1618,7 +1633,7 @@ class FrameStepper:
         external_state = self.external_state
         if self.sim_clock and callable(getattr(backend, "begin_phase", None)):
             backend.begin_phase(simulation)
-        engine = default_engine(backend.size, tt, f, dt,
+        engine = default_engine(getattr(backend, "size", self.width), tt, f, dt,
                                 width=self.width, height=self.height, external_state=external_state,
                                 seed=self.seed)
         lookup = dict(engine)

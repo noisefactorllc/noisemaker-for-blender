@@ -36,6 +36,8 @@ predictions):
 - Pure: never mutates the definition, never throws on malformed input.
 """
 
+from collections.abc import Mapping
+
 GLSL_ONLY_HINT = "#version"  # reference preflight.js's WebGL2 source hint
 
 
@@ -44,6 +46,8 @@ def mrt_format_bytes(fmt):
     attachment budget. Mirrors reference `preflightEffect`'s shared
     `mrtFormatBytes()`: unlisted formats (including defaulted rgba16f) cost 8.
     """
+    if not isinstance(fmt, str):
+        return 8  # unlisted/malformed format: the defaulted rgba16f cost
     if fmt in ("rgba32f", "rgba32float"):
         return 16
     if fmt in ("rgba8", "rgba8unorm", "r32f", "r32float"):
@@ -95,6 +99,8 @@ def _is_authored_bucket(bucket):
     generic `source`, else `glsl` or `fragment`; a vertex shader alone is not a
     program source) or the port's resolved-source marker (`frag`).
     """
+    if not isinstance(bucket, Mapping):
+        return False
     if not bucket:
         return False
     if _is_glsl_bucket(bucket):
@@ -105,21 +111,33 @@ def _is_authored_bucket(bucket):
 
 
 def _definition_passes(definition):
-    if not isinstance(definition, dict):
+    if not isinstance(definition, Mapping):
         return []
     passes = definition.get("passes")
-    if isinstance(passes, list):
+    if isinstance(passes, (list, tuple)):
         return passes
     return []
 
 
 def _definition_textures(definition):
-    if not isinstance(definition, dict):
+    if not isinstance(definition, Mapping):
         return None
     textures = definition.get("textures")
-    if isinstance(textures, dict):
+    if isinstance(textures, Mapping):
         return textures
     return None
+
+
+def _texture_spec(textures, tex_id):
+    """The texture spec for `tex_id`, or None when it is absent or not a spec.
+
+    Malformed input must degrade to "unknown format" rather than raise: an
+    unhashable `tex_id` (a malformed `outputs` value) has no lookup at all.
+    """
+    if not isinstance(textures, Mapping) or not isinstance(tex_id, str):
+        return None
+    spec = textures.get(tex_id)
+    return spec if isinstance(spec, Mapping) else None
 
 
 def preflight_effect(definition, capabilities, shaders=None):
@@ -135,9 +153,9 @@ def preflight_effect(definition, capabilities, shaders=None):
                   When absent, source availability is unknown and only
                   structural/limit checks are reported.
     """
-    caps = capabilities or {}
-    shaders_arg = shaders or (definition.get("shaders") if isinstance(definition, dict) else None)
-    has_shader_info = isinstance(shaders_arg, dict) and len(shaders_arg) > 0
+    caps = capabilities if isinstance(capabilities, Mapping) else {}
+    shaders_arg = shaders or (definition.get("shaders") if isinstance(definition, Mapping) else None)
+    has_shader_info = isinstance(shaders_arg, Mapping) and len(shaders_arg) > 0
     buckets = shaders_arg if has_shader_info else {}
     passes = _definition_passes(definition)
     textures = _definition_textures(definition)
@@ -150,10 +168,12 @@ def preflight_effect(definition, capabilities, shaders=None):
     max_texture_size = caps.get("maxTextureSize")
 
     for render_pass in passes:
-        program = render_pass.get("program") if isinstance(render_pass, dict) else None
+        program = render_pass.get("program") if isinstance(render_pass, Mapping) else None
         if not program:
             continue
-        bucket = buckets.get(program)
+        # A program reference is a name (reference `pass.program` is a string);
+        # an unhashable one cannot index the bucket table and has no source.
+        bucket = buckets.get(program) if isinstance(program, str) else None
 
         # Source availability for the port's backend (only when shader info
         # is provided — never invented).
@@ -163,8 +183,12 @@ def preflight_effect(definition, capabilities, shaders=None):
                 % (program, render_pass.get("name") or program)
             )
 
-        # MRT draw-buffer limit.
-        outputs = render_pass.get("outputs") or {}
+        # MRT draw-buffer limit. `outputs` is a mapping of slot -> texId
+        # (reference resource validation rejects anything else); a malformed
+        # value contributes no attachments instead of raising.
+        outputs = render_pass.get("outputs")
+        if not isinstance(outputs, Mapping):
+            outputs = {}
         output_count = len(outputs)
         if isinstance(max_draw_buffers, (int, float)) and output_count > max_draw_buffers:
             blender_reasons.append(
@@ -175,8 +199,8 @@ def preflight_effect(definition, capabilities, shaders=None):
         # Predict the reference applyMrtFormatBudget() demotion for this pass:
         # trailing rgba32f attachments demoted to rgba16f until the group fits
         # the budget (sharing mrt_format_bytes with the runtime's budget table).
-        if budget and output_count > 1:
-            entries = [{"tex_id": tid, "spec": textures.get(tid) if textures else None}
+        if isinstance(budget, (int, float)) and budget and output_count > 1:
+            entries = [{"tex_id": tid, "spec": _texture_spec(textures, tid)}
                        for tid in outputs.values()]
             total = sum(mrt_format_bytes(e["spec"].get("format") if e["spec"] else None)
                         for e in entries)
@@ -188,7 +212,7 @@ def preflight_effect(definition, capabilities, shaders=None):
                     if not spec:
                         continue
                     fmt = spec.get("format")
-                    if fmt in ("rgba32f", "rgba32float"):
+                    if isinstance(fmt, str) and fmt in ("rgba32f", "rgba32float"):
                         format_changes.append({
                             "texture": entry["tex_id"],
                             "pass": render_pass.get("name") or render_pass.get("id") or program,
@@ -201,7 +225,7 @@ def preflight_effect(definition, capabilities, shaders=None):
     # Predict maxTextureSize clamps for explicit texture dimensions.
     if textures and isinstance(max_texture_size, (int, float)) and max_texture_size:
         for tex_id, spec in textures.items():
-            if not isinstance(spec, dict):
+            if not isinstance(spec, Mapping):
                 continue
             for field in ("width", "height", "depth"):
                 value = spec.get(field)

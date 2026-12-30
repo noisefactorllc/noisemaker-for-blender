@@ -99,6 +99,40 @@ class RectangularRuntimeTests(unittest.TestCase):
             {"x": 0, "y": 32, "w": 32, "h": 32},
         )
 
+    def test_frame_stepper_survives_a_backend_without_any_dimension_attribute(self):
+        # Width/height are the contract; `size` is the legacy fallback, read
+        # lazily. A backend exposing none of the three must not raise
+        # AttributeError mid-init: the session degrades to the 1px floor.
+        backend = FakeBackend(None, width=64, height=64)
+        for attr in ("width", "height", "size"):
+            delattr(backend, attr)
+        stepper = pipeline.FrameStepper(backend, viewport_graph(), sink_manager=SinkManager())
+        self.assertEqual((stepper.width, stepper.height), (1, 1))
+        self.assertEqual(stepper.step(), False)
+        self.assertEqual(backend.last_engine["resolution"], [1.0, 1.0])
+
+    def test_frame_stepper_falls_back_to_size_when_width_is_absent(self):
+        # Only a missing axis falls back to `size`; a present one is kept.
+        backend = FakeBackend(None, width=64, height=64)
+        backend.size = 48
+        del backend.height
+        stepper = pipeline.FrameStepper(backend, viewport_graph(), sink_manager=SinkManager())
+        self.assertEqual((stepper.width, stepper.height), (64, 48))
+
+    def test_frame_stepper_renders_rectangular_without_a_legacy_size(self):
+        # A modern backend may expose width/height and no `size` at all; the
+        # frame body must read the legacy fallback lazily rather than raising
+        # AttributeError mid-frame.
+        backend = FakeBackend(None, width=320, height=180)
+        del backend.size
+        sink = CaptureSink()
+        manager = SinkManager()
+        manager.add(sink)
+        stepper = pipeline.FrameStepper(backend, viewport_graph(), sink_manager=manager)
+        self.assertEqual((stepper.width, stepper.height), (320, 180))
+        self.assertFalse(stepper.step())
+        self.assert_rectangular_frame(backend, sink)
+
     def test_default_view_globals_match_column_major_projection(self):
         engine = pipeline.default_engine(256, 0.25, 0, width=256, height=128)
         self.assertEqual(engine["viewMatrix"], [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -5, 1])
