@@ -1575,8 +1575,44 @@ def _parse_tokens(tokens, options=None):
     def parse_arg():
         return parse_additive()
 
+    def _operand_children(node):
+        # Only the call's own operands: ``loc`` and parser metadata carry no
+        # expression nodes.
+        for value in list(node.get("args") or []) + list((node.get("kwargs") or {}).values()):
+            if isinstance(value, dict):
+                yield value
+
+    def is_runtime_member(node):
+        # ``i.index`` / ``i.pos`` / ``i.count`` (the W26 Phase 1 iterate()
+        # counter) have no parse-time value, so arithmetic on them stays a
+        # Binary tree instead of "Expected number". Members that ARE resolvable
+        # at parse time keep the reference behaviour: ``Math.PI`` is folded by
+        # parse_primary, everything else under the ``Math`` namespace (e.g.
+        # ``Math.E``) and every standard-enum path (``palette.x``,
+        # ``oscKind.sine``) is a statically known leaf, so arithmetic on it is
+        # still a hard P001 per reference/01-dsl-frontend.md 4.4 and 10.1.
+        path = node.get("path") or []
+        head = path[0] if path else None
+        if head is None or head == "Math" or head in STD_ENUMS:
+            return False
+        return True
+
     def is_deferred(node):
-        return node.get("type") in ("Random", "Binary", "Unary")
+        # Deliberate, documented divergence from reference §4.4 (which only
+        # folds literal operands): a ``Member`` whose head is not a static
+        # namespace (the iterate() counter) is runtime-dependent, so it is
+        # deferred instead of rejected. A ``Call`` inherits deferral only
+        # through its operands: ``cos(i.index / i.count)`` is runtime, while a
+        # constant-only call such as ``cos(1)`` stays a coercion error (P001).
+        # Idents stay non-deferred too (arithmetic on a let binding is P001).
+        node_type = node.get("type")
+        if node_type in ("Random", "Binary", "Unary"):
+            return True
+        if node_type == "Member":
+            return is_runtime_member(node)
+        if node_type == "Call":
+            return any(is_deferred(child) for child in _operand_children(node))
+        return False
 
     def expression_loc(node):
         # Identifiers can have a private position without an authored loc.
