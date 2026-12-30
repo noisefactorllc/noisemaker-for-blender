@@ -212,5 +212,102 @@ class ParamLayoutTests(unittest.TestCase):
         self.assertIn("gl_FragColor", out)   # code after the CR comment survived
 
 
+EOLS = ("\n", "\r", "\r\n")
+
+
+class BoundaryLineEndingTests(unittest.TestCase):
+    """Boundaries the earlier cases do not reach: a declaration on the last line with no
+    trailing break, a prototype that is neither first nor last, and rewrites that must fire
+    identically for every line break. Each case is checked for LF/CR/CRLF agreement, so any
+    divergence is attributable to line-break handling alone."""
+
+    def test_descriptor_declarations_are_stripped_at_either_file_edge(self):
+        desc = {"samplers": [[0, "FLOAT_2D", "src"]],
+                "fragmentOut": [[0, "VEC4", "outBaseColor"]]}
+        decls = ("uniform sampler2D src;\n"
+                 "layout(location = 0) out vec4 outBaseColor;\n"
+                 "void main(){}\n")
+        for eol in EOLS:
+            with self.subTest(eol=eol):
+                first = decls.replace("\n", eol)
+                out = std140.strip_descriptor_declared(first, desc)
+                self.assertNotIn("sampler2D src", out)
+                self.assertNotIn("outBaseColor", out)
+                self.assertIn("void main(){}", out)
+        # Declaration as the final line, with no trailing break at all.
+        for eol in EOLS:
+            with self.subTest(eol=eol, edge="last-line"):
+                tail = ("void main(){}\nuniform sampler2D src;").replace("\n", eol)
+                out = std140.strip_descriptor_declared(tail, desc)
+                self.assertNotIn("sampler2D src", out, repr(out))
+                self.assertIn("void main(){}", out, repr(out))
+
+    def test_prototype_dropped_when_it_is_neither_first_nor_last_line(self):
+        body = ("// header\n"
+                "float helper(float x,\n"
+                "             float y);\n"
+                "/* between */\n"
+                "float helper(float x, float y){ return x + y; }\n")
+        for eol in EOLS:
+            with self.subTest(eol=eol):
+                out = std140.remove_redundant_prototypes(body.replace("\n", eol),
+                                                         keep_prototypes=False)
+                self.assertNotIn("float y);", out, repr(out))
+                self.assertIn("return x + y;", out, repr(out))
+                self.assertIn("// header", out, repr(out))
+
+    def test_prototype_without_trailing_break_behaves_the_same_for_every_eol(self):
+        # A final line that is not terminated is outside the line-anchored match either way;
+        # the requirement is that CR/CRLF agree with LF rather than diverging.
+        body = "float helper(float x){ return x; }\nfloat helper(float x);"
+        outs = {eol: std140.remove_redundant_prototypes(body.replace("\n", eol),
+                                                       keep_prototypes=False) for eol in EOLS}
+        strip = lambda s: s.replace("\r\n", "\n").replace("\r", "\n")
+        self.assertEqual(strip(outs["\n"]), strip(outs["\r"]))
+        self.assertEqual(strip(outs["\n"]), strip(outs["\r\n"]))
+        self.assertIn("return x;", strip(outs["\r"]))
+
+    def test_include_resolved_when_it_follows_code(self):
+        for eol in EOLS:
+            with self.subTest(eol=eol):
+                src = ('void a(){}\n#include "shared/hash.glsl"\nvoid main(){}\n').replace("\n", eol)
+                expanded, resolved = includes.expand_glsl_includes(src)
+                self.assertEqual(["shared/hash.glsl"], [p for p, _ in resolved])
+                self.assertNotIn("#include", expanded)
+                self.assertIn("void a(){}", expanded)
+                self.assertIn("void main(){}", expanded)
+
+    def test_include_on_unterminated_last_line_is_resolved(self):
+        for eol in EOLS:
+            with self.subTest(eol=eol):
+                src = 'void main(){}\n#include "shared/hash.glsl"'.replace("\n", eol)
+                expanded, resolved = includes.expand_glsl_includes(src)
+                self.assertEqual(1, len(resolved), repr(eol))
+                self.assertNotIn("#include", expanded)
+                self.assertIn("void main(){}", expanded)
+
+    def test_reflect_helpers_land_after_a_first_line_that_is_the_only_break(self):
+        # The sole break is the trailing one; the call line must stay first and the helpers
+        # must follow it, for CR as well as LF/CRLF.
+        for eol in EOLS:
+            with self.subTest(eol=eol):
+                src = ("float f(){ return reflect(1.0, 2.0); }\n").replace("\n", eol)
+                out = std140.fix_scalar_reflect_refract(src)
+                self.assertTrue(out.startswith("float f(){"), repr(out[:40]))
+                self.assertIn("nm_reflect(1.0, 2.0)", out, repr(eol))
+                self.assertIn("float nm_reflect(float I, float N)", out, repr(eol))
+                self.assertLess(out.find("float f(){"), out.find("float nm_reflect"), repr(eol))
+
+    def test_int_condition_rewrite_is_identical_across_line_endings(self):
+        body = "void f(){\n  bool has = INVERT;\n  if (INVERT && time) { }\n  if (!INVERT) { }\n}\n"
+        outs = {eol: std140.fix_int_bool_conditions(body.replace("\n", eol), {"INVERT", "time"})
+                for eol in EOLS}
+        strip = lambda s: s.replace("\r\n", "\n").replace("\r", "\n")
+        self.assertEqual(strip(outs["\n"]), strip(outs["\r"]))
+        self.assertEqual(strip(outs["\n"]), strip(outs["\r\n"]))
+        self.assertIn("bool has = ((INVERT) != 0);", strip(outs["\r"]))
+        self.assertIn("if (((INVERT) != 0) && (time) != 0)", strip(outs["\r"]))
+
+
 if __name__ == "__main__":
     unittest.main()
