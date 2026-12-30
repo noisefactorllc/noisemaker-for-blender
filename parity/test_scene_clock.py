@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
 from noisemaker_blender.runtime.clock import FrameRequest, map_frame
-from noisemaker_blender.runtime.checkpoints import CheckpointIdentity, CheckpointStore, ReplayController, ReplayCancelled, ReplayPending
+from noisemaker_blender.runtime.checkpoints import (Checkpoint, CheckpointIdentity, CheckpointStore, ReplayController, ReplayCancelled, ReplayPending)
 
 
 class SceneClockTests(unittest.TestCase):
@@ -31,6 +31,30 @@ class SceneClockTests(unittest.TestCase):
             with self.subTest(purpose=purpose), self.assertRaises(ValueError):
                 map_frame(FrameRequest(frame=90, mode="free_run", purpose=purpose,
                                        wall_seconds=0.5))
+
+    def test_free_run_frame_index_advances_from_the_origin_frame(self):
+        sample = map_frame(FrameRequest(frame=0, mode="free_run", purpose="preview",
+                                        wall_seconds=0.5, fps=24, origin_frame=1))
+        self.assertEqual(sample.frame_index, 13)
+        self.assertEqual(sample.simulation_step, 12)
+
+    def test_frames_before_origin_clamp_step_and_wrap_time_forward(self):
+        sample = map_frame(FrameRequest(frame=0, fps=24, origin_frame=1))
+        self.assertEqual(sample.simulation_step, 0)
+        self.assertLess(sample.elapsed_seconds, 0)
+        self.assertGreaterEqual(sample.normalized_time, 0.0)
+        self.assertLess(sample.normalized_time, 1.0)
+
+    def test_subframe_just_below_one_does_not_advance_the_fixed_step(self):
+        sample = map_frame(FrameRequest(frame=5, subframe=0.999, fps=24, origin_frame=1))
+        self.assertEqual(sample.simulation_step, 4)
+
+    def test_fixed_step_tracks_frame_delta_without_accumulated_drift(self):
+        for fps in (24, 30, 60):
+            for frame in range(1, 200):
+                with self.subTest(fps=fps, frame=frame):
+                    sample = map_frame(FrameRequest(frame=frame, fps=fps, origin_frame=1))
+                    self.assertEqual(sample.simulation_step, frame - 1)
 
     def test_invalid_rate_and_missing_wall_clock_are_rejected(self):
         for request in (FrameRequest(frame=1, fps_base=0),
@@ -63,6 +87,47 @@ class CheckpointTests(unittest.TestCase):
         self.assertIsNone(store.latest(identity, 5))
         with self.assertRaises(ValueError):
             store.put(identity, 7, b"oversize")
+
+    def test_store_evicts_lowest_step_once_items_budget_is_exceeded(self):
+        store = CheckpointStore(max_items=2, max_bytes=64)
+        identity = self.identity()
+        for step in (1, 2, 3):
+            store.put(identity, step, b"x" * step)
+
+        self.assertEqual([entry.step for entry in store._entries], [2, 3])
+        self.assertEqual(store.latest(identity, 9).step, 3)
+        self.assertIsNone(store.latest(identity, 1))
+
+    def test_corrupted_payload_is_rejected_instead_of_replayed(self):
+        store = CheckpointStore(max_items=2, max_bytes=64)
+        identity = self.identity()
+        store.put(identity, 1, b"abc")
+        entry = store._entries[0]
+        store._entries[0] = Checkpoint(entry.identity, entry.step, b"abd", entry.checksum)
+
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            store.latest(identity, 1)
+
+    def test_invalidate_keeps_entries_of_other_identities(self):
+        store = CheckpointStore(max_items=4, max_bytes=64)
+        store.put(self.identity(), 1, b"a")
+        store.invalidate(self.identity(seed=2))
+        self.assertEqual(len(store._entries), 1)
+        store.invalidate(self.identity())
+        self.assertEqual(len(store._entries), 0)
+
+    def test_invalid_identity_bounds_and_seek_budget_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "source and dimensions"):
+            CheckpointIdentity("dsl", {}, {}, 0, 8, 1, {}, {})
+        with self.assertRaisesRegex(ValueError, "bounds must be positive"):
+            CheckpointStore(max_items=0)
+
+        replay = ReplayController(CheckpointStore(max_items=2, max_bytes=8),
+                                  max_steps_per_seek=5)
+        with self.assertRaisesRegex(ValueError, "max_steps_per_seek"):
+            replay.seek(10, self.identity(), reset=lambda: None, restore=lambda _: None,
+                        advance=lambda step: None)
+        self.assertFalse(replay.status.complete)
 
     def test_without_snapshot_backward_seek_resets_and_replays(self):
         engine = {"state": 0}

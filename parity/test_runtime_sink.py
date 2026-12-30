@@ -211,6 +211,28 @@ class SinkManagerTests(unittest.TestCase):
         manager.remove(sink)
         self.assertEqual(manager._registrations, [])
 
+    def test_sink_added_from_configure_is_configured_exactly_once(self):
+        manager = SinkManager()
+        late = RecordingSink()
+
+        class AddingSink(RecordingSink):
+            def configure(self, descriptor):
+                super().configure(descriptor)
+                manager.add(late)
+
+        manager.add(AddingSink())
+
+        manager.configure({"width": 3, "height": 2, "format": "rgba8unorm"})
+
+        self.assertEqual([event[0] for event in late.events], ["configure"])
+        self.assertEqual(dict(late.events[0][1]), {
+            "width": 3,
+            "height": 2,
+            "format": "rgba8unorm",
+        })
+        self.assertEqual(len(manager.stats), 2)
+        self.assertEqual(manager.stats[late], {"accepted": 0, "dropped": 0, "failed": 0})
+
     def test_isolates_failures_and_counts_submit_outcomes(self):
         reported = []
         manager = SinkManager(on_error=lambda error, sink: reported.append((str(error), sink)))

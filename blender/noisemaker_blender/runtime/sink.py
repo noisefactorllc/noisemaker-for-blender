@@ -61,6 +61,7 @@ class SinkManager:
         self._configured = False
         self._closed = False
         self._iteration_depth = 0
+        self._configure_depth = 0
         self._has_tombstones = False
 
     @property
@@ -73,7 +74,7 @@ class SinkManager:
         _validate_sink(sink)
         if sink in self._registrations_by_sink or sink in self._configuring_sinks:
             raise ValueError("Sink is already registered")
-        if self._configured:
+        if self._configured and self._configure_depth == 0:
             self._configuring_sinks[sink] = True
             try:
                 sink.configure(self._descriptor)
@@ -145,6 +146,7 @@ class SinkManager:
         self._descriptor = _normalize_descriptor(descriptor)
         self._configured = True
         self._iteration_depth += 1
+        self._configure_depth += 1
         try:
             for registration in self._registrations:
                 if not registration["active"]:
@@ -157,6 +159,7 @@ class SinkManager:
                     self._report(error, sink)
         finally:
             self._iteration_depth -= 1
+            self._configure_depth -= 1
             if self._iteration_depth == 0:
                 self._compact_registrations()
 
