@@ -83,6 +83,61 @@ class SeedCopyTests(unittest.TestCase):
             'render(o0)')
         self.assertEqual(noise_seeds(source), [22, 50, 61])
 
+    def test_copy_of_a_copy_keeps_the_declaration_draw(self):
+        # A chain through two plain copies must still resolve to the draw made
+        # at the original declaration; a re-draw per hop would shift it.
+        copied = noise_seeds(
+            SEARCH +
+            'let a = noise()\n'
+            'let b = a\n'
+            'let c = b\n'
+            'c().c().write(o0)\n'
+            'render(o0)')
+        direct = noise_seeds(
+            SEARCH +
+            'let a = noise()\n'
+            'a().a().write(o0)\n'
+            'render(o0)')
+        self.assertEqual(copied, [96, 96])
+        self.assertEqual(copied, direct)
+
+    def test_copy_does_not_shift_later_top_level_draws(self):
+        # The copy itself draws nothing, so the next top-level noise keeps the
+        # same seed as in a program without the copy between them.
+        with_copy = noise_seeds(
+            SEARCH +
+            'let a = noise()\n'
+            'let b = a\n'
+            'noise().write(o0)\n'
+            'render(o0)')
+        without_copy = noise_seeds(
+            SEARCH +
+            'let a = noise()\n'
+            'noise().write(o0)\n'
+            'render(o0)')
+        self.assertEqual(with_copy, [22])
+        self.assertEqual(with_copy, without_copy)
+
+    def test_copied_blend_repeats_inline_texture_but_not_outer_seed(self):
+        # Each use of the copy repeats the inline texture of ``a`` but never
+        # re-draws the outer noise that precedes it.
+        source = (
+            BLEND_SEARCH +
+            'let a = blendMode(blendTex: noise(scaleX: 3))\n'
+            'let b = a\n'
+            'noise().b().b().noise(scaleY: 5).write(o0)\n'
+            'render(o0)')
+        graph = compile_graph(source)
+        passes = [p for p in graph["passes"]
+                  if p.get("effectKey") in ("synth.noise", "mixer.blendMode")]
+        self.assertEqual(
+            [(p["effectKey"], p["uniforms"]["seed"]) for p in passes],
+            [("synth.noise", 22), ("synth.noise", 61), ("mixer.blendMode", 61),
+             ("synth.noise", 61), ("mixer.blendMode", 61), ("synth.noise", 61)],
+        )
+        self.assertEqual(passes[1]["uniforms"]["scaleX"], 3)
+        self.assertEqual(passes[5]["uniforms"]["scaleY"], 5)
+
 
 if __name__ == "__main__":
     unittest.main()

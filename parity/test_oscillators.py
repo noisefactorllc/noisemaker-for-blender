@@ -17,7 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
 
 from noisemaker_blender.compiler import compile  # noqa: E402
 from noisemaker_blender.compiler.parser import parse_source  # noqa: E402
-from noisemaker_blender.runtime.pipeline import resolve_uniform_value  # noqa: E402
+from noisemaker_blender.runtime.pipeline import (  # noqa: E402
+    _integrate_simple_oscillator,
+    _osc_primitive,
+    resolve_uniform_value,
+)
 
 
 def oscillator(osc_type=0, **overrides):
@@ -129,6 +133,66 @@ class OscillatorPinTests(unittest.TestCase):
                 for i, expected in enumerate(values):
                     self.assertLessEqual(abs(curve[i] - expected), 1e-9,
                                          "t=%r: %r != %r" % (self.PIN_TIMES[i], curve[i], expected))
+
+
+class OscillatorBoundaryTests(unittest.TestCase):
+    """Boundary invariants: negative phase, exact integration, zero speed."""
+
+    TIMES = [0, 0.1, 0.37, 0.5, 0.75, 0.9, 1.0]
+
+    def test_negative_offset_matches_its_unit_period_shift(self):
+        # Every waveform has period 1 in phase, so offset=-0.25 must track
+        # offset=0.75; a negative offset must not fall through to a clamp.
+        for kind in range(7):
+            with self.subTest(kind=kind):
+                negative = oscillator(kind, speed=2, offset=-0.25, seed=42)
+                shifted = oscillator(kind, speed=2, offset=0.75, seed=42)
+                self.assertLessEqual(
+                    max_abs_diff(sample(negative, self.TIMES),
+                                 sample(shifted, self.TIMES)),
+                    1e-12,
+                )
+
+    def test_exact_integration_matches_the_waveform_integral(self):
+        # _osc_primitive differences must equal a numeric integral of the
+        # unclamped waveform for every integrable kind, at negative and
+        # positive phases, so the analytic antiderivative keeps its sign.
+        waveforms = [lambda v: (1 - math.cos(v * math.tau)) * 0.5,
+                     lambda v: 1 - abs((v - math.floor(v)) * 2 - 1),
+                     lambda v: v - math.floor(v),
+                     lambda v: 1 - (v - math.floor(v)),
+                     lambda v: 1 if (v - math.floor(v)) >= 0.5 else 0]
+        steps = 20000
+        for kind, wave in enumerate(waveforms):
+            for limit in (-3.9, -0.25, 0.5, 1.37, 3.9):
+                with self.subTest(kind=kind, limit=limit):
+                    analytic = (_osc_primitive(kind, limit)
+                                - _osc_primitive(kind, 0))
+                    width = limit / steps
+                    numeric = sum(
+                        wave((index + 0.5) * width) * width
+                        for index in range(steps)
+                    )
+                    self.assertLessEqual(abs(analytic - numeric), 1e-3)
+
+    def test_zero_speed_integrates_as_a_flat_ramp(self):
+        # The zero-speed branch must not divide by speed; it integrates the
+        # frozen waveform value as a linear ramp from 0 to that value.
+        waveforms = [lambda v: (1 - math.cos(v * math.tau)) * 0.5,
+                     lambda v: 1 - abs((v - math.floor(v)) * 2 - 1),
+                     lambda v: v - math.floor(v),
+                     lambda v: 1 - (v - math.floor(v)),
+                     lambda v: 1 if (v - math.floor(v)) >= 0.5 else 0]
+        for kind, wave in enumerate(waveforms):
+            frozen = wave(0.3)
+            config = oscillator(kind, speed=0, offset=0.3)
+            for normalized_time in (0, 0.5, 1):
+                with self.subTest(kind=kind, time=normalized_time):
+                    self.assertLessEqual(
+                        abs(_integrate_simple_oscillator(config, normalized_time)
+                            - frozen * normalized_time),
+                        1e-12,
+                    )
 
 
 class Noise2dRuntimeTests(unittest.TestCase):
