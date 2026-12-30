@@ -2,6 +2,7 @@
 """Require parity fixtures for every interacting artistic-release branch."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -53,6 +54,12 @@ CHOICES = {
     ("lowPoly", "mode"): {"0": "flat", "1": "edges", "2": "distance2", "3": "distance3"},
     ("texture", "mode"): {str(i): value for i, value in enumerate(("canvas", "crosshatch", "halftone", "paper", "stucco", "regular", "soft", "sprinkles", "clumped", "contrasty", "enlarged", "stippled", "horizontal", "vertical", "speckle"))},
 }
+
+def effect_globals(effect):
+    matches = sorted(PROGRAMS.parents[1].glob(f"blender/noisemaker_blender/effects/**/{effect}.json"))
+    if len(matches) != 1:
+        raise AssertionError(f"expected exactly one effect definition for {effect}, found {matches}")
+    return json.loads(matches[0].read_text())["globals"]
 
 def normalize(effect, param, value):
     return CHOICES.get((effect, param), {}).get(value, value)
@@ -141,14 +148,28 @@ class ArtisticMatrixTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls.inputs = cls.routes = None
+        reference = os.environ.get("NM_REFERENCE_ROOT")
+        if not reference or not (Path(reference) / "shaders/src/lang/migration.js").is_file():
+            # The route tables come from the reference checkout pinned in
+            # parity/reference-revision, which is never vendored. Keep the rest
+            # of this file runnable from a bare checkout: the two tests that
+            # read routed inputs say so themselves instead of failing the class.
+            return
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.inputs = Path(tmp.name)
         router = PROGRAMS.parents[1] / "tools" / "fixture-routing.mjs"
-        subprocess.run(["node", str(router), "native", str(PROGRAMS), tmp.name], check=True)
+        subprocess.run(["node", str(router), "native", str(PROGRAMS), tmp.name], check=True,
+                       env=dict(os.environ, NM_REFERENCE_ROOT=str(reference)))
         cls.routes = json.loads((cls.inputs / "routes.json").read_text())
 
+    def require_routes(self):
+        if self.routes is None:
+            self.skipTest("set NM_REFERENCE_ROOT to the pin in parity/reference-revision for routed inputs")
+
     def test_all_noise_types_are_graded(self):
+        self.require_routes()
         definition = PROGRAMS.parents[1] / "blender/noisemaker_blender/effects/synth/noise.json"
         required = set(json.loads(definition.read_text())["globals"]["type"]["choices"].values())
         names = [line.strip() for line in EXPECTED.read_text().splitlines() if line.strip()]
@@ -159,6 +180,7 @@ class ArtisticMatrixTests(unittest.TestCase):
         self.assertEqual(required, observed)
 
     def test_classic_noise_refract_modes_migrate_to_active_refraction(self):
+        self.require_routes()
         definition = (PROGRAMS.parents[1] / "blender/noisemaker_blender/legacy_shaders/releases"
                       / "1.5.0/effects/classicNoisedeck/noise.json")
         choices = json.loads(definition.read_text())["globals"]["refractMode"]["choices"]
@@ -223,6 +245,31 @@ class ArtisticMatrixTests(unittest.TestCase):
                 if expected not in actual:
                     missing.append(f"{effect}:{expected}")
         self.assertEqual([], missing)
+
+    def test_normalize_tables_match_effect_definitions(self):
+        # normalize() is what turns a fixture call argument into the compared
+        # value, so a stale CHOICES or DEFAULTS entry silently rewrites every
+        # matrix row for that effect instead of failing.
+        for (effect, param), table in CHOICES.items():
+            spec = effect_globals(effect)[param]
+            self.assertEqual({str(index): name for name, index in spec["choices"].items()}, table, effect)
+        for effect, defaults in DEFAULTS.items():
+            for param, name in defaults.items():
+                self.assertIn(name, CHOICES[(effect, param)].values(), effect)
+                normalized = normalize(effect, param, name)
+                self.assertEqual(name, normalized, effect)
+
+    def test_defaults_are_the_declared_effect_defaults(self):
+        # A DEFAULTS entry naming another valid choice still resolves through
+        # normalize(), so every row that omits the argument would silently
+        # grade a different variant than the shipped effect uses.
+        for effect, defaults in DEFAULTS.items():
+            declared = effect_globals(effect)
+            self.assertEqual(
+                defaults,
+                {param: {index: name for name, index in declared[param]["choices"].items()}[declared[param]["default"]]
+                 for param in defaults},
+                effect)
 
     def assert_matrix(self, effect, params, expected):
         actual = fixture_values(effect, params)

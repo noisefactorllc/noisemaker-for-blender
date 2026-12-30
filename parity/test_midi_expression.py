@@ -31,13 +31,112 @@ class MidiExpressionTests(unittest.TestCase):
                 if mode == "nrpn": self.assertEqual(1234, value["nrpn"])
                 if mode in ("cc", "cc14"): self.assertEqual(1, value["cc"])
 
+    def test_selector_bounds_are_inclusive_at_the_limits(self):
+        for args, expected in (
+            ("channel: 1, mode: 5, cc: 0", {"channel": 1, "cc": 0}),
+            ("channel: 1, mode: 5, cc: 127", {"channel": 1, "cc": 127}),
+            ("channel: 1, mode: 6, cc: 31", {"channel": 1, "cc": 31}),
+            ("channel: 1, mode: 7, nrpn: 0", {"channel": 1, "nrpn": 0}),
+            ("channel: 1, mode: 7, nrpn: 16382", {"channel": 1, "nrpn": 16382}),
+        ):
+            with self.subTest(args=args):
+                result, value = descriptor("midi(%s)" % args)
+                self.assertEqual([], result["diagnostics"])
+                self.assertNotIn("_invalid", value)
+                for key, number in expected.items():
+                    self.assertEqual(number, value[key])
+
     def test_invalid_selectors_fail_closed(self):
-        for args in ("channel: 0, mode: 5", "channel: true, mode: 8", "channel: 2, mode: 6, cc: 32", "channel: 2, mode: 5, cc: osc()", "channel: 2, mode: 7", "channel: 2, mode: 7, nrpn: 16383", "zone: 2", "zone: 0, members: 16"):
+        for args in ("channel: 0, mode: 5", "channel: true, mode: 8", "channel: 2, mode: 6, cc: 32", "channel: 2, mode: 5, cc: osc()", "channel: 2, mode: 7", "channel: 2, mode: 7, nrpn: 16383", "zone: 2", "zone: 0, members: 16", "zone: 0, members: 0", "channel: 1, mode: 5, cc: -1", "channel: 1, mode: 6, cc: -1", "channel: 1, mode: 7, nrpn: -1"):
             with self.subTest(args=args):
                 result, value = descriptor("midi(%s)" % args)
                 self.assertTrue(result["diagnostics"])
                 self.assertTrue(value["_invalid"])
                 self.assertEqual(0, resolve_uniform_value(value, 0, external_state={"midi": self}))
+
+    def test_evaluate_midi_rejects_out_of_range_selectors(self):
+        # validator.py bounds these at compile time, but a stale or hand-built
+        # plan reaches the evaluator unchecked, so runtime must fail closed to
+        # `minimum` rather than read a neighbouring control.
+        def voice(channel): return {"channel": channel, "key": 60, "velocity": 0, "time": 0}
+        class State:
+            def __init__(self, channel): self.channel = channel
+            def get_channel(self, number): return self.channel
+            def get_zone_voice(self, config): return voice(self.channel)
+        def state_for(channel): return {"midi": State(channel)}
+        loud = {"cc": {0: 127}, "key": 60, "gate": 0}
+        for args, channel, config in (
+            ("channel: 0", loud, {"mode": 5, "channel": 0, "cc": 0}),
+            ("channel: 17", loud, {"mode": 5, "channel": 17, "cc": 0}),
+            ("channel missing", loud, {"mode": 5, "cc": 0}),
+            ("channel: 1.5", loud, {"mode": 5, "channel": 1.5, "cc": 0}),
+            ("cc: -1", {"key": 60, "gate": 0, "cc": {-1: 127}}, {"mode": 5, "channel": 1, "cc": -1}),
+            ("cc: 128", {"key": 60, "gate": 0, "cc": {128: 127}}, {"mode": 5, "channel": 1, "cc": 128}),
+            ("cc14: -1", {"key": 60, "gate": 0, "cc14": {-1: 16383}}, {"mode": 6, "channel": 1, "cc": -1}),
+            ("cc14: 32", {"key": 60, "gate": 0, "cc14": {32: 16383}}, {"mode": 6, "channel": 1, "cc": 32}),
+            ("nrpn: -1", {"key": 60, "gate": 0, "nrpn": {-1: 16383}}, {"mode": 7, "channel": 1, "nrpn": -1}),
+            ("nrpn: 16383", {"key": 60, "gate": 0, "nrpn": {16383: 16383}}, {"mode": 7, "channel": 1, "nrpn": 16383}),
+            ("zone: 2", loud, {"mode": 5, "zone": 2, "cc": 0}),
+            ("members: 0", loud, {"mode": 5, "zone": 0, "members": 0, "cc": 0}),
+            ("members: 16", loud, {"mode": 5, "zone": 0, "members": 16, "cc": 0}),
+            ("zone with channel", loud, {"mode": 5, "zone": 0, "channel": 1, "cc": 0}),
+        ):
+            with self.subTest(args=args):
+                value = {"type": "Midi", "min": .25, "max": .75, **config}
+                self.assertEqual(.25, resolve_uniform_value(value, 0, external_state=state_for(channel)))
+        # An optional port reading can arrive missing, null or non-numeric; it
+        # must read as the neutral value instead of raising mid-frame.
+        for config, fields, expected in (
+            ({"mode": 5, "channel": 1, "cc": 0}, {"cc": {0: None}}, 0.25),
+            ({"mode": 8, "channel": 1}, {"pitchBend": None}, .25 + (8192 / 16383) * .5),
+            ({"mode": 8, "channel": 1}, {"pitchBend": "unknown"}, .25 + (8192 / 16383) * .5),
+            ({"mode": 9, "channel": 1}, {"pressure": None}, 0.25),
+            ({"mode": 10, "channel": 1}, {"polyPressure": {60: None}}, 0.25),
+            ({"mode": 7, "channel": 1, "nrpn": 0}, {"nrpn": {0: None}}, 0.25),
+        ):
+            with self.subTest(mode=config["mode"], fields=fields):
+                value = {"type": "Midi", "min": .25, "max": .75, **config}
+                note = {"key": 60, "gate": 0, **fields}
+                self.assertEqual(expected, _evaluate_midi(
+                    value, State(note), 0, .25, .75, 1.0))
+        # The note modes read no cc/nrpn, so an unvalidated channel number is the
+        # only selector between them and a neighbouring channel's note. A live
+        # channel with no note yet answers with a null key/velocity, which the
+        # note modes divide and scale: read it as the neutral value instead of
+        # raising mid-frame.
+        for field, modes in (("key", (0, 1, 3)), ("velocity", (2, 4))):
+            for mode in modes:
+                with self.subTest(field=field, mode=mode):
+                    value = {"mode": mode, "channel": 1, "min": .25, "max": .75}
+                    note = {"key": 60, "gate": 1, "velocity": 64, "time": 0, field: None}
+                    self.assertEqual(.25, _evaluate_midi(
+                        value, State(note), 0, .25, .75, 1.0))
+        # The wall clock is pinned because modes 3 and 4 decay the note over time.
+        sounding = {"key": 127, "gate": 1, "velocity": 127, "time": 0}
+        for mode in (0, 1, 2, 3, 4):
+            for channel in (0, 17, None):
+                with self.subTest(mode=mode, channel=channel):
+                    value = {"mode": mode, "min": .25, "max": .75}
+                    if channel is not None:
+                        value["channel"] = channel
+                    self.assertEqual(.25, _evaluate_midi(
+                        value, state_for(sounding)["midi"], 0, .25, .75, 1.0))
+            with self.subTest(mode=mode, channel=16):
+                value = {"mode": mode, "channel": 16, "min": .25, "max": .75}
+                self.assertEqual(.75, _evaluate_midi(
+                    value, state_for(sounding)["midi"], 0, .25, .75, 1.0))
+        plain = {"key": 60, "gate": 0, "cc": {0: 0, 127: 127}, "cc14": {0: 0, 31: 16383},
+                 "nrpn": {0: 0, 16382: 16383}, "pitchBend": 0, "pressure": 0, "polyPressure": {60: 0}}
+        for args, channel, config, expected in (
+            ("channel: 16, cc: 127", plain, {"mode": 5, "channel": 16, "cc": 127}, .75),
+            ("channel: 1, nrpn: 16382", plain, {"mode": 7, "channel": 1, "nrpn": 16382}, .75),
+            ("channel: 1, cc14: 31", plain, {"mode": 6, "channel": 1, "cc": 31}, .75),
+            ("zone: 0, members: 15", loud, {"mode": 5, "zone": 0, "members": 15, "cc": 0}, .75),
+            ("zone: 1, members: 1", loud, {"mode": 5, "zone": 1, "members": 1, "cc": 0}, .75),
+        ):
+            with self.subTest(args=args):
+                value = {"type": "Midi", "min": .25, "max": .75, **config}
+                self.assertEqual(expected, resolve_uniform_value(value, 0, external_state=state_for(channel)))
 
     def test_legacy_midi_note_mode_channels_must_be_static_integers(self):
         modes = ("noteChange", "gateNote", "gateVelocity", "triggerNote", "velocity")

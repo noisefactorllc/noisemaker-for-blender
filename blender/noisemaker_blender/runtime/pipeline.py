@@ -366,13 +366,23 @@ def _evaluate_midi(config, midi_state, wall_time_ms, minimum, maximum, sensitivi
             return values[int(key)]
         return default
 
+    def numeric(value, default=0):
+        # A live port may answer with a missing, null or non-numeric reading
+        # (pitchBend/lastNote are optional). Read it as the neutral value
+        # instead of raising mid-frame on ``None / 16383``.
+        return value if _finite_number(value) else default
+
     mode = config.get("mode", 4)
     has_zone = "zone" in config
     if has_zone and ("channel" in config or not integer_in(config["zone"], 0, 1)):
         return minimum
     if "members" in config and (not has_zone or not integer_in(config["members"], 1, 15)):
         return minimum
-    if not has_zone and mode >= 5 and not integer_in(config.get("channel"), 1, 16):
+    # Every mode reads a per-channel value: note modes select the note by
+    # channel just as the controller modes select a cc/nrpn bank. An
+    # unvalidated channel (0, 17, missing, non-integral) must fail closed to
+    # `minimum` instead of reading a neighbouring channel's note.
+    if not has_zone and not integer_in(config.get("channel"), 1, 16):
         return minimum
     voice = None
     if has_zone:
@@ -388,26 +398,30 @@ def _evaluate_midi(config, midi_state, wall_time_ms, minimum, maximum, sensitivi
         return minimum
     note = voice if voice is not None else channel
     gate = 1 if voice is not None else _member(note, "gate", 0)
-    key = _member(note, "key", 0)
-    velocity = _member(note, "velocity", 0)
+    # A channel with no note yet may answer with a null key/velocity. The
+    # note modes divide and scale these, so read a missing reading as the
+    # neutral value instead of raising mid-frame on ``None / 127``.
+    key = numeric(_member(note, "key", 0))
+    velocity = numeric(_member(note, "velocity", 0))
     if mode in (5, 6):
         cc = config.get("cc", 1)
         if not integer_in(cc, 0, 31 if mode == 6 else 127):
             return minimum
         raw = indexed(_member(channel, "cc14" if mode == 6 else "cc"), cc)
-        return minimum + raw / (16383 if mode == 6 else 127) * (maximum - minimum)
+        return minimum + numeric(raw) / (16383 if mode == 6 else 127) * (maximum - minimum)
     if mode == 7:
         parameter = config.get("nrpn")
         if not integer_in(parameter, 0, 16382):
             return minimum
         raw = indexed(_member(channel, "nrpn"), parameter)
-        return minimum + raw / 16383 * (maximum - minimum)
+        return minimum + numeric(raw) / 16383 * (maximum - minimum)
     if mode == 8:
-        return minimum + _member(channel, "pitchBend", 8192) / 16383 * (maximum - minimum)
+        return minimum + numeric(_member(channel, "pitchBend", 8192), 8192) / 16383 * (maximum - minimum)
     if mode == 9:
-        return minimum + _member(channel, "pressure", 0) / 127 * (maximum - minimum)
+        return minimum + numeric(_member(channel, "pressure", 0)) / 127 * (maximum - minimum)
     if mode == 10:
-        return minimum + indexed(_member(channel, "polyPressure"), key) / 127 * (maximum - minimum)
+        raw = indexed(_member(channel, "polyPressure"), key)
+        return minimum + numeric(raw) / 127 * (maximum - minimum)
     raw = 0
     if mode == 0:
         raw = key
