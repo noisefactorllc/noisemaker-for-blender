@@ -40,7 +40,10 @@ fake.props = types.SimpleNamespace(
     StringProperty=lambda **k: "", IntProperty=lambda **k: 0,
     FloatProperty=lambda **k: 0.0, BoolProperty=lambda **k: False)
 fake.path = types.SimpleNamespace(abspath=lambda p: p)
-fake.data = types.SimpleNamespace(images=None, texts=None)
+# Blender's bpy.data.texts is a name-keyed collection whose .get() returns None
+# for an absent name; a dict gives the loader that same surface (and can be
+# populated when a Text block is meant to exist).
+fake.data = types.SimpleNamespace(images=None, texts={})
 sys.modules["bpy"] = fake
 
 from noisemaker_blender.compiler import compile, compile_graph
@@ -129,6 +132,82 @@ else:
     out["unsupported_code"] = None
 out["backend_imported"] = "noisemaker_blender.backend.gpu_backend" in sys.modules
 
+# --- loader contract: precedence and error text on the same seam ------------
+def compile_error(source):
+    try:
+        compile_graph(source, with_seed=True)
+    except Exception as exc:                      # lex/parse/validate
+        return str(exc)
+    return None
+
+
+def loader_facts():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "program.dsl"
+        path.write_bytes(b"\xef\xbb\xbf" + PROGRAM.encode("utf-8"))
+        facts = {}
+
+        # A UTF-8 BOM (a Windows editor writing program.dsl) must not reach the
+        # compiler: it is stripped by the loader, so the graph is unchanged.
+        op = types.SimpleNamespace(dsl="", text_name="", filepath=str(path))
+        source, error = bake._read_source(op, None)
+        facts["bom_error"] = error
+        facts["bom_file_extra_bytes"] = len(path.read_bytes()) - len(source.encode("utf-8"))
+        facts["plain_source"] = PROGRAM
+        facts["bom_starts_midword"] = source[:1] == "\ufeff"
+        facts["bom_head"] = source[:12]
+        facts["bom_error_text"] = compile_error(source)
+        graph, seed = compile_graph(source, with_seed=True)
+        facts["bom_surface"] = graph["renderSurface"]
+        facts["bom_seed"] = seed
+        facts["bom_passes"] = len(graph["passes"])
+        noise = next(p for p in graph["passes"] if p.get("effectKey") == "synth.noise")
+        facts["bom_octaves"] = noise["uniforms"]["octaves"]
+
+        # BOM-prefixed file == the same program compiled from plain text.
+        base_graph, base_seed = compile_graph(PROGRAM, with_seed=True)
+        facts["bom_matches_plain"] = [
+            len(graph["passes"]) == len(base_graph["passes"]),
+            seed == base_seed,
+            graph["renderSurface"] == base_graph["renderSurface"],
+            graph["passes"] == base_graph["passes"],
+        ]
+
+        # Without the strip the BOM reaches the lexer: that is what the loader
+        # is protecting the graph from, so pin the failure it prevents.
+        facts["raw_bom_error_text"] = compile_error("\ufeff" + PROGRAM)
+
+        # Explicit op.dsl wins over a filepath that does not exist.
+        op = types.SimpleNamespace(dsl=PROGRAM, text_name="", filepath="/nonexistent/x.dsl")
+        facts["dsl_wins"] = bake._read_source(op, None)
+
+        # A named Text block that is not loaded reports the name, not "no source".
+        op = types.SimpleNamespace(dsl="", text_name="program.dsl", filepath="")
+        facts["missing_text"] = bake._read_source(op, None)[1]
+
+        # A missing Text block does not silently fall through to op.filepath.
+        op = types.SimpleNamespace(dsl="", text_name="gone", filepath=str(path))
+        facts["missing_text_beats_file"] = bake._read_source(op, None)[1]
+
+        # No source at all.
+        op = types.SimpleNamespace(dsl="", text_name="", filepath="")
+        facts["no_source"] = bake._read_source(op, None)[1]
+
+        # A set-but-absent file names the path it tried instead of "no source".
+        gone = str(Path(tmp) / "absent.dsl")
+        facts["missing_file"] = bake._read_source(
+            types.SimpleNamespace(dsl="", text_name="", filepath=gone), None)[1]
+        facts["missing_file_names_path"] = gone in facts["missing_file"]
+
+        # Scene settings are the fallback in FILE mode when op.filepath is unset.
+        st = types.SimpleNamespace(source_mode="FILE", filepath=str(path), text=None)
+        scene_source, scene_error = bake._read_source(
+            types.SimpleNamespace(dsl="", text_name="", filepath=""), st)
+        facts["scene_file"] = [scene_error, scene_source == PROGRAM]
+    return facts
+
+out["loader"] = loader_facts()
+
 print(json.dumps(out))
 '''
 
@@ -206,6 +285,42 @@ class KitProgramTests(unittest.TestCase):
     def test_unsupported_shaders_version_fails_before_execution(self):
         self.assertEqual(self.found["unsupported_code"], "P014")
         self.assertFalse(self.found["backend_imported"])
+
+    def test_loader_strips_bom_before_the_compiler_sees_it(self):
+        loader = self.found["loader"]
+        self.assertIsNone(loader["bom_error"])
+        # The file carries the BOM but the returned text does not: exactly those
+        # 3 bytes are gone, so line 1 is "search synth" and not "\ufeffsearch".
+        self.assertEqual(loader["bom_file_extra_bytes"], 3)
+        self.assertFalse(loader["bom_starts_midword"])
+        self.assertEqual(loader["bom_head"], "search synth")
+        self.assertEqual(loader["bom_head"], loader["plain_source"][:12])
+        # The stripped source compiles exactly like the plain program...
+        self.assertIsNone(loader["bom_error_text"])
+        self.assertEqual(loader["bom_surface"], "o0")
+        self.assertEqual(loader["bom_octaves"], 3)
+        self.assertEqual(loader["bom_matches_plain"], [True, True, True, True])
+        # ...and the same program keeps compiling when the BOM is handed to the
+        # lexer directly, so the strip is a normalisation, not a repair.
+        self.assertIsNone(loader["raw_bom_error_text"])
+
+    def test_loader_resolution_order_and_error_text(self):
+        loader = self.found["loader"]
+        program = loader["plain_source"]
+        # Explicit op.dsl is used verbatim and short-circuits a bad filepath.
+        self.assertEqual(loader["dsl_wins"], [program, None])
+        # An absent file names the path that was tried.
+        self.assertIn("DSL file not found", loader["missing_file"])
+        self.assertTrue(loader["missing_file_names_path"])
+        # A named-but-absent Text block is an error in its own right, and it
+        # does not fall through to a perfectly readable op.filepath.
+        self.assertIn("program.dsl", loader["missing_text"])
+        self.assertIn("gone", loader["missing_text_beats_file"])
+        self.assertNotIn("DSL file not found", loader["missing_text_beats_file"])
+        # Only when nothing at all was set is the "pick a source" message used.
+        self.assertIn("No DSL source set", loader["no_source"])
+        # Scene settings still supply the file in FILE mode.
+        self.assertEqual(loader["scene_file"], [None, True])
 
 
 if __name__ == "__main__":

@@ -214,6 +214,10 @@ class FeedbackIdentityTests(unittest.TestCase):
             'render(o0)\n'
         )
         self.assertEqual([d.get("code") for d in compiled["diagnostics"]], ["S010"])
+        # The diagnostic points at the duplicate's own _id: on line 3 of the
+        # source, not at the owner's occurrence on line 2.
+        self.assertEqual([d.get("location") for d in compiled["diagnostics"]],
+                         [{"line": 3, "column": 23}])
         expanded = expand(compiled)
         self.assertEqual(expanded["errors"], [])
 
@@ -241,6 +245,102 @@ class FeedbackIdentityTests(unittest.TestCase):
         for step in (dup_read, dup_write):
             self.assertNotIn(_HERO_HISTORY, (step.get("outputs") or {}).values())
             self.assertNotIn(_HERO_HISTORY, (step.get("inputs") or {}).values())
+
+    def test_each_duplicate_gets_its_own_local_history_and_its_own_diagnostic(self):
+        # Three elements claim "hero": the first keeps the id-keyed surface, and
+        # both later ones fall back to *distinct* local surfaces, each reported
+        # at its own _id: site.
+        compiled = compile_dsl(
+            'search synth, filter\n'
+            'noise().feedback(_id: "hero").write(o0)\n'
+            'noise().feedback(_id: "hero").write(o1)\n'
+            'noise().feedback(_id: "hero").write(o2)\n'
+            'render(o0)\n'
+        )
+        duplicates = compiled["diagnostics"]
+        self.assertEqual([d.get("code") for d in duplicates], ["S010", "S010"])
+        self.assertEqual([d.get("location") for d in duplicates],
+                         [{"line": 3, "column": 23}, {"line": 4, "column": 23}])
+
+        expanded = expand(compiled)
+        self.assertEqual(expanded["errors"], [])
+        self.assertEqual(list(expanded["elementKeys"]), ["hero"])
+        self.assertEqual(expanded["elementKeys"]["hero"]["state"],
+                         {"_selfTex": _HERO_HISTORY})
+
+        owner_readers = [p for p in expanded["passes"]
+                         if (p.get("inputs") or {}).get("selfTex") == _HERO_HISTORY]
+        owner_writers = [p for p in expanded["passes"]
+                         if (p.get("outputs") or {}).get("fragColor") == _HERO_HISTORY]
+        self.assertEqual((len(owner_readers), len(owner_writers)), (1, 1))
+
+        # Every other feedback pass works on a local surface: two duplicates =>
+        # two read/write pairs on two names, neither of them the owner's.
+        local_surfaces = sorted(name for name in expanded["textureSpecs"]
+                                if name != _HERO_HISTORY)
+        self.assertEqual(len(local_surfaces), 2)
+        for local in local_surfaces:
+            readers = [p for p in expanded["passes"]
+                       if (p.get("inputs") or {}).get("selfTex") == local]
+            writers = [p for p in expanded["passes"]
+                       if (p.get("outputs") or {}).get("fragColor") == local]
+            self.assertEqual((len(readers), len(writers)), (1, 1))
+            self.assertEqual(writers[0]["inputs"], {"inputTex": readers[0]["outputs"]["fragColor"]})
+            self.assertNotIn(local, expanded["elementKeys"]["hero"]["state"].values())
+
+    def test_empty_id_is_rejected_and_falls_back_to_a_node_scoped_history(self):
+        # ``_id: ""`` names no element: it is a semantic error (S001) reported at
+        # the empty literal, and the step must fall back to node-scoped state --
+        # never to an id-keyed surface such as "id_@filter.feedback__selfTex".
+        compiled = compile_dsl(
+            'search synth, filter\n'
+            'noise().feedback(_id: "").write(o0)\n'
+            'render(o0)\n'
+        )
+        self.assertEqual([(d.get("code"), d.get("location"))
+                          for d in compiled["diagnostics"]],
+                         [("S001", {"line": 2, "column": 23})])
+
+        expanded = expand(compiled)
+        self.assertEqual(expanded["errors"], [])
+        self.assertEqual(expanded["elementKeys"], {})
+        self.assertEqual(sorted(expanded["textureSpecs"]), ["node_1__selfTex"])
+        # The history is the node's own, and the pair still self-consistently
+        # reads and writes that one name.
+        readers = [p for p in expanded["passes"]
+                   if (p.get("inputs") or {}).get("selfTex")]
+        self.assertEqual(len(readers), 1)
+        history = readers[0]["inputs"]["selfTex"]
+        self.assertIn("node_", history)
+        self.assertNotIn("@", history)
+        writers = [p for p in expanded["passes"]
+                   if (p.get("outputs") or {}).get("fragColor") == history]
+        self.assertEqual(len(writers), 1)
+        self.assertEqual(writers[0]["inputs"], {"inputTex": readers[0]["outputs"]["fragColor"]})
+
+    def test_unlabelled_feedback_keeps_a_node_scoped_history_and_no_element(self):
+        # Without ``_id:`` there is no element state at all, and two feedback
+        # steps in one chain must not share a history surface.
+        compiled, expanded = self._expand(
+            'search synth, filter\n'
+            'noise().feedback().feedback().write(o0)\n'
+            'render(o0)\n'
+        )
+        self.assertEqual(expanded["elementKeys"], {})
+        histories = sorted(expanded["textureSpecs"])
+        self.assertEqual(len(histories), 2)
+        for history in histories:
+            self.assertTrue(history.startswith("node_"))
+            self.assertNotIn("id_", history)
+            readers = [p for p in expanded["passes"]
+                       if (p.get("inputs") or {}).get("selfTex") == history]
+            writers = [p for p in expanded["passes"]
+                       if (p.get("outputs") or {}).get("fragColor") == history]
+            self.assertEqual((len(readers), len(writers)), (1, 1))
+            self.assertNotEqual(readers[0]["outputs"]["fragColor"], history)
+        # Unlabelled steps carry no identity in the compiled plan either.
+        self.assertEqual([s for plan in compiled["plans"] for s in plan["chain"]
+                          if "_id" in (s.get("args") or {})], [])
 
 
 if __name__ == "__main__":
