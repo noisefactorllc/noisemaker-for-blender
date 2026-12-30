@@ -165,7 +165,17 @@ _INPUT_TYPES = {"surface", "volume", "geometry"}
 
 
 def _finite(value):
-    return isinstance(value, _NUMERIC) and not isinstance(value, bool) and math.isfinite(value)
+    # ``math.isfinite`` raises ``OverflowError`` (not ``TypeError``) for an
+    # integer too large to convert to a float, e.g. ``10 ** 400``. Callers
+    # rely on a plain boolean here: ``validate`` promises ``TypeError`` for
+    # non-finite numbers, and ``reconcile`` only catches ``TypeError`` /
+    # ``ValueError`` to keep an unusable value as a visible orphan.
+    if not isinstance(value, _NUMERIC) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 @dataclass(frozen=True)

@@ -71,11 +71,15 @@ _INTEGRATION_RULES = (
 
 
 def _finite_number(value):
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    # ``math.isfinite`` raises ``OverflowError`` for an integer too large to
+    # convert to a float (e.g. a ``10 ** 400`` literal); automation callers
+    # branch on a boolean, so report such a value as not finite.
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _member(value, name, default=None):

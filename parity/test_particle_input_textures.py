@@ -224,6 +224,137 @@ class ParticleInputTextureTests(unittest.TestCase):
         self.assertEqual(passes[0]["inputs"]["baseColorTex"], passes[0]["outputs"]["outBaseColor"])
         self.assertEqual(graph["textures"][f"global_flow_base_color_{expected_scope}"]["width"]["param"], "stateSize_node_3")
 
+    def test_emitter_surface_is_inherited_by_omitting_steps_only(self):
+        # A surface named on the emitter is inherited by later steps of the
+        # same particle pipeline, per surface: an inherited heightTex leaves
+        # diffuseTex at its own default. Inheritance applies only to a step
+        # that omits the surface. A step that names it takes only its own
+        # value, and a later omitting step inherits the emitter's value again:
+        # an explicit "none" scopes to the step that names it and does not
+        # latch, so it must not be read as "off from then on".
+        def surfaces(dsl, keys=("flow", "dla", "physarum")):
+            graph = compile_graph(
+                "search synth, render, points\n"
+                "noise(seed: 1).write(o1)\n"
+                "noise(seed: 4).write(o2)\n" + dsl + "\nrender(o0)"
+            )
+            suffixes = tuple("." + key for key in keys)
+            return [(p["effectKey"], p["inputs"]["heightTex"],
+                     p["uniforms"]["fieldActive"], p["inputs"]["diffuseTex"],
+                     p["uniforms"]["diffuseActive"])
+                    for p in graph["passes"]
+                    if p["program"].endswith("_agent")
+                    and str(p.get("effectKey") or "").endswith(suffixes)]
+
+        # Only heightTex is named on the emitter: both later steps inherit it,
+        # while diffuseTex stays at its inactive default.
+        self.assertEqual(
+            surfaces("noise(seed: 2).pointsEmit(heightTex: read(o1))"
+                     ".flow().dla().write(o0)"),
+            [("points.flow", "global_o1", 1, "none", 0),
+             ("points.dla", "global_o1", 1, "none", 0)])
+
+        # Only diffuseTex is named: the other surface is untouched.
+        self.assertEqual(
+            surfaces("noise(seed: 2).pointsEmit(diffuseTex: read(o1))"
+                     ".dla().flow().write(o0)"),
+            [("points.dla", "none", 0, "global_o1", 1),
+             ("points.flow", "none", 0, "global_o1", 1)])
+
+        # Emitter names both surfaces, a middle step turns heightTex off with
+        # an explicit "none", and the last step omits it again. The none is
+        # scoped to its own step; inheritance resumes after it. diffuseActive
+        # stays 1 throughout, so the last step's fieldActive=1 cannot pass
+        # just because the pipeline never carried a surface at all.
+        self.assertEqual(
+            surfaces("noise(seed: 2)"
+                     ".pointsEmit(heightTex: read(o1), diffuseTex: read(o1))"
+                     ".flow().dla(heightTex: none).physarum().write(o0)"),
+            [("points.flow", "global_o1", 1, "global_o1", 1),
+             ("points.dla", "none", 0, "global_o1", 1),
+             ("points.physarum", "global_o1", 1, "global_o1", 1)])
+
+        # Differential control for the case above: swapping that mid-chain
+        # ``none`` for an omitted surface changes only the step that named
+        # it. Every later step keeps the same surface and the same active
+        # flag, so ``none`` is scoped to its own step and never latches for
+        # the rest of the chain.
+        base = ("noise(seed: 2)"
+                ".pointsEmit(heightTex: read(o1), diffuseTex: read(o1))")
+        stopped = surfaces(base + ".flow().dla(heightTex: none).physarum().write(o0)")
+        omitted = surfaces(base + ".flow().dla().physarum().write(o0)")
+        self.assertEqual([row[0] for row in stopped],
+                         ["points.flow", "points.dla", "points.physarum"])
+        self.assertEqual(stopped[0], omitted[0])
+        self.assertEqual(stopped[2], omitted[2])
+        self.assertEqual(stopped[1][1:3], ("none", 0))
+        self.assertEqual(omitted[1][1:3], ("global_o1", 1))
+
+        # A middle step's explicit read covers only the step that names it:
+        # the next omitting step goes back to the emitter's "none". This is
+        # not vacuous through the active flag: the emitter really carried no
+        # surface, and the middle step's read must not become the inherited
+        # source for the step after it.
+        self.assertEqual(
+            surfaces("noise(seed: 2).pointsEmit(heightTex: none)"
+                     ".flow(heightTex: read(o1)).dla().write(o0)"),
+            [("points.flow", "global_o1", 1, "none", 0),
+             ("points.dla", "none", 0, "none", 0)])
+
+        # Same rule with an emitter surface present: a middle step's own read
+        # is not promoted into the chain's inherited value, so the step after
+        # it falls back to the emitter's surface. o1 and o2 differ here, so
+        # the two outcomes cannot be confused.
+        self.assertEqual(
+            surfaces("noise(seed: 2).pointsEmit(heightTex: read(o1))"
+                     ".flow(heightTex: read(o2)).dla().write(o0)"),
+            [("points.flow", "global_o2", 1, "none", 0),
+             ("points.dla", "global_o1", 1, "none", 0)])
+
+        # A second particle pipeline starts fresh instead of inheriting the
+        # first pipeline's surfaces.
+        self.assertEqual(
+            surfaces("noise(seed: 2).pointsEmit(heightTex: read(o1))"
+                     ".flow().write(o0)\n"
+                     "noise(seed: 3).pointsEmit(diffuseTex: read(o1))"
+                     ".dla().write(o0)"),
+            [("points.flow", "global_o1", 1, "none", 0),
+             ("points.dla", "none", 0, "global_o1", 1)])
+
+    def test_oversized_integer_in_an_oscillator_range_resolves_to_its_fallback(self):
+        # ``math.isfinite`` raises OverflowError, not TypeError, for an int too
+        # large to convert to a float. A resolved uniform must not leak that
+        # error out of the public resolver: a non-finite bound is ignored, so
+        # the oscillator keeps its unscaled value instead of being scaled to
+        # the bad range.
+        from noisemaker_blender.runtime.pipeline import resolve_uniform_value
+        huge = 10 ** 400
+        base = {"type": "Oscillator", "oscType": 0, "speed": 1, "offset": 0, "seed": 0}
+
+        def resolve(**bounds):
+            return resolve_uniform_value(dict(base, **bounds), 0.5, {})
+
+        # Scaled control: a finite range really moves the value, so the
+        # assertions below cannot pass by the resolver ignoring ranges.
+        self.assertEqual(resolve(min=0, max=10), 10.0)
+        self.assertEqual(resolve(min=5, max=9), 9.0)
+        for bounds in ({"min": huge, "max": 1},
+                       {"min": 0, "max": huge},
+                       {"min": float("-inf"), "max": 1},
+                       {"min": 0, "max": float("nan")},
+                       {"min": 0, "max": float("inf")}):
+            with self.subTest(bounds=bounds):
+                self.assertEqual(resolve(**bounds), 1.0)
+        # The range carried on the parameter spec takes the same path: a
+        # non-finite bound leaves the already-scaled value alone, while a
+        # finite one still applies.
+        self.assertEqual(resolve_uniform_value(dict(base, min=0, max=100), 0.5,
+                                               {"min": huge, "max": 1}), 100.0)
+        self.assertEqual(resolve_uniform_value(dict(base, min=0, max=100), 0.5,
+                                               {"min": 0, "max": float("nan")}), 100.0)
+        self.assertEqual(resolve_uniform_value(dict(base, min=0, max=100), 0.5,
+                                               {"min": 0, "max": 10}), 1000.0)
+
     def test_base_color_memory_sizes_like_pointsEmit_when_stateSize_is_a_function(self):
         from noisemaker_blender.runtime.graph_loader import Graph
         from noisemaker_blender.runtime.pipeline import (

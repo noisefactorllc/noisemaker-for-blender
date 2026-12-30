@@ -160,6 +160,39 @@ class ParameterBindingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             spec.validate("red")
 
+    def test_oversized_integer_is_a_type_error_not_an_overflow(self):
+        # ``math.isfinite`` raises OverflowError for an int too large to
+        # convert to a float. The binding contract promises TypeError for a
+        # non-finite number, so validate() must not leak OverflowError.
+        huge = 10 ** 400
+        fspec = ParameterSpec.from_metadata("f#0.amount", {
+            "type": "float", "default": 0.5, "min": 0, "max": 1,
+        })
+        with self.assertRaises(TypeError):
+            fspec.validate(huge)
+        cspec = ParameterSpec.from_metadata("c#0.color", {
+            "type": "color", "default": [0.5, 0.5, 0.5],
+        })
+        with self.assertRaises(TypeError):
+            cspec.validate([huge, 0.0, 0.0])
+        store = BindingStore([fspec])
+        with self.assertRaises(TypeError):
+            store.set("f#0.amount", huge)
+
+    def test_reconcile_orphans_an_oversized_integer_instead_of_overflowing(self):
+        # A stored value that no longer validates must become a visible
+        # orphan. reconcile() only catches TypeError/ValueError, so an
+        # OverflowError escaping validate() would break the contract.
+        huge = 10 ** 400
+        int_spec = ParameterSpec.from_metadata("x#0.a", {"type": "int", "default": 1})
+        store = BindingStore([int_spec])
+        store.set("x#0.a", huge)
+        store.reconcile([ParameterSpec.from_metadata(
+            "x#0.a", {"type": "float", "default": 0.5, "min": 0, "max": 1},
+        )])
+        self.assertEqual(store.orphan_keys, ("x#0.a",))
+        self.assertEqual(store.value("x#0.a"), huge)
+
     def test_blender_adapter_keeps_custom_properties_and_reads_evaluated_drivers(self):
         store = BindingStore(specs_from_effects([NOISE]))
         original = FakeOwner()
