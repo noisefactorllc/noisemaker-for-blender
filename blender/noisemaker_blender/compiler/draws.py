@@ -54,7 +54,14 @@ class DrawError(ValueError):
 def _number(node, name):
     if node.get("type") != "Number":
         raise DrawError(node, f"{name} requires a numeric argument")
-    return node["value"]
+    value = node["value"]
+    # A non-finite value captured through a let reaches here as a Number whose
+    # value is None (JSON clone cannot carry NaN/Infinity -- reference H4, and
+    # validate's f32 guard stores None). Report it instead of returning None,
+    # which would crash the arithmetic below with a TypeError.
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise DrawError(node, f"{name} requires a finite number", non_finite=True)
+    return value
 
 
 def _color(u, values, node):

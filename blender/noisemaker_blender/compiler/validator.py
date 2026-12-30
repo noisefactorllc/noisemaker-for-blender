@@ -1506,11 +1506,15 @@ def validate(ast):
             value = resolve_draw(value, scoped(key + "/p"), scope_seed())
         taken = False
         if value is not None:
-            if value.get("type") != "Number" or not 0 <= value["value"] <= 1:
+            # A non-finite probability captured through a let arrives as a Number
+            # whose value is None (see the f32 finite guard in clone()), so test
+            # the raw value before comparing it against the 0..1 window.
+            probability = value.get("value") if value.get("type") == "Number" else None
+            if not _is_number(probability) or not math.isfinite(probability) or not 0 <= probability <= 1:
                 push_diag("S012", node, "maybe(p): the probability must be a number between 0 and 1")
             else:
                 draws_values = True
-                taken = draws.draw(scope_seed(), scoped(key + "/decide")) < math.floor(value["value"] * 4294967296)
+                taken = draws.draw(scope_seed(), scoped(key + "/decide")) < math.floor(probability * 4294967296)
         scope.append(key)
         saved_temp = temp_index[0]
         try:

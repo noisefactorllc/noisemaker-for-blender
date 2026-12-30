@@ -352,6 +352,114 @@ class TestLetMarkingAndIds(unittest.TestCase):
             scan(result)
         self.assertEqual(leaked, [])
 
+    def test_two_let_declarations_sharing_one_id_report_s010_once(self):
+        # Each let declaration claims its _id when compiled; the second claimant
+        # reports S010 exactly once and is marked idDuplicate, while a sibling
+        # _id in an if/else arm pair is likewise a single S010.
+        shared = compile_dsl(
+            'search synth\nseed 5\n'
+            'let a = noise(_id: "d")\n'
+            'let b = noise(_id: "d")\n'
+            'a().write(o0)\n'
+            'b().write(o1)\n'
+            'render(o0)\n'
+        )
+        self.assertEqual([d["code"] for d in shared["diagnostics"]], ["S010"])
+        self.assertNotIn("idDuplicate", shared["plans"][0]["chain"][0])
+        self.assertTrue(shared["plans"][1]["chain"][0]["idDuplicate"])
+
+        branches = compile_dsl(
+            'search synth\nseed 5\n'
+            'if (1) {\n'
+            '  noise(_id: "a").write(o0)\n'
+            '} else {\n'
+            '  noise(_id: "a").write(o0)\n'
+            '}\n'
+            'render(o0)\n'
+        )
+        self.assertEqual([d["code"] for d in branches["diagnostics"]], ["S010"])
+        self.assertTrue(branches["plans"][0]["else"][0]["chain"][0]["idDuplicate"])
+
+    def test_n_way_duplicate_ids_report_s010_per_extra_element(self):
+        # Every claimant after the first reports S010 once and is marked
+        # idDuplicate; the first keeps the id and stays unmarked. Checked for
+        # three lets, a three-element chain and an if/elif/else trio.
+        lets = compile_dsl(
+            'search synth\nseed 5\n'
+            'let a = noise(_id: "d")\n'
+            'let b = noise(_id: "d")\n'
+            'let c = noise(_id: "d")\n'
+            'a().write(o0)\n'
+            'b().write(o1)\n'
+            'c().write(o2)\n'
+            'render(o0)\n'
+        )
+        self.assertEqual([d["code"] for d in lets["diagnostics"]], ["S010", "S010"])
+        marks = [bool(plan["chain"][0].get("idDuplicate")) for plan in lets["plans"][:3]]
+        self.assertEqual(marks, [False, True, True])
+
+        chain = compile_dsl(
+            'search synth, filter\nseed 5\n'
+            'noise(_id: "a").blur(_id: "a").blur(_id: "a").write(o0)\n'
+            'render(o0)\n'
+        )
+        self.assertEqual([d["code"] for d in chain["diagnostics"]], ["S010", "S010"])
+        steps = chain["plans"][0]["chain"]
+        self.assertEqual([bool(s.get("idDuplicate")) for s in steps[:3]], [False, True, True])
+
+        branches = compile_dsl(
+            'search synth\nseed 5\n'
+            'if (1) {\n noise(_id: "a").write(o0)\n} elif (1) {\n'
+            '  noise(_id: "a").write(o0)\n} else {\n noise(_id: "a").write(o0)\n}\n'
+            'render(o0)\n'
+        )
+        self.assertEqual([d["code"] for d in branches["diagnostics"]], ["S010", "S010"])
+
+    def test_let_declaration_id_claims_only_when_compiled(self):
+        # A let's own _id is claimed when the let is compiled, so an unused let
+        # never collides with a later top-level element that authors the same id.
+        unused = compile_dsl(
+            'search synth\nseed 5\n'
+            'let n = noise(_id: "z")\n'
+            'noise(_id: "z").write(o0)\n'
+            'render(o0)\n'
+        )
+        self.assertEqual([d["code"] for d in unused["diagnostics"]], [])
+        self.assertEqual(len(unused["plans"]), 1)
+        self.assertEqual(unused["plans"][0]["chain"][0]["keyName"], "z")
+        self.assertNotIn("idDuplicate", unused["plans"][0]["chain"][0])
+
+        # Once the let is used it compiles first and keeps "z"; the later element
+        # reports S010 once and is marked idDuplicate.
+        used = compile_dsl(
+            'search synth\nseed 5\n'
+            'let n = noise(_id: "z")\n'
+            'n().write(o0)\n'
+            'noise(_id: "z").write(o1)\n'
+            'render(o0)\n'
+        )
+        self.assertEqual([d["code"] for d in used["diagnostics"]], ["S010"])
+        self.assertEqual(used["plans"][0]["chain"][0]["args"]["seed"], 63)
+        self.assertEqual(used["plans"][1]["chain"][0]["keyName"], "z")
+        self.assertTrue(used["plans"][1]["chain"][0]["idDuplicate"])
+
+    def test_let_s014_and_s010_both_reported_for_same_callsite(self):
+        # n's own name is "a"; calling n(_id: "a") draws as a' with S014. The
+        # second identical call reuses the already claimed "a", so it reports
+        # S010 as well and is marked idDuplicate, in source order.
+        result = compile_dsl(
+            'search synth\nseed 5\n'
+            'let n = noise(_id: "a")\n'
+            'n(_id: "a").write(o0)\n'
+            'n(_id: "a").write(o1)\n'
+            'render(o0)\n'
+        )
+        self.assertEqual([d["code"] for d in result["diagnostics"]], ["S014", "S010"])
+        self.assertEqual(result["plans"][0]["chain"][0]["args"]["seed"], 14)
+        self.assertNotIn("idDuplicate", result["plans"][0]["chain"][0])
+        self.assertEqual(result["plans"][1]["chain"][0]["args"]["seed"], 95)
+        self.assertTrue(result["plans"][1]["chain"][0]["idDuplicate"])
+
     def test_argument_chain_with_non_call_entries_emits_s001(self):
         # read() inside an argument chain must be refused with S001, not compiled.
         r1 = compile_dsl(
