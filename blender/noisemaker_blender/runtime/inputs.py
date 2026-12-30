@@ -36,7 +36,7 @@ class InputFrame:
                 or not isinstance(self.width, int) or not isinstance(self.height, int)
                 or self.width < 1 or self.height < 1):
             raise ValueError("%s returned invalid dimensions" % binding)
-        if not isinstance(self.revision, (str, int)):
+        if isinstance(self.revision, bool) or not isinstance(self.revision, (str, int)):
             raise ValueError("%s must return a scalar revision" % binding)
         if self.origin != "bottom_left":
             raise ValueError("%s must return bottom-left GPU texture data" % binding)
@@ -113,7 +113,7 @@ class InputRegistry:
             if not callable(revision_for):
                 raise RuntimeError("%s provider lacks CPU revision_for(request)" % name)
             revision = revision_for(request)
-            if not isinstance(revision, (str, int)):
+            if isinstance(revision, bool) or not isinstance(revision, (str, int)):
                 raise TypeError("%s must return a scalar revision" % name)
             revisions.append((name, revision))
         return tuple(revisions)

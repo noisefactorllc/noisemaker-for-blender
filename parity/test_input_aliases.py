@@ -211,6 +211,70 @@ class InputAliasAndMigrationTests(unittest.TestCase):
                 self.assertNotIn(old_name, live, op)
                 self.assertIn(new_name, live, op)
 
+    def test_alias_chain_is_single_pass_and_keeps_canonical_on_conflict(self):
+        # resolve_param_aliases mirrors the reference: one pass over the alias
+        # map in declaration order, no re-iteration. A chain therefore resolves
+        # fully only when the map lists old->mid before mid->final; the reverse
+        # order leaves the intermediate name behind. Both orders are asserted so
+        # the test pins the real contract instead of one lucky ordering.
+        source = [d for d in registry.all_effects()
+                  if f"{d['namespace']}.{d['func']}" == "synth.noise"][0]
+
+        def resolve(alias_map, kwargs):
+            definition = copy.deepcopy(source)
+            definition["paramAliases"] = dict(alias_map)
+            with ops.with_edition_tables(ops.build_edition_tables([definition])):
+                warnings = ops.resolve_param_aliases("synth.noise", kwargs)
+            return kwargs, warnings
+
+        forward, warnings = resolve({"a": "b", "b": "c"}, {"a": 1})
+        self.assertEqual(forward, {"c": 1})
+        self.assertEqual([w.split("'")[1::2][:2] for w in warnings],
+                         [["a", "b"], ["b", "c"]])
+
+        # Reverse declaration order: "a" is renamed before "b" is an alias, so
+        # the value stops at the intermediate name (single pass, by design).
+        reverse, warnings = resolve({"b": "c", "a": "b"}, {"a": 1})
+        self.assertEqual(reverse, {"b": 1})
+        self.assertEqual([w.split("'")[1::2][:2] for w in warnings], [["a", "b"]])
+
+        # Conflicts drop the alias either way and the explicit canonical value
+        # always wins; with a later alias the reverse order keeps "b" on top.
+        for alias_map, expected in (({"a": "b", "b": "c"}, {"c": 3}),
+                                    ({"b": "c", "a": "b"}, {"c": 3, "b": 1})):
+            with self.subTest(alias_map=list(alias_map)):
+                conflicting, warnings = resolve(alias_map, {"a": 1, "b": 2, "c": 3})
+                self.assertEqual(len(warnings), 2)
+                self.assertEqual(conflicting, expected)
+                self.assertEqual(conflicting.get("c"), 3)
+        # A surviving alias value is forwarded and the stale key is dropped.
+        for alias_map, expected in (({"a": "b", "b": "c"}, {"c": 2}),
+                                    ({"b": "c", "a": "b"}, {"c": 2, "b": 1})):
+            with self.subTest(alias_map=list(alias_map)):
+                stepped, _warnings = resolve(alias_map, {"a": 1, "b": 2})
+                self.assertEqual(stepped, expected)
+
+    def test_draw_key_param_name_passes_through_ambiguous_mappings(self):
+        # _only keeps a mapping only when exactly one entry claims the target;
+        # ambiguity and cycles must degrade to the untouched name, not raise.
+        ambiguous = (
+            {"revision": 1, "kind": "renameParam", "op": "x.y", "from": "a", "to": "c"},
+            {"revision": 1, "kind": "renameParam", "op": "x.y", "from": "b", "to": "c"},
+        )
+        self.assertEqual(migration.draw_key_param_name("x.y", "c", ambiguous), "c")
+        self.assertEqual(migration.draw_key_param_name("x.y", "b", ambiguous), "b")
+        once = ambiguous[:1]
+        self.assertEqual(migration.draw_key_param_name("x.y", "c", once), "a")
+
+        cycle = (
+            {"revision": 1, "kind": "renameEffect", "from": "a", "to": "b"},
+            {"revision": 1, "kind": "renameEffect", "from": "b", "to": "a"},
+        )
+        self.assertEqual(migration.moved_effect_target("a", cycle), "b")
+        self.assertEqual(migration.draw_key_effect_name("a", cycle), "b")
+        self.assertEqual(migration.revision_of(()), 0)
+        self.assertIsNone(migration.moved_effect_target("x.y", ()))
+
     def test_self_mapping_alias_preserves_the_live_value_and_is_silent(self):
         # A catalogue alias that maps a name onto itself must not be treated as
         # a rename: deleting the source key would drop the live argument value.

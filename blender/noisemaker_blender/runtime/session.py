@@ -530,7 +530,7 @@ class RenderSession:
         if not callable(identity):
             raise TypeError("parameter snapshot provider needs source_identity()")
         result = identity()
-        if not isinstance(result, (str, int)):
+        if isinstance(result, bool) or not isinstance(result, (str, int)):
             raise TypeError("parameter source identity must be scalar")
         return result
 
@@ -540,7 +540,8 @@ class RenderSession:
             return {}, None
         resolver = getattr(provider, "resolve", None)
         values, revision = (resolver(request) if callable(resolver) else provider(request))
-        if not isinstance(values, dict) or not isinstance(revision, (str, int)):
+        if (not isinstance(values, dict) or isinstance(revision, bool)
+                or not isinstance(revision, (str, int))):
             raise TypeError("parameter provider must return (keyed values, scalar revision)")
         overrides = {}
         for key, value in values.items():
@@ -573,7 +574,7 @@ class RenderSession:
             identity = getattr(provider, "source_identity", None)
             if not callable(identity):
                 raise TypeError("parameter snapshot provider needs source_identity()")
-            if not isinstance(identity(), (str, int)):
+            if isinstance(identity(), bool) or not isinstance(identity(), (str, int)):
                 raise TypeError("parameter source identity must be scalar")
         self._parameter_state_provider = provider
         self._revision += 1
@@ -592,7 +593,8 @@ class RenderSession:
             resolver = getattr(provider, "resolve", None)
             state, revision = (resolver(request) if callable(resolver)
                                else provider(request))
-        if not isinstance(state, dict) or not isinstance(revision, (str, int)):
+        if (not isinstance(state, dict) or isinstance(revision, bool)
+                or not isinstance(revision, (str, int))):
             raise TypeError("external state provider must return (dict, scalar revision)")
         if step is not None:
             self._external_history[step] = revision

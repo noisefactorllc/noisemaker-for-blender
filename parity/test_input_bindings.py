@@ -13,7 +13,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
 
 from noisemaker_blender import api
-from noisemaker_blender.runtime.inputs import InputFrame, UnboundInputError, topological_order
+from noisemaker_blender.runtime.inputs import (
+    InputFrame, InputRegistry, UnboundInputError, input_kind, topological_order)
 from noisemaker_blender.integration.inputs import (
     BlenderImageProvider, TextTextureProvider, MeshTextureProvider,
     EvaluatedMeshAdapter, UnsupportedHostInput)
@@ -77,6 +78,145 @@ class InputBindingTests(unittest.TestCase):
             session.unbind_input("imageTex_step_0")
             with self.assertRaises(UnboundInputError):
                 session.evaluate(api.FrameRequest(frame=2))
+
+    def test_boolean_revision_is_rejected_on_both_frame_and_snapshot_paths(self):
+        # bool is an int subclass: a flag-shaped revision must not slip past the
+        # scalar check or land in the input history/cache identity as 0/1.
+        def frame(revision):
+            return InputFrame(object(), 3, 2, revision)
+
+        for bad in (True, False, 1.5, None):
+            with self.subTest(revision=bad):
+                with self.assertRaises(ValueError):
+                    frame(bad).validate("binding")
+
+        class Provider:
+            def __init__(self, revision):
+                self.revision = revision
+                self.calls = 0
+
+            def resolve(self, request):
+                self.calls += 1
+                return frame(self.revision)
+
+            def revision_for(self, request):
+                return self.revision
+
+        graph_data = media_graph()
+        program = api.Program.from_graph("media", graph_data)
+        with api.open_session(program, size=8, backend_factory=RecordingBackend) as session:
+            for flag in (True, False):
+                session.bind_input("imageTex_step_0", Provider(flag))
+                session.bind_input("imageTex_step_1", Provider(1))
+                with self.assertRaises(ValueError):
+                    session.evaluate(api.FrameRequest(frame=1))
+                with self.assertRaises(TypeError):
+                    session.inputs.revision_snapshot(api.FrameRequest(frame=1))
+            self.assertEqual(session.backend.executions, 0)
+            # Plain ints, including 0, remain valid scalars on both paths.
+            session.bind_input("imageTex_step_0", Provider(0))
+            self.assertEqual(session.inputs.revision_snapshot(api.FrameRequest(frame=1)),
+                             (("imageTex_step_0", 0), ("imageTex_step_1", 1)))
+
+    def test_bool_revisions_and_identities_are_rejected_by_session_providers(self):
+        # Same bool-is-int hole as the input revisions above: a revision or
+        # source identity of True/False is a flag, not a scalar version token.
+        program = api.Program.from_graph("plain", graph())
+        with api.open_session(program, size=8, backend_factory=RecordingBackend) as session:
+            for flag in (True, False):
+                session.set_external_state(lambda request, flag=flag: ({"audio": {}}, flag))
+                with self.assertRaisesRegex(TypeError, "scalar revision"):
+                    session._resolve_external_state(api.FrameRequest(frame=1))
+                with self.assertRaisesRegex(TypeError, "scalar revision"):
+                    session.current_identity(api.FrameRequest(frame=1))
+
+            class SnapshotProvider:
+                def __init__(self, identity):
+                    self.identity = identity
+
+                def source_identity(self):
+                    return self.identity
+
+                def resolve(self, request):
+                    return {}, self.identity
+
+            for flag in (True, False):
+                with self.subTest(identity=flag):
+                    with self.assertRaisesRegex(TypeError, "source identity must be scalar"):
+                        session.set_parameter_snapshot_provider(SnapshotProvider(flag))
+                    session.set_parameter_snapshot_provider(SnapshotProvider("snap"))
+                    session._parameter_state_provider = SnapshotProvider(flag)
+                    with self.assertRaisesRegex(TypeError, "scalar revision"):
+                        session._resolve_parameter_state(api.FrameRequest(frame=1))
+                    with self.assertRaisesRegex(TypeError, "source identity must be scalar"):
+                        session._parameter_source_identity()
+
+            # Integer revisions, including 0, stay valid on every path.
+            session._parameter_state_provider = None
+            session.set_external_state(lambda request: ({"audio": {}}, 0))
+            self.assertEqual(
+                session._resolve_external_state(api.FrameRequest(frame=1)), ({"audio": {}}, 0))
+
+    def test_registry_rejects_unbindable_providers_and_reports_missing_inputs(self):
+        class Graph:
+            passes = [{"inputs": {"imageA": "imageTex_step_0",
+                                  "meshA": "global_mesh0_positions",
+                                  "stateA": "global_state"}}]
+
+        registry = InputRegistry(Graph())
+        self.assertEqual(registry.required,
+                         {"imageTex_step_0": "image", "global_mesh0_positions": "mesh"})
+        with self.assertRaises(KeyError):
+            registry.bind("imageTex_step_9", lambda request: None)
+        for rejected in (None, 7, "provider"):
+            with self.assertRaises(TypeError):
+                registry.bind("imageTex_step_0", rejected)
+        with self.assertRaises(KeyError):
+            registry.unbind("imageTex_step_9")
+        # Unbinding a declared but never-bound input is a no-op, not an error.
+        registry.unbind("global_mesh0_positions")
+        self.assertEqual(registry.providers, {})
+
+        registry.bind("imageTex_step_0", lambda request: InputFrame(object(), 2, 2, 1))
+        with self.assertRaisesRegex(UnboundInputError, "global_mesh0_positions"):
+            registry.resolve(api.FrameRequest(frame=1))
+        with self.assertRaisesRegex(UnboundInputError, "global_mesh0_positions"):
+            registry.revision_snapshot(api.FrameRequest(frame=1))
+
+        registry.bind("global_mesh0_positions", lambda request: "not a frame")
+        with self.assertRaisesRegex(TypeError, "must return InputFrame"):
+            registry.resolve(api.FrameRequest(frame=1))
+        registry.bind("global_mesh0_positions", lambda request: InputFrame(
+            object(), 2, 2, 1, vertex_count=2))
+        with self.assertRaisesRegex(ValueError, "triangle vertex count"):
+            registry.resolve(api.FrameRequest(frame=1))
+
+        # A provider without revision_for cannot serve the CPU-only snapshot.
+        with self.assertRaisesRegex(RuntimeError, "revision_for"):
+            registry.revision_snapshot(api.FrameRequest(frame=1))
+        # source_identity falls back to a per-provider token for plain callables.
+        identity = registry.source_identity()
+        self.assertEqual(set(identity), {"imageTex_step_0", "global_mesh0_positions"})
+        self.assertIsInstance(identity["imageTex_step_0"], str)
+
+    def test_declared_inputs_require_provider_shape_and_frame_validation(self):
+        frame = InputFrame(object(), 2, 2, 1)
+        for kwargs, message in (
+            ({"width": 0}, "invalid dimensions"),
+            ({"width": True}, "invalid dimensions"),
+            ({"origin": "top_left"}, "bottom-left"),
+            ({"color_space": "srgb"}, "color space"),
+            ({"alpha_mode": "straight_alpha"}, "alpha mode"),
+            ({"vertex_count": 0}, "triangle vertex count"),
+            ({"vertex_count": 4}, "triangle vertex count"),
+            ({"revision": 2.0}, "scalar revision"),
+        ):
+            with self.subTest(**kwargs):
+                with self.assertRaisesRegex(ValueError, message):
+                    InputFrame(**{**frame.__dict__, **kwargs}).validate("binding")
+        self.assertEqual(InputFrame(**frame.__dict__).validate("binding").width, 2)
+        self.assertIsNone(input_kind("imageTex_step_0x"))
+        self.assertIsNone(input_kind("global_mesh0_badsets"))
 
     def test_dependency_order_rejects_current_frame_cycle(self):
         self.assertEqual(topological_order({"a": {"b"}, "b": set()}), ("b", "a"))
