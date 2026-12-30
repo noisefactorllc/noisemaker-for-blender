@@ -460,6 +460,38 @@ class RewriteEdgeCaseTests(unittest.TestCase):
         self.assertTrue(result["success"], result.get("error"))
         self.assertEqual(1, self._step_after(result["program"], blur)["args"]["alpha"])
 
+    def test_injected_integral_floats_keep_their_float_type(self):
+        # An injected 2.0 must stay a float: the reference's Math.round path
+        # yields a number, never an int, and a caller that type-checks the arg
+        # itself (bool excluded, int/float accepted) must see the same value
+        # back. -0.0 is the sharp case: it is integral, and rounding it through
+        # Math.floor would flip its sign bit.
+        blur = self._step("filter.blur")
+        for value in (2.0, -0.0):
+            result = replace_effect(self.compiled, blur["stepIndex"], "grain", {"alpha": value})
+            self.assertTrue(result["success"], "alpha %r: %s" % (value, result.get("error")))
+            actual = self._step_after(result["program"], blur)["args"]["alpha"]
+            self.assertIs(type(actual), float, "alpha %r stays a float" % (value,))
+            self.assertEqual(repr(value), repr(actual), "alpha %r keeps its sign" % (value,))
+
+    def test_injected_non_finite_and_out_of_range_args_do_not_raise(self):
+        # The reference rounds injected floats with Math.round, which propagates
+        # Infinity/NaN instead of failing; a float near the top of the double
+        # range cannot even be scaled by 1000 without overflowing, and an int
+        # too large for a float previously raised OverflowError in the
+        # integer-valued pre-test. Every one of these must come back as a normal
+        # {success} result with the value untouched, never an exception.
+        blur = self._step("filter.blur")
+        for value in (float("inf"), float("-inf"), float("nan"), 1e308, 10 ** 400):
+            result = replace_effect(self.compiled, blur["stepIndex"], "grain", {"alpha": value})
+            self.assertTrue(result["success"], "alpha %r: %s" % (value, result.get("error")))
+            actual = self._step_after(result["program"], blur)["args"]["alpha"]
+            self.assertIs(type(actual), type(value), "alpha %r keeps its type, got %r" % (value, actual))
+            if value != value:  # NaN is the only value not equal to itself.
+                self.assertNotEqual(actual, actual, "NaN must survive the rewrite as NaN")
+            else:
+                self.assertEqual(value, actual, "alpha %r must survive the rewrite unmodified" % (value,))
+
     def test_nested_chain_keeps_pipeline_links_when_a_step_is_replaced(self):
         blur = self._step("filter.blur")
         before = self._step_after(self.compiled, blur)

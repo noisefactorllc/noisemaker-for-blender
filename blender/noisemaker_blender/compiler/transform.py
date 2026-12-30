@@ -23,6 +23,32 @@ def _deep_clone(obj):
     return copy.deepcopy(obj)
 
 
+def _round_injected_arg(value):
+    """Round an injected numeric arg the way the reference ``replaceEffect`` does.
+
+    The reference is JS ``Math.round(value * 1000) / 1000``, which rounds exact
+    halves up toward +infinity (Python's ``round`` is banker's rounding and
+    diverges there) and propagates ``Infinity``/``NaN`` instead of failing.
+    Integers, booleans, non-numeric values and floats that are already integral
+    pass through untouched -- so ``-0.0`` keeps its sign and a float callers
+    will type-check themselves is never coerced.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    if isinstance(value, int):
+        # Exact already, and possibly too large to convert to a float at all;
+        # ``float(value).is_integer()`` raised OverflowError here before.
+        return value
+    if not math.isfinite(value):
+        # ``Math.round`` propagates +-Infinity/NaN; ``math.floor`` raises.
+        return value
+    if value.is_integer():
+        return value
+    # Only values below 2**52 reach here (anything larger is integral), so the
+    # *1000 scaling cannot overflow the double range -- no extra guard needed.
+    return math.floor(value * 1000.0 + 0.5) / 1000.0
+
+
 def _is_builtin_op(op):
     return isinstance(op, str) and op.startswith("_")
 
@@ -410,14 +436,7 @@ def replace_effect(compiled, step_index, new_effect_name, new_args=None, options
             final_args[d["name"]] = d["default"]
 
     for key, value in new_args.items():
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and not float(value).is_integer():
-            # Reference rounds injected non-integer floats to 3 decimals with
-            # Math.round (half-up toward +infinity). Python's round() is
-            # banker's rounding and diverges on exact halves, so emulate the
-            # reference explicitly.
-            final_args[key] = math.floor(float(value) * 1000 + 0.5) / 1000
-        else:
-            final_args[key] = value
+        final_args[key] = _round_injected_arg(value)
 
     resolved_new_name = new_effect_name
     effect_namespace = None
