@@ -969,6 +969,18 @@ def _dimension_uniform(uniforms, name, default=None):
         return default
 
 
+def _param_default(spec):
+    """Reference: ``paramDefault ?? 64``.
+
+    ``??`` is nullish, not key-presence based: an authored ``paramDefault:
+    None`` is *absent* and takes the built-in 64, exactly like a missing key.
+    ``dict.get(name, 64)`` disagrees for that input and would let None reach
+    the floor as a 1px fallback.
+    """
+    value = spec.get("paramDefault")
+    return 64 if value is None else value
+
+
 def _transform_dimension_number(value, spec):
     try:
         if spec.get("multiply") is not None:
@@ -1027,20 +1039,20 @@ def resolve_dimension(spec, screen_size, uniforms=None, diagnostics=None, warned
     if isinstance(spec, dict):
         if spec.get("param") is not None:
             val = _dimension_uniform(uniforms, spec["param"],
-                                     spec.get("default", spec.get("paramDefault", 64)))
+                                     spec.get("default", _param_default(spec)))
             if not _finite_dimension_number(val):
                 # Fall back for legacy wrappers and other nonnumeric values.
                 if _finite_dimension_number(spec.get("default")):
                     val = spec["default"]
                 else:
-                    val = _transform_dimension_number(spec.get("paramDefault", 64), spec)
+                    val = _transform_dimension_number(_param_default(spec), spec)
             else:
                 val = _transform_dimension_number(val, spec)
                 if val is None:
                     if _finite_dimension_number(spec.get("default")):
                         val = spec["default"]
                     else:
-                        val = _transform_dimension_number(spec.get("paramDefault", 64), spec)
+                        val = _transform_dimension_number(_param_default(spec), spec)
             if (spec.get("power") is not None or spec.get("multiply") is not None) \
                     and _dimension_uniform(uniforms, spec["param"]) is None and _finite_dimension_number(spec.get("default")):
                 val = spec["default"]

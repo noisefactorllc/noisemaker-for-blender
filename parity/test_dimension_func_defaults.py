@@ -92,6 +92,53 @@ class DimensionFuncDefaultTests(unittest.TestCase):
                     resolve_dimension({"param": "x", "paramDefault": 64}, 256,
                                       uniforms | {"x": None}), 64)
 
+    def test_null_param_default_takes_the_built_in_64_like_an_absent_key(self):
+        # Reference: `value = uniforms[param] ?? (paramDefault ?? 64)`. The
+        # inner `??` is nullish, so an authored `paramDefault: null` is
+        # *absent* and resolves to the built-in 64 — not to the 1px floor,
+        # which is what treating the key's presence as the default would do.
+        for spec in ({"param": "x"}, {"param": "x", "paramDefault": None}):
+            with self.subTest(spec=spec):
+                self.assertEqual(resolve_dimension(spec, 256, {}), 64)
+        # The 64 default is not a bypass for the authored transforms: they
+        # still apply to it, exactly as they would to an absent key.
+        self.assertEqual(
+            resolve_dimension({"param": "x", "paramDefault": None, "multiply": 2},
+                              256, {}), 128)
+        self.assertEqual(
+            resolve_dimension({"param": "x", "paramDefault": None, "power": 2},
+                              256, {}), 4096)  # 64 ** 2, same as an absent key
+        # A nullish paramDefault also loses to an authored numeric `default`,
+        # and a bound uniform still wins over both.
+        self.assertEqual(
+            resolve_dimension({"param": "x", "paramDefault": None, "default": 16},
+                              256, {}), 16)
+        self.assertEqual(
+            resolve_dimension({"param": "x", "paramDefault": None}, 256, {"x": 32}), 32)
+
+    def test_zero_param_default_is_present_not_nullish_and_clamps_to_the_floor(self):
+        # The mirror of the case above: `??` treats only None as absent, so a
+        # 0/False paramDefault is an *authored* value and must reach the floor
+        # instead of being replaced by the built-in 64. Collapsing the two with
+        # a falsy check (`or 64`) would silently turn 0px into 64px here while
+        # still passing the None cases, so pin both halves of the boundary.
+        for value in (0, False):
+            spec = {"param": "x", "paramDefault": value}
+            with self.subTest(paramDefault=value):
+                self.assertEqual(resolve_dimension(spec, 256, {}), 1)
+                # A bound uniform outranks even an authored 0.
+                self.assertEqual(resolve_dimension(spec, 256, {"x": 8}), 8)
+                # A nullish uniform still falls through to that authored 0.
+                self.assertEqual(resolve_dimension(spec, 256, {"x": None}), 1)
+        # An authored numeric `default` wins over the zero paramDefault, exactly
+        # as it does over the built-in 64.
+        self.assertEqual(
+            resolve_dimension({"param": "x", "paramDefault": 0, "default": 16}, 256, {}), 16)
+        # ...and the floor is a *clamp*, not a rewrite: a larger minimum keeps
+        # the same 0-derived value from exceeding it.
+        self.assertEqual(
+            resolve_dimension({"param": "x", "paramDefault": 0}, 256, {}, minimum=4), 4)
+
     def test_zero_and_false_divisors_degrade_to_one_not_to_the_default(self):
         # 0 is a *present* value, so it never reaches the authored default;
         # `?? 1` takes it to a 1 divisor and the screen size passes through
