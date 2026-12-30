@@ -13,6 +13,7 @@ library.
 
 import json
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -69,6 +70,28 @@ def _block(lines, index):
     return " ".join(parts)
 
 
+def _sequence(lines, start, indent):
+    """The scalar items of a block sequence below lines[start].
+
+    ``on:`` followed by ``- push`` lines is a valid spelling of the same
+    events as the mapping form, so the reader must see those items instead of
+    reporting a workflow with no triggers at all.
+    """
+    items = []
+    child = None
+    for later in range(start + 1, len(lines)):
+        depth, text = lines[later]
+        if depth <= indent:
+            break
+        if child is None:
+            child = depth
+        if depth == child and text.startswith("- "):
+            item = text[2:].strip().partition(":")[0].strip().strip("'\"")
+            if item:
+                items.append(item)
+    return items
+
+
 def _top(lines, key):
     for index, (depth, text) in enumerate(lines):
         if depth == 0 and text.partition(":")[0].strip().strip("'\"") == key:
@@ -81,6 +104,9 @@ def triggers(path):
     lines = _lines(path)
     start = _top(lines, "on")
     result = {}
+    # The sequence form names events without a filter, like `schedule:` does.
+    for event in _sequence(lines, start, 0):
+        result[event] = None
     for event, value, index in _children(lines, start, 0):
         branches = None
         for key, inline, child in _children(lines, index, lines[index][0]):
@@ -119,7 +145,13 @@ def runs_only_for_main(path, condition):
     # triggers can make such a job main-only.
     if "||" not in condition and any(pattern.search(condition) for pattern in MAIN_ONLY_CONDITIONS):
         return True
-    for event, branches in triggers(path).items():
+    found = triggers(path)
+    # An empty mapping (`on: {}`) or a `on:` with only comments yields no
+    # events. Walking an empty list would vouch for the job by exhaustion, so
+    # refuse outright: the workflow triggers were never inspected.
+    if not found:
+        return False
+    for event, branches in found.items():
         if event == "schedule":
             continue
         if event in ("push", "workflow_run") and branches == ["main"]:
@@ -188,6 +220,39 @@ class WorkflowContract(unittest.TestCase):
         self.assertIn("dispatch", jobs(WORKFLOWS / "export-kit.yml"))
         self.assertIn("dispatch-2x", jobs(WORKFLOWS / "export-kit.yml"))
         self.assertIn("push", triggers(WORKFLOWS / "tests.yml"))
+
+    def test_the_contract_reader_reads_the_sequence_form_of_on(self):
+        # `on:` as a block sequence is a valid spelling of the mapping form.
+        # Reading it as "no triggers" let runs_only_for_main() vouch for any
+        # job, since the empty event walk returned True by exhaustion.
+        body = (
+            "name: X\n\n"
+            "on:\n"
+            "  - push\n"
+            "  - workflow_dispatch\n\n"
+            "jobs:\n"
+            "  release:\n"
+            "    runs-on: ubuntu-latest\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sequence.yml"
+            path.write_text(body, encoding="utf-8")
+            self.assertEqual(triggers(path), {"push": None, "workflow_dispatch": None})
+            # push is unfiltered, so it reaches every branch, 2.x included.
+            self.assertFalse(runs_only_for_main(path, ""))
+
+    def test_the_contract_reader_refuses_to_vouch_for_a_workflow_with_no_triggers(self):
+        for body in (
+            "name: X\n\non:\n\njobs:\n  release:\n    runs-on: ubuntu-latest\n",
+            "name: X\n\non:\n  # nothing enabled\n\njobs:\n  release:\n    runs-on: ubuntu-latest\n",
+        ):
+            with self.subTest(on=body.splitlines()[2]):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "empty.yml"
+                    path.write_text(body, encoding="utf-8")
+                    # No event was read, so the job cannot be called main-only.
+                    self.assertEqual(triggers(path), {})
+                    self.assertFalse(runs_only_for_main(path, ""))
 
 
 if __name__ == "__main__":
