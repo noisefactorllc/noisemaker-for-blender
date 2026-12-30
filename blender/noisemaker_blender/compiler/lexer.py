@@ -119,6 +119,17 @@ def _scan_arrow_body(src, start, fail, coords):
     open_stack = []  # (char, offset) of unmatched openers
     while j < n:
         c = src[j]
+        if c == '"' and j + 2 < n and src[j + 1] == '"' and src[j + 2] == '"':
+            k = src.find('"""', j + 3)
+            if k < 0:
+                fail(
+                    "L002",
+                    "Unterminated triple-quoted string at line %d col %d" % coords(j),
+                    j,
+                    n,
+                )
+            j = k + 3
+            continue
         if c == '"' or c == "'":
             k = j + 1
             while k < n and src[k] != c and src[k] != "\n":
