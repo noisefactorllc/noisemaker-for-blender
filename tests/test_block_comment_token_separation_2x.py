@@ -99,6 +99,11 @@ class BlockCommentKeepsLocations(unittest.TestCase):
         "x/* a * b */y",
         "o0/*c*/.write(/*y*/o0)",
         "x/*c*/\r\ny",
+        "x/* a\nb */y",
+        "1/*\n*/2/*d*/3",
+        "x/**//y",
+        "foo. /*c*/ o9",
+        "x/*c*/.5",
     )
 
     def test_reported_position_matches_source_offsets(self):
@@ -158,7 +163,93 @@ class BlockCommentKeepsLocations(unittest.TestCase):
         )
 
 
+class BlockCommentBoundaries(unittest.TestCase):
+    def test_multiline_comment_moves_following_token_to_its_end_line_and_column(self):
+        self.assertEqual(
+            [("IDENT", "x", 1, 1), ("COMMENT", "/* a\nb */", 1, 2), ("IDENT", "y", 2, 5)],
+            _non_eof("x/* a\nb */y"),
+        )
+
+    def test_leading_dot_number_after_comment_is_one_number_token(self):
+        self.assertEqual(
+            [("IDENT", "x", 1, 1), ("COMMENT", "/*c*/", 1, 2), ("NUMBER", ".5", 1, 7)],
+            _non_eof("x/*c*/.5"),
+        )
+
+    def test_number_after_multiline_comment_gets_exact_location(self):
+        self.assertEqual(
+            [
+                ("NUMBER", "1", 1, 1),
+                ("COMMENT", "/*\n*/", 1, 2),
+                ("NUMBER", "2", 2, 3),
+                ("COMMENT", "/*d*/", 2, 4),
+                ("NUMBER", "3", 2, 9),
+            ],
+            _non_eof("1/*\n*/2/*d*/3"),
+        )
+
+    def test_comment_directly_before_line_comment_end_does_not_swallow_slash(self):
+        self.assertEqual(
+            [("IDENT", "x", 1, 1), ("COMMENT", "/**/", 1, 2), ("SLASH", "/", 1, 6), ("IDENT", "y", 1, 7)],
+            _non_eof("x/**//y"),
+        )
+
+    def test_comment_between_dot_and_out_of_range_ref_stays_a_member_segment(self):
+        # The ref sits after a DOT, so the literal range check does not apply; the
+        # COMMENT must not hide the DOT from that decision.
+        self.assertEqual(
+            [
+                ("IDENT", "foo", 1, 1),
+                ("DOT", ".", 1, 4),
+                ("COMMENT", "/*c*/", 1, 6),
+                ("OUTPUT_REF", "o9", 1, 12),
+            ],
+            _non_eof("foo. /*c*/ o9"),
+        )
+        self.assertEqual(
+            [
+                ("IDENT", "foo", 1, 1),
+                ("DOT", ".", 1, 4),
+                ("COMMENT", "//c", 1, 5),
+                ("OUTPUT_REF", "o9", 2, 1),
+            ],
+            _non_eof("foo.//c\no9"),
+        )
+
+    def test_out_of_range_ref_reports_its_own_comment_free_location(self):
+        for src, line, col in (("o8/*c*/", 1, 1), ("x/*c*/o9", 1, 7), ("x\n/*c*/o9", 2, 6)):
+            with self.subTest(src=src):
+                with self.assertRaises(Exception) as ctx:
+                    lex(src)
+                diag = getattr(ctx.exception, "diagnostic", {})
+                self.assertEqual("L004", diag.get("code"))
+                self.assertEqual((line, col), (diag["location"]["line"], diag["location"]["column"]))
+
+    def test_comment_swallows_fake_delimiters_without_losing_line_count(self):
+        self.assertEqual(
+            [("IDENT", "x", 1, 1), ("COMMENT", "/* /* */", 1, 2), ("IDENT", "y", 1, 10)],
+            _non_eof("x/* /* */y"),
+        )
+
+    def test_comment_inside_string_literal_is_content_not_a_comment(self):
+        self.assertEqual(
+            [("STRING", "a/*b*/c", 1, 1)],
+            _non_eof('"a/*b*/c"'),
+        )
+
+
 class UnterminatedBlockComment(unittest.TestCase):
+    def test_bare_comment_opener_at_end_of_source(self):
+        with self.assertRaises(Exception) as ctx:
+            lex("/*")
+        diag = getattr(ctx.exception, "diagnostic", {})
+        self.assertEqual("L003", diag.get("code"))
+        self.assertEqual({"line": 1, "column": 1}, diag["location"])
+        self.assertEqual({"start": 0, "end": 2}, diag["span"])
+
+    def test_lone_slash_is_a_normal_token_not_a_comment(self):
+        self.assertEqual([("SLASH", "/", 1, 1)], _non_eof("/"))
+
     def test_unterminated_comment_is_a_lex_error(self):
         with self.assertRaises(Exception) as ctx:
             lex("x /*c")
