@@ -223,5 +223,87 @@ class SimulationTests(unittest.TestCase):
         ])
 
 
+class MalformedGraphToleranceTests(unittest.TestCase):
+    """`feedback_surface_plan` consumes graph data unvalidated.
+
+    A pass or binding that is not the compiled shape carries no surface ids,
+    so it must contribute nothing instead of aborting the whole frame. These
+    mirror the reference's optional-chained reads of `pass.inputs` /
+    `pass.outputs` only when they are objects.
+    """
+
+    def test_non_dict_pass_entries_are_skipped(self):
+        for bad in (None, [], "pass", 7):
+            with self.subTest(entry=bad):
+                self.assertEqual(
+                    feedback_surface_plan(_Graph([bad])), (set(), set()))
+        self.assertEqual(feedback_surface_plan(_Graph(None)), (set(), set()))
+
+    def test_non_dict_bindings_carry_no_surfaces(self):
+        for bad in ([], ["global_o1"], "global_o1", 5):
+            with self.subTest(bindings=bad):
+                self.assertEqual(
+                    feedback_surface_plan(_Graph([{"inputs": bad}])),
+                    (set(), set()))
+                self.assertEqual(
+                    feedback_surface_plan(_Graph([{"outputs": bad}])),
+                    (set(), set()))
+                self.assertEqual(
+                    feedback_surface_plan(_Graph([{"storageTextures": bad}])),
+                    (set(), set()))
+
+    def test_malformed_pass_does_not_mask_a_later_real_feedback_pair(self):
+        graph = _Graph([
+            None,
+            {"inputs": ["global_o1"]},
+            _pass(inputs={"src": "global_o1"}),
+            _pass(outputs={"color": "global_o1"}),
+        ])
+        self.assertEqual(feedback_surface_plan(graph), ({"o1"}, set()))
+
+    def test_non_dict_texture_specs_are_not_persistent(self):
+        graph = _Graph([_pass(outputs={"color": "global_o1"})], textures={
+            "global_o1": [1, 2],
+            "global_o2": "persistent",
+            "global_o3": {"persistent": True},
+        })
+        self.assertEqual(feedback_surface_plan(graph)[1], {"o3"})
+
+    def test_non_string_texture_ids_are_ignored(self):
+        graph = _Graph([_pass(outputs={"color": 7})],
+                       textures={None: {"persistent": True}})
+        self.assertEqual(feedback_surface_plan(graph), (set(), set()))
+
+
+class SimulationClockBoundaryTests(unittest.TestCase):
+    def test_non_finite_time_is_a_no_op_without_disturbing_the_grid(self):
+        clock = pipeline.SimulationClock()
+        self.assertEqual(clock.advance(float("nan")), ([], 0.0))
+        self.assertEqual(clock.advance(float("inf")), ([], 0.0))
+        self.assertEqual(clock.advance(float("-inf")), ([], 0.0))
+        # The clock never advanced, so the first real step is still step 0.
+        self.assertEqual(clock.advance(0.0), ([(0.0, 0)], 0.0))
+
+    def test_duration_is_clamped_to_at_least_one_step(self):
+        for duration in (0, -1, -100):
+            with self.subTest(duration=duration):
+                self.assertEqual(pipeline.SimulationClock(duration).n, 1)
+
+    def test_a_rewind_resyncs_without_emitting_backwards_steps(self):
+        clock = pipeline.SimulationClock()
+        clock.advance(0.5)
+        steps, _ = clock.advance(0.4)
+        self.assertEqual([step for _, step in steps], [0])
+        self.assertTrue(all(t >= 0 for t, _ in steps))
+
+    def test_a_far_jump_collapses_to_a_single_resync_step(self):
+        clock = pipeline.SimulationClock()
+        clock.advance(0.0)
+        steps, delta = clock.advance(5.0)
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(delta, 0.0)
+        self.assertLess(steps[0][0], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

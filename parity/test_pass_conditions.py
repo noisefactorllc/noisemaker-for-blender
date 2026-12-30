@@ -243,5 +243,77 @@ class StrictEqualityTests(unittest.TestCase):
         self.assertFalse(pipeline.should_skip(render_pass, {"flag": None}))
 
 
+class MalformedConditionTests(unittest.TestCase):
+    """Hand-built effect data reaches `should_skip` unvalidated.
+
+    The reference reads `pass.conditions` and iterates `conds.skipIf || []`,
+    so a wrongly-typed container or a non-object entry can only ever match
+    nothing. The port must stay inert there instead of aborting the frame —
+    and must keep honoring the well-formed siblings in the same list.
+    """
+
+    def test_non_dict_conditions_container_is_inert(self):
+        for conds in ("yes", [1], 0, 7, object()):
+            with self.subTest(conditions=conds):
+                self.assertFalse(pipeline.should_skip({"conditions": conds}, {}))
+
+    def test_null_and_missing_condition_fields_are_inert(self):
+        for conds in ({"skipIf": None}, {"runIf": None},
+                      {"skipIf": None, "runIf": None}, {}):
+            with self.subTest(conditions=conds):
+                self.assertFalse(pipeline.should_skip({"conditions": conds}, {}))
+
+    def test_non_list_condition_field_is_not_iterated_as_a_string(self):
+        # A bare dict/string is not an array; iterating a string would visit
+        # its characters, and a dict would yield keys.
+        for field in ("skipIf", "runIf"):
+            for bad in ({"uniform": "flag", "equals": 1}, "flag", 3):
+                with self.subTest(field=field, value=bad):
+                    self.assertFalse(
+                        pipeline.should_skip({"conditions": {field: bad}}, {"flag": 1}))
+
+    def test_non_object_condition_entries_are_skipped(self):
+        for bad in (None, "flag", 1, ["uniform", "flag"]):
+            with self.subTest(entry=bad):
+                self.assertFalse(pipeline.should_skip(
+                    {"conditions": {"skipIf": [bad]}}, {"flag": 1}))
+                self.assertFalse(pipeline.should_skip(
+                    {"conditions": {"runIf": [bad]}}, {"flag": 1}))
+
+    def test_malformed_entry_does_not_mask_a_matching_sibling(self):
+        self.assertTrue(pipeline.should_skip(
+            {"conditions": {"skipIf": [None, {"uniform": "flag", "equals": 1}]}},
+            {"flag": 1}))
+        # runIf must still skip when its well-formed entry disagrees.
+        self.assertTrue(pipeline.should_skip(
+            {"conditions": {"runIf": [None, {"uniform": "flag", "equals": 2}]}},
+            {"flag": 1}))
+
+    def test_condition_without_a_uniform_key_matches_nothing(self):
+        self.assertFalse(pipeline.should_skip(
+            {"conditions": {"skipIf": [{"equals": None}]}}, {}))
+        self.assertFalse(pipeline.should_skip(
+            {"conditions": {"skipIf": [{"equals": None}]}}, {"flag": None}))
+
+    def test_non_string_uniform_name_matches_nothing(self):
+        # Unhashable names must not raise on the table lookup.
+        for name in (["flag"], {"flag": 1}, 1, None):
+            with self.subTest(uniform=name):
+                self.assertFalse(pipeline.should_skip(
+                    {"conditions": {"skipIf": [{"uniform": name, "equals": 1}]}},
+                    {"flag": 1}))
+
+    def test_nan_never_equals_itself(self):
+        nan = float("nan")
+        self.assertFalse(pipeline.should_skip(
+            {"conditions": {"skipIf": [{"uniform": "f", "equals": nan}]}}, {"f": nan}))
+
+    def test_explicit_skip_flags_win_over_absent_conditions(self):
+        for flag in ("skip", "_skip"):
+            with self.subTest(flag=flag):
+                self.assertTrue(pipeline.should_skip({flag: True}, {}))
+                self.assertFalse(pipeline.should_skip({flag: False}, {}))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -798,11 +798,28 @@ def _condition_uniform(p, lookup, name):
     value, because the reference compares a missing value as undefined.
     """
     uniforms = p.get("uniforms") or {}
-    if name in uniforms and uniforms[name] is not None:
-        return uniforms[name]
-    if name in lookup:
-        return lookup[name]
+    # A non-string `uniform` is not a key the reference's table lookup can
+    # resolve, so it stays undefined rather than raising on the membership test.
+    if isinstance(name, str):
+        if name in uniforms and uniforms[name] is not None:
+            return uniforms[name]
+        if name in lookup:
+            return lookup[name]
     return _MISSING_CONDITION
+
+
+def _condition_entries(conds, key):
+    """The condition dicts under ``conds[key]``, skipping malformed entries.
+
+    The reference iterates ``conds.skipIf || []``, so a null/missing/non-list
+    field contributes nothing, and a non-object entry has no ``uniform`` to
+    test. Compiled effect data reaches here unvalidated, so an inert result is
+    the parity-correct one; raising would abort the whole frame.
+    """
+    entries = conds.get(key)
+    if not isinstance(entries, (list, tuple)):
+        return []
+    return [c for c in entries if isinstance(c, dict)]
 
 
 def _condition_equals(actual, expected):
@@ -838,13 +855,13 @@ def should_skip(p, lookup):
     if p.get("skip") or p.get("_skip"):
         return True
     conds = p.get("conditions")
-    if not conds:
+    if not isinstance(conds, dict):
         return False
-    for c in conds.get("skipIf", []):
-        if _condition_equals(_condition_uniform(p, lookup, c["uniform"]), c.get("equals")):
+    for c in _condition_entries(conds, "skipIf"):
+        if _condition_equals(_condition_uniform(p, lookup, c.get("uniform")), c.get("equals")):
             return True
-    for c in conds.get("runIf", []):
-        if not _condition_equals(_condition_uniform(p, lookup, c["uniform"]), c.get("equals")):
+    for c in _condition_entries(conds, "runIf"):
+        if not _condition_equals(_condition_uniform(p, lookup, c.get("uniform")), c.get("equals")):
             return True
     return False
 
@@ -1249,6 +1266,16 @@ def _global_surface_name(tid):
     return None if not name or _MESH_SURFACE.match(name) else name
 
 
+def _surface_bindings(bindings):
+    """A pass's ``inputs``/``outputs``/``storageTextures`` as a dict.
+
+    Compiled passes always carry dicts here, but unvalidated effect data may
+    supply a list, a scalar or null. Those carry no ``tid``-keyed bindings, so
+    an empty mapping is the correct contributor rather than a crash.
+    """
+    return bindings if isinstance(bindings, dict) else {}
+
+
 def feedback_surface_plan(graph):
     """Mirror reference `Pipeline._feedbackSurfaces` collection (upstream
     5a8e8f67 + 8aa4cf64).
@@ -1268,19 +1295,22 @@ def feedback_surface_plan(graph):
     """
     read_before_write = set()
     written = set()
-    for p in graph.passes:
+    for p in (graph.passes or []):
+        # Compiled passes are dicts; unvalidated effect data may not be, and a
+        # pass with no readable bindings simply contributes no surfaces.
+        if not isinstance(p, dict):
+            continue
         # WebGL2's compute fallback writes through storageTextures only when
         # the pass has no explicit outputs (reference parity).
-        outputs = p.get("outputs") or p.get("storageTextures")
-        for tid in (p.get("inputs") or {}).values():
+        outputs = _surface_bindings(p.get("outputs") or p.get("storageTextures"))
+        for tid in _surface_bindings(p.get("inputs")).values():
             name = _global_surface_name(tid)
             if name is not None and name not in written:
                 read_before_write.add(name)
-        if outputs:
-            for tid in outputs.values():
-                name = _global_surface_name(tid)
-                if name is not None:
-                    written.add(name)
+        for tid in outputs.values():
+            name = _global_surface_name(tid)
+            if name is not None:
+                written.add(name)
     feedback = read_before_write & written
     persistent = {
         name for tid, spec in (graph.textures or {}).items()
