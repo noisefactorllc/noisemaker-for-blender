@@ -188,10 +188,94 @@ class AuthoredSolidColorTests(unittest.TestCase):
         written = [p for p in graph["passes"] if p["func"] == "blit"][0]
         self.assertEqual(written["inputs"]["src"], blend["outputs"]["fragColor"])
 
+    def test_components_outside_the_unit_range_are_kept_verbatim(self):
+        # Only finiteness is validated on a vec3 component, not the 0..1
+        # range, so HDR and negative authored values reach the pass uniform.
+        result = compile(SEARCH + SEED + "solid(vec3(1.5, -0.25, 0)).write(o0)\nrender(o0)")
+        self.assertEqual(result["diagnostics"], [])
+        self.assertEqual(
+            result["plans"][0]["chain"][0]["args"]["color"], [1.5, -0.25, 0])
+
+    def test_one_bad_component_zeroes_only_that_component(self):
+        # A literal bad component is replaced by 0 and the other two survive.
+        result = compile(SEARCH + SEED + 'solid(vec3(0.1, "x", 0.3)).write(o0)\nrender(o0)')
+        self.assertEqual([d["code"] for d in result["diagnostics"]], ["S002"])
+        self.assertEqual(
+            result["plans"][0]["chain"][0]["args"]["color"], [0.1, 0, 0.3])
+
+    def test_nonfinite_component_falls_back_to_grey_with_the_finite_hint(self):
+        # A non-literal non-finite component (let-bound Infinity) cannot be
+        # zeroed per component, so the whole colour falls back to the default
+        # and the diagnostic names the finiteness rule.
+        result = compile(
+            SEARCH + SEED + "let k = 1/0\nsolid(vec3(0.1, k, 0.3)).write(o0)\nrender(o0)")
+        self.assertIn("requires a finite number", result["diagnostics"][0]["message"])
+        self.assertEqual(
+            result["plans"][0]["chain"][0]["args"]["color"], [0.5, 0.5, 0.5])
+
     def test_greyscale_expression_still_falls_back(self):
         # Control: a non-literal color argument keeps the documented S002 path.
         result = compile(SEARCH + SEED + "solid(0.1).write(o0)\nrender(o0)")
         self.assertEqual([d["code"] for d in result["diagnostics"]], ["S002"])
+
+    def test_a_four_component_literal_keeps_its_alpha_not_the_default(self):
+        # reference/02-validator.md §6.4: a vec4 call with four numeric
+        # components is the accepted four-component form, so the alpha
+        # component survives instead of collapsing to the default 1.
+        result = compile(
+            SEARCH + SEED + "solid(vec4(0.1, 0.2, 0.3, 0.5)).write(o0)\nrender(o0)")
+        self.assertEqual(result["diagnostics"], [])
+        self.assertEqual(
+            result["plans"][0]["chain"][0]["args"]["color"], [0.1, 0.2, 0.3, 0.5])
+
+    def test_a_truncated_vec3_literal_is_rejected_as_a_whole(self):
+        # Wrong arity is not a partially usable colour: the reference pushes
+        # S002 for the argument and keeps the authored default, so two
+        # components must not reach the args as a two-element colour.
+        result = compile(SEARCH + SEED + "solid(vec3(0.1, 0.2)).write(o0)\nrender(o0)")
+        self.assertEqual([d["code"] for d in result["diagnostics"]], ["S002"])
+        self.assertEqual(
+            result["plans"][0]["chain"][0]["args"]["color"], [0.5, 0.5, 0.5])
+
+    def test_a_hex_literal_color_reaches_the_uniform_as_rgba(self):
+        # reference/02-validator.md §6.2: a Color node is the accepted form
+        # for a colour parameter, so it must not take the S002 path.
+        result = compile(SEARCH + SEED + "solid(#ff0000).write(o0)\nrender(o0)")
+        self.assertEqual(result["diagnostics"], [])
+        self.assertEqual(
+            result["plans"][0]["chain"][0]["args"]["color"], [1, 0, 0, 1])
+
+    def test_vec4_per_component_and_arity_handling(self):
+        # §6.4 mirrors §6.3: a bad literal component is zeroed in place, a
+        # wrong arity rejects the whole argument, and a non-literal
+        # non-finite component falls back to the authored default.
+        zeroed = compile(
+            SEARCH + SEED + 'solid(vec4(0.1, "x", 0.3, 0.5)).write(o0)\nrender(o0)')
+        self.assertEqual([d["code"] for d in zeroed["diagnostics"]], ["S002"])
+        self.assertEqual(
+            zeroed["plans"][0]["chain"][0]["args"]["color"], [0.1, 0, 0.3, 0.5])
+        for arity in ("vec4(0.1, 0.2, 0.3)", "vec4(0.1, 0.2)"):
+            with self.subTest(spec=arity):
+                wrong = compile(SEARCH + SEED + "solid(%s).write(o0)\nrender(o0)" % arity)
+                self.assertEqual([d["code"] for d in wrong["diagnostics"]], ["S002"])
+                self.assertEqual(
+                    wrong["plans"][0]["chain"][0]["args"]["color"], [0.5, 0.5, 0.5])
+        k = compile(
+            SEARCH + SEED + "let k = 1/0\nsolid(vec4(0.1, k, 0.3, 0.5)).write(o0)\nrender(o0)")
+        self.assertIn("requires a finite number", k["diagnostics"][0]["message"])
+        self.assertEqual(
+            k["plans"][0]["chain"][0]["args"]["color"], [0.5, 0.5, 0.5])
+
+    def test_a_string_color_is_s001_while_vec3_is_not(self):
+        # The string form is the S001 case for a colour parameter, distinct
+        # from the S002 range case; both land on the same default.
+        string = compile(SEARCH + SEED + 'solid("red").write(o0)\nrender(o0)')
+        self.assertEqual([d["code"] for d in string["diagnostics"]], ["S001"])
+        self.assertEqual(
+            string["plans"][0]["chain"][0]["args"]["color"], [0.5, 0.5, 0.5])
+        self.assertNotIn(
+            "S001",
+            [d["code"] for d in compile(SEARCH + SEED + AUTHORED_COLOR)["diagnostics"]])
 
 
 if __name__ == "__main__":

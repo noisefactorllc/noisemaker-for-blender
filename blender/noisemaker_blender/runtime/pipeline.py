@@ -900,6 +900,17 @@ def _record_dimension_fallback(spec, screen_size, diagnostics, warned):
 _PARSE_FLOAT_RE = re.compile(
     r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
+# JavaScript's ``StrWhiteSpaceChar`` set. Python's ``str.isspace()``/``lstrip()``
+# disagree with it in both directions: it strips U+001C..U+001F and U+0085,
+# which ``parseFloat`` does not skip, and it leaves U+FEFF, which
+# ``parseFloat`` does skip. Stripping the wrong set changes "N%" into a real
+# size where the reference yields NaN screen fallback (and vice versa).
+_JS_WHITESPACE = (
+    "\t\n\x0b\x0c\r \xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
+
 
 def _parse_float_prefix(text):
     """Parse ``text`` the way JS ``parseFloat`` does.
@@ -912,7 +923,7 @@ def _parse_float_prefix(text):
     ``"1_0"`` as 10. Returns ``None`` for a NaN result, matching how the caller
     treats an unparsable percentage.
     """
-    match = _PARSE_FLOAT_RE.match(text.lstrip())
+    match = _PARSE_FLOAT_RE.match(text.lstrip(_JS_WHITESPACE))
     if match is None:
         return None
     try:

@@ -146,6 +146,35 @@ class DimensionInvalidSpecsTests(unittest.TestCase):
             with self.subTest(spec=spec):
                 self.assertEqual(resolve_dimension(spec, 256), 256)
 
+    def test_non_string_divisors_and_nonfinite_divisors(self):
+        # `divisor = uniforms[d] ?? default ?? 1` then `max(1, round(256/d))`.
+        # A non-finite or non-numeric divisor is not a usable divisor: the
+        # stage must not raise and must not divide by it, so the authored
+        # default decides, and without one the screen size does.
+        for bad in (float("inf"), float("-inf"), float("nan")):
+            with self.subTest(divisor=bad):
+                self.assertEqual(
+                    resolve_dimension({"screenDivide": "d", "default": 4}, 256, {"d": bad}), 64)
+        self.assertEqual(
+            resolve_dimension({"screenDivide": "d"}, 256, {"d": float("inf")}), 256)
+        self.assertEqual(
+            resolve_dimension({"screenDivide": "d"}, 256, {"d": "2"}), 256)
+
+    def test_percent_prefix_strips_js_whitespace_not_python_whitespace(self):
+        # parseFloat skips exactly StrWhiteSpaceChar. Python's str.lstrip()
+        # differs in both directions: it strips U+001C..U+001F and U+0085
+        # (which leave parseFloat at NaN -> screen fallback) and keeps U+FEFF
+        # (which parseFloat skips). Each case below is checked against the
+        # reference rule max(1, floor(256 * parseFloat(s) / 100)).
+        skipped = ("\t\n\x0b\x0c\r \xa0\u1680\u2003\u2028\u2029\u202f\u205f\u3000\ufeff")
+        for prefix in skipped:
+            with self.subTest(prefix=hex(ord(prefix))):
+                self.assertEqual(resolve_dimension(prefix + "40%", 256), 102)
+        not_skipped = ("\x1c", "\x1d", "\x1e", "\x1f", "\x85", "\u180e")
+        for prefix in not_skipped:
+            with self.subTest(prefix=hex(ord(prefix))):
+                self.assertEqual(resolve_dimension(prefix + "40%", 256), 256)
+
 
 if __name__ == "__main__":
     unittest.main()
