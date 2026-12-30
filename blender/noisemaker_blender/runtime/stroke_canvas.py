@@ -971,13 +971,20 @@ class StrokeCanvas:
         self._queue = []
         keep = np.isfinite(q[:, :4]).all(axis=1)
         q = q[keep]
-        with np.errstate(over="ignore"):
-            # Blink keeps path points as floats.
+        with np.errstate(over="ignore", invalid="ignore"):
+            # Blink keeps path points and the line width as floats.
             x0 = q[:, 0].astype(np.float32)
             y0 = q[:, 1].astype(np.float32)
             x1 = q[:, 2].astype(np.float32)
             y1 = q[:, 3].astype(np.float32)
-        lw = q[:, 4].astype(np.float32)
+            lw = q[:, 4].astype(np.float32)
+        # A double that overflows the float32 range becomes an infinite float,
+        # so the float path holds no finite point and nothing is painted.
+        keep = (np.isfinite(x0) & np.isfinite(y0) & np.isfinite(x1)
+                & np.isfinite(y1) & np.isfinite(lw))
+        if not keep.all():
+            q = q[keep]
+            x0, y0, x1, y1, lw = x0[keep], y0[keep], x1[keep], y1[keep], lw[keep]
         # A path whose points coincide is pruned; a stroke whose bounds,
         # outset by lineWidth / 2 and rounded out, miss the canvas is culled.
         radius = np.float32(0.5) * lw
@@ -995,8 +1002,14 @@ class StrokeCanvas:
         visible &= alpha != 0
         hair = lw <= np.float32(1.0)
         # modifyPaintForHairlines: a thinner hairline scales alpha by (int)(w * 256) >> 8.
+        # A huge width still lands on the wide path, where the int cast of
+        # w * 256 would overflow; the product is only read for thin widths, so
+        # compute it on the hairlines alone.
         thin = hair & (lw != np.float32(1.0))
-        scale = (lw * np.float32(256.0)).astype(np.int64)
+        scale = np.zeros_like(lw, dtype=np.int64)
+        if thin.any():
+            with np.errstate(over="ignore", invalid="ignore"):
+                scale[thin] = (lw[thin] * np.float32(256.0)).astype(np.int64)
         alpha = np.where(thin, (alpha * scale) >> 8, alpha)
         visible &= ~(hair & (alpha == 0))
         index = np.nonzero(visible)[0]

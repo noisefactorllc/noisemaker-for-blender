@@ -18,6 +18,7 @@ import math
 import struct
 import sys
 import unittest
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +28,7 @@ sys.path.insert(0, str(ROOT / "blender"))
 
 from noisemaker_blender.runtime import async_overlay  # noqa: E402
 from noisemaker_blender.runtime.stroke_canvas import StrokeCanvas  # noqa: E402
-from noisemaker_blender.runtime.worm_tracer import SeededRNG, value_noise_field  # noqa: E402
+from noisemaker_blender.runtime.worm_tracer import SeededRNG, trace_worms, value_noise_field  # noqa: E402
 
 EFFECTS = ROOT / "blender" / "noisemaker_blender" / "effects" / "filter"
 
@@ -228,6 +229,143 @@ class StrokeCanvasTests(unittest.TestCase):
         pixels = canvas.unpremultiplied_rgba8()
         lit = pixels[pixels[..., 3] > 0]
         self.assertTrue((lit[:, 0] == 255).all() and (lit[:, 1:3] == 0).all())
+
+    def test_float32_overflow_paints_nothing_and_keeps_the_queue(self):
+        # A finite double outside the float32 range becomes an infinite float
+        # path point; Blink paints nothing for it and still draws its sibling.
+        for line_width, segment in (
+                (1.0, (1e300, 1.0, -1e300, 2.0)),      # hairline
+                (3.0, (1e300, 1.0, 1e300, 2.0)),       # wide stroke
+                (1e300, (1.0, 1.0, 6.0, 6.0))):         # width overflows
+            canvas = StrokeCanvas(8, 8)
+            canvas.set_line_width(line_width)
+            canvas.set_stroke_color(255, 255, 255, 1.0)
+            canvas.stroke_line(*segment)
+            self.assertEqual(0, int(canvas.premultiplied().any(axis=-1).sum()))
+        canvas = StrokeCanvas(8, 8)
+        canvas.set_line_width(1.0)
+        canvas.set_stroke_color(255, 255, 255, 1.0)
+        canvas.stroke_line(1e300, 1.0, -1e300, 2.0)
+        canvas.stroke_line(1.0, 4.0, 6.0, 4.0)
+        self.assertGreater(int(canvas.premultiplied()[..., 3].max()), 0)
+
+    def test_non_finite_seed_or_density_draws_no_worms(self):
+        # JS: Math.floor(NaN) is NaN, so a non-finite spawn or step count runs
+        # no loop body; the trace must not raise.
+        for params in ({"seed": 1e308, "density": 0.5},
+                       {"seed": 1, "density": math.nan},
+                       {"seed": 1, "density": math.inf}):
+            for effect in ("filter.fibers", "filter.scratches", "filter.strayHair"):
+                overlay = async_overlay.generate_overlay(effect, 32, 24, params)
+                self.assertEqual((24, 32, 4), overlay.shape)
+                self.assertEqual(0, int((overlay[..., 3] > 0).sum()))
+
+    def test_finite_kink_that_overflows_the_angle_draws_and_does_not_raise(self):
+        # `flow * TAU * kink` overflows to infinity for a finite kink; JS
+        # Math.sin(Infinity) is NaN, so the endpoints are NaN and the canvas
+        # paints nothing for them. The trace must not raise, and every emitted
+        # stroke must have finite end points.
+        class Recording:
+            def __init__(self):
+                self.strokes = []
+
+            def set_line_width(self, _width):
+                pass
+
+            def set_stroke_color(self, *_color):
+                pass
+
+            def stroke_line(self, x0, y0, x1, y1):
+                self.strokes.append((x0, y0, x1, y1))
+
+        def trace(kink):
+            canvas = Recording()
+            completed = trace_worms(
+                canvas, width=16, height=16, seed=1, density=0.5, kink=kink,
+                stride=10.0, stride_deviation=0.0, duration=1.0,
+                behavior="random", flow_freq=1.0, line_width=1.0,
+                color_fn=lambda _rng, _i: (255, 255, 255, 1.0))
+            return completed, canvas.strokes
+
+        completed, overflowing = trace(1e308)
+        self.assertTrue(completed)
+        self.assertTrue(all(math.isfinite(v) for stroke in overflowing for v in stroke))
+        completed, ordinary = trace(5.0)
+        self.assertTrue(completed)
+        # Only the flow samples that are exactly zero keep a finite angle, so
+        # the overflowing kink emits far fewer strokes than an ordinary one.
+        self.assertLess(len(overflowing), len(ordinary))
+
+    def test_finite_density_that_overflows_the_spawn_count_draws_nothing(self):
+        # `max_dim * density` overflows to infinity for a finite density; the
+        # reference `while (index < count)` would then never end and
+        # `Math.floor(Infinity)` raises in Python. The trace must return
+        # without drawing or raising. A density whose product stays finite
+        # (1e307 against a 16-pixel max dimension is 1.6e308) is not a
+        # boundary: the reference spawns that many worms and never settles,
+        # which the port reproduces by spawning, so it is not asserted here.
+        class Recording:
+            def __init__(self):
+                self.strokes = 0
+
+            def set_line_width(self, _width):
+                pass
+
+            def set_stroke_color(self, *_color):
+                pass
+
+            def stroke_line(self, *_segment):
+                self.strokes += 1
+
+        # 1e308 * 16 and 1.8e308 * 16 both overflow; 1e307 * 16 does not.
+        for density in (1e308, 1.8e308):
+            canvas = Recording()
+            completed = trace_worms(
+                canvas, width=16, height=16, seed=1, density=density, kink=5.0,
+                stride=10.0, stride_deviation=0.0, duration=1.0,
+                behavior="random", flow_freq=1.0, line_width=1.0,
+                color_fn=lambda _rng, _i: (255, 255, 255, 1.0))
+            self.assertTrue(completed, density)
+            self.assertEqual(0, canvas.strokes, density)
+        for effect in ("filter.fibers", "filter.scratches", "filter.strayHair"):
+            overlay = async_overlay.generate_overlay(
+                effect, 32, 24, {"seed": 1, "density": 1e308})
+            self.assertEqual((24, 32, 4), overlay.shape, effect)
+            self.assertEqual(0, int((overlay[..., 3] > 0).sum()), effect)
+
+    def test_astronomical_but_finite_spawn_count_draws_nothing(self):
+        # `max_dim * density` can stay finite yet astronomically large:
+        # strayHair's `0.001 + 1e308 * 0.004` against a 32-pixel canvas is
+        # 1.28e307 worms. The reference's `while (index < count)` never settles,
+        # so no overlay is ever drawn; the port must return, not spawn.
+        for density in (1e308, 4e305):
+            overlay = async_overlay.generate_overlay(
+                "filter.strayHair", 32, 24, {"seed": 1, "density": density})
+            self.assertEqual((24, 32, 4), overlay.shape, density)
+            self.assertEqual(0, int((overlay[..., 3] > 0).sum()), density)
+
+    def test_huge_but_representable_width_emits_no_warnings(self):
+        # A width past the float32 range becomes infinite and paints nothing
+        # (as in every finite-width Chromium probe); a finite but huge width
+        # must still take the wide path without overflow warnings from the
+        # hairline alpha scale.
+        for line_width in (1e17, 1e20, 1e30, 1e38, 1e300):
+            canvas = StrokeCanvas(8, 8)
+            canvas.set_line_width(line_width)
+            canvas.set_stroke_color(255, 255, 255, 1.0)
+            canvas.stroke_line(1.0, 1.0, 6.0, 6.0)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                nothing = canvas.premultiplied()
+            self.assertEqual([], [str(w.message) for w in caught], line_width)
+            self.assertEqual(0, int(nothing.any(axis=-1).sum()), line_width)
+        # Sub-pixel hairlines still scale alpha by (int)(w * 256) >> 8.
+        for line_width, peak in ((0.5, 127), (0.25, 63), (0.125, 31)):
+            canvas = StrokeCanvas(8, 8)
+            canvas.set_line_width(line_width)
+            canvas.set_stroke_color(255, 255, 255, 1.0)
+            canvas.stroke_line(1.0, 1.0, 6.0, 6.0)
+            self.assertEqual(peak, int(canvas.premultiplied()[..., 3].max()), line_width)
 
 
 if __name__ == "__main__":

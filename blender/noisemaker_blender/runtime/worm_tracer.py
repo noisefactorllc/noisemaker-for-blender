@@ -14,6 +14,10 @@ import numpy as np
 
 TAU = math.pi * 2
 _TWO_32 = 4294967296
+# The reference draws nothing while it is still spawning: past this many worms
+# its `asyncInit` has not settled for any canvas the port is asked for, so a
+# spawn count this large is treated as a trace that never completes.
+_MAX_WORMS = 1 << 16
 
 
 def to_uint32(value):
@@ -31,7 +35,15 @@ def to_int32(value):
 
 
 def js_mod(a, b):
-    """JavaScript ``a % b`` for numbers: the sign follows the dividend."""
+    """JavaScript ``a % b`` for numbers: the sign follows the dividend.
+
+    An infinite dividend, a zero divisor and a non-finite operand give NaN,
+    as ``%`` does, rather than raising.
+    """
+    a = float(a)
+    b = float(b)
+    if b == 0.0 or math.isnan(a) or math.isnan(b) or math.isinf(a):
+        return math.nan
     return math.fmod(a, b)
 
 
@@ -103,10 +115,29 @@ def trace_worms(canvas, *, width, height, seed, density, kink, stride,
     max_dim = float(max(width, height))
     stride_scale = max_dim / 1024
 
+    # A non-finite parameter (an overflowing seed reaches here as inf) makes
+    # every downstream value NaN in the reference too: each stroke's endpoints
+    # are NaN, and a canvas paints nothing for a NaN path point.
+    if not all(math.isfinite(float(v)) for v in (seed, flow_freq, kink, duration,
+                                                 stride, stride_deviation, density)):
+        return True
+
     flow = value_noise_field(width, height, flow_freq, SeededRNG(seed * 31337))
     flow_values = flow.astype(np.float64).tolist()
 
-    count = max(1.0, math.floor(max_dim * density))
+    # A finite density can still overflow the spawn count to infinity
+    # (``max_dim * 1e307``); the reference's `while (index < count)` then never
+    # terminates. Every other non-finite parameter draws nothing, so an
+    # infinite count does the same rather than spawning without end (and
+    # ``math.floor(inf)`` would raise).
+    count = max_dim * density
+    count = max(1.0, math.floor(count)) if math.isfinite(count) else 0.0
+    # A *finite* density can also leave a finite but astronomical count
+    # (``0.004 * 1e308`` against a 32-pixel canvas is 1.28e307): the
+    # reference's `while (index < count)` never finishes, so no overlay is
+    # ever drawn. Do the same rather than hanging (and growing a worm list).
+    if count > _MAX_WORMS:
+        return True
     shared_rot = rng.float() * TAU
     obedient = behavior == "obedient"
 
@@ -121,7 +152,10 @@ def trace_worms(canvas, *, width, height, seed, density, kink, stride,
         worms.append((x, y, worm_stride, rot, color))
         index += 1
 
-    iterations = max(1, math.floor(math.sqrt(min_dim) * duration))
+    # Math.max(1, Math.floor(NaN)) is NaN: a non-finite step count runs no
+    # body iterations, as the reference's `for (it = 0; it < iterations; ...)`.
+    steps = math.sqrt(min_dim) * duration
+    iterations = max(1, math.floor(steps)) if math.isfinite(steps) else 0
     canvas.set_line_width(line_width)
 
     wd = float(width)
@@ -140,12 +174,21 @@ def trace_worms(canvas, *, width, height, seed, density, kink, stride,
         wx = x
         wy = y
         for it in range(iterations):
+            if not (math.isfinite(wx) and math.isfinite(wy)):
+                # Once a point is non-finite every later point stays non-finite
+                # (NaN + anything is NaN), so the worm draws nothing more.
+                break
             t = it / last if iterations > 1 else 1
             exposure = 1 - abs(1 - t * 2)
             fx = floor(fmod(fmod(wx, wd) + wd, wd))
             fy = floor(fmod(fmod(wy, hd) + hd, hd))
             angle = flow_values[fy * width + fx] * TAU * kink
             angle += base
+            if not math.isfinite(angle):
+                # A finite but huge kink overflows the product to infinity; JS
+                # Math.sin(Infinity) is NaN, so both endpoints are NaN and every
+                # later point stays NaN. Stop instead of raising on sin(inf).
+                break
             new_x = wx + sin(angle) * worm_stride
             new_y = wy + cos(angle) * worm_stride
             set_color(r, g, b, a * exposure)
