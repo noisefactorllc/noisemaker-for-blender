@@ -772,6 +772,49 @@ class CompilerTests(unittest.TestCase):
             },
         )
 
+    def test_compile_reports_crlf_and_tab_columns_like_equivalent_lf_source(self):
+        # S001/S005 columns are character offsets on the line, so a CRLF edit
+        # and a tab indent must shift exactly as the equivalent LF source does.
+        inline = [(d["code"], d.get("location"))
+                  for d in compile("search synth\r\n  read(123).write(o0)")["diagnostics"]]
+        self.assertEqual(inline, [("S001", {"line": 2, "column": 3}),
+                                  ("S005", {"line": 2, "column": 13})])
+        tabbed = [(d["code"], d.get("location"))
+                  for d in compile("search synth\n\tread(123).write(o0)")["diagnostics"]]
+        self.assertEqual(tabbed, [("S001", {"line": 2, "column": 2}),
+                                  ("S005", {"line": 2, "column": 12})])
+
+    def test_compile_columns_count_utf16_code_units_after_an_astral_literal(self):
+        # Columns are 1-based UTF-16 code units, mirroring the reference JS
+        # compiler: the emoji in a preceding string literal spans two columns.
+        source = 'search synth\nlet x = "\U0001F600"; render o0'
+        with self.assertRaises(SyntaxError) as cm:
+            compile(source)
+        diagnostic = cm.exception.diagnostic
+        self.assertEqual(diagnostic["code"], "P001")
+        self.assertEqual(diagnostic["location"], {"line": 2, "column": 22})
+        # location/span are UTF-16 code units, not Python code points: the
+        # emoji earlier on line 2 shifts both by one, and span.start matches
+        # the UTF-16 offset of the offending `o0` token.
+        python_column = source.split("\n")[1].index("o0") + 1
+        self.assertEqual(python_column, 21)
+        self.assertEqual(
+            diagnostic["span"]["start"],
+            len(source[:source.index("o0")].encode("utf-16-le")) // 2,
+        )
+        self.assertEqual(diagnostic["span"], {"start": 34, "end": 36})
+
+    def test_search_only_program_compiles_to_an_empty_plan(self):
+        result = compile("search synth")
+        self.assertEqual(result["plans"], [])
+        self.assertEqual(result["diagnostics"], [])
+        self.assertIsNone(result["render"])
+        self.assertEqual(result["searchNamespaces"], ["synth"])
+        with self.assertRaises(SyntaxError) as cm:
+            compile("noise().write(o0)")
+        self.assertEqual(cm.exception.diagnostic["code"], "P004")
+        self.assertEqual(cm.exception.diagnostic["location"], {"line": 1, "column": 18})
+
     def test_validate_preserves_explicit_column_on_caller_supplied_ast_locations(self):
         ast = parse(lex("search synth\n  read(123).write(o0)"))
         ast["plans"][0]["chain"][0]["loc"]["column"] = 9
