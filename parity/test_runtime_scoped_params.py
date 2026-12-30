@@ -156,5 +156,31 @@ class ScopedRuntimeParameterTests(unittest.TestCase):
             ops.rebuild()
 
 
+    def test_a_rejected_write_leaves_the_graph_and_parameter_state_untouched(self):
+        # set_parameter validates before it mutates: a KeyError for an unknown
+        # uniform and a TypeError for a wrong-typed value must not resize the
+        # chain, drop the scoped broadcast, or record a phantom parameter that a
+        # later replay would try to re-apply.
+        program = Program.from_graph(VOLUME_SOURCE, compile_graph(VOLUME_SOURCE))
+        session = RenderSession(program, size=256, backend_factory=RecordingBackend)
+
+        with self.assertRaises(KeyError):
+            session.set_parameter("synth3d.heightmap3d#0.volumeSizeTypo", 32)
+        # volumeSize is an enum global (16/32/64): validation rejects an
+        # out-of-domain value with ValueError before either mutation below.
+        with self.assertRaises(ValueError):
+            session.set_parameter("synth3d.heightmap3d#0.volumeSize", "big")
+        with self.assertRaises(KeyError):
+            session.set_parameter("noSuchEffect#0.volumeSize", 32)
+
+        self.assertEqual(session._parameters, {},
+                         "a rejected write must not be recorded for replay")
+        self.assertEqual(session.backend.uniforms["volumeSize_chain_2"], 16)
+        for p in session.graph.passes:
+            for key, value in (p.get("uniforms") or {}).items():
+                if key.startswith("volumeSize"):
+                    self.assertEqual(value, 16, "%s on %s" % (key, p.get("func")))
+
+
 if __name__ == "__main__":
     unittest.main()

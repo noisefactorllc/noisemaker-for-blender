@@ -165,6 +165,35 @@ class AllocateResourcesTests(unittest.TestCase):
         self.assertEqual(peak, 3)
         self.assertEqual(len(set(allocations.values())), peak, str(allocations))
 
+    def test_globals_and_malformed_passes_never_consume_or_strand_a_slot(self):
+        # reference/04 §1.3: only `global_` ids are excluded, and only string
+        # bindings from a dict `outputs`/`storageTextures` are textures. A
+        # non-dict pass, a non-dict binding map, or a non-string id must not
+        # mint a slot (which would shift every later phys_N) or leave a
+        # phantom entry on the free list that a live texture could inherit.
+        self.assertEqual(allocate_resources([]), {})
+        self.assertEqual(analyze_liveness([]), {})
+        self.assertEqual(allocate_resources([
+            {"outputs": {"color": "global_o0"}, "storageTextures": {"c": "global_s"}},
+            {"inputs": {"src": "global_o0"}, "outputs": {"color": "global_o1"}},
+        ]), {}, "globals are pre-allocated and must never appear in the pool")
+
+        allocations = allocate_resources([
+            None,
+            {"outputs": {"color": "global_o0"}},
+            {"inputs": {"i": None}, "outputs": {"o": "A", "bad": 5},
+             "storageTextures": []},
+            {"inputs": {"src": "A"}, "outputs": {"color": "B"}},
+        ])
+        self.assertEqual(list(allocations), ["A", "B"], str(allocations))
+        self.assertEqual(sorted(set(allocations.values())), ["phys_0", "phys_1"],
+                         "junk bindings must not shift or gap the phys numbering: %s"
+                         % allocations)
+        lifetime = analyze_liveness([
+            None, {"inputs": {"i": None}, "outputs": {"o": "A"}},
+        ])
+        self.assertEqual(lifetime, {"A": {"start": 1, "end": 1}})
+
 
 if __name__ == "__main__":
     unittest.main()
