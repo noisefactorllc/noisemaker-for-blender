@@ -17,7 +17,7 @@ from pathlib import Path
 BLENDER = Path(__file__).resolve().parents[1] / "blender"
 sys.path.insert(0, str(BLENDER))
 
-from noisemaker_blender.compiler import compile_graph  # noqa: E402
+from noisemaker_blender.compiler import CompilationError, compile_graph  # noqa: E402
 from noisemaker_blender.compiler import ops, registry  # noqa: E402
 
 CATALOG = BLENDER / "noisemaker_blender" / "effects" / "synth" / "perlin.json"
@@ -187,6 +187,119 @@ class ExplicitControlTests(unittest.TestCase):
         defaults = active_defaults()
         self.assertEqual((bare["uniforms"]["scale"], bare["uniforms"]["octaves"]),
                          (defaults["scale"], defaults["octaves"]))
+
+
+class ControlBoundaryTests(unittest.TestCase):
+    """Catalog bounds are inclusive at both ends; out-of-range clamps to them.
+
+    Bounds are read from the shipped definition, so this tracks the catalog
+    rather than pinning 0/100 and 1/6 as literals here.
+    """
+
+    @staticmethod
+    def _bounds():
+        globals_ = perlin_definition(registry.all_effects())["globals"]
+        return {name: (globals_[name]["min"], globals_[name]["max"])
+                for name in ("scale", "octaves")}
+
+    def test_bounds_are_declared_and_ordered(self):
+        for name, (low, high) in self._bounds().items():
+            with self.subTest(name):
+                self.assertIsInstance(low, (int, float))
+                self.assertIsInstance(high, (int, float))
+                self.assertLess(low, high)
+
+    def test_inclusive_bounds_pass_through_unclamped(self):
+        low, high = self._bounds()["scale"]
+        for value in (low, high):
+            with self.subTest(value=value):
+                emitted, _ = perlin_pass(compile_graph(
+                    HEAD + "perlin(scale: %r).write(o0)\nrender(o0)" % value))
+                self.assertEqual(emitted["scale"], value)
+                self.assertEqual(type(emitted["scale"]), type(value))
+
+    def test_out_of_range_clamps_to_the_declared_bound(self):
+        bounds = self._bounds()
+        for name in ("scale", "octaves"):
+            low, high = bounds[name]
+            for value, expected in ((low - 1, low), (high + 1, high)):
+                with self.subTest(name=name, value=value):
+                    emitted, _ = perlin_pass(compile_graph(
+                        HEAD + "perlin(%s: %r).write(o0)\nrender(o0)" % (name, value)))
+                    self.assertEqual(emitted[name], expected)
+
+    def test_boolean_literal_coerces_to_one_or_zero_then_clamps(self):
+        """A numeric control accepts `true`/`false` as 1/0 (reference §6.10).
+
+        The numeric branch is `Boolean ? 1 : 0` *then* clamp, so the value must
+        be a number, never a bool leaking to the surface as a flag. On the
+        `octaves` int control both literals land on the lower bound, because
+        0 clamps up to min; on `scale` they stay 1 and 0 (0 is inside 0..100).
+        Rejecting the literal instead would diverge from the spec.
+        """
+        for literal, number in (("true", 1), ("false", 0)):
+            with self.subTest(literal=literal):
+                emitted, _ = perlin_pass(compile_graph(
+                    HEAD + "perlin(scale: %s).write(o0)\nrender(o0)" % literal))
+                self.assertEqual(emitted["scale"], number)
+                self.assertIs(type(emitted["scale"]), int)
+                self.assertNotIsInstance(emitted["scale"], bool)
+        low = self._bounds()["octaves"][0]
+        for literal in ("true", "false"):
+            with self.subTest(name="octaves", literal=literal):
+                emitted, _ = perlin_pass(compile_graph(
+                    HEAD + "perlin(octaves: %s).write(o0)\nrender(o0)" % literal))
+                self.assertEqual(emitted["octaves"], max(low, 1 if literal == "true" else 0))
+                self.assertIs(type(emitted["octaves"]), int)
+                self.assertNotIsInstance(emitted["octaves"], bool)
+
+    def test_float_literal_on_an_int_control_rounds_half_up_like_math_round(self):
+        """``Math.round`` is half toward +infinity: 2.5 -> 3, -2.5 -> -2."""
+        _, high = self._bounds()["octaves"]
+        for literal, expected in ((1.5, 2), (2.5, 3), (3.5, 4),
+                                  (high + 0.5, high), (-2.5, 1)):
+            with self.subTest(literal=literal):
+                emitted, _ = perlin_pass(compile_graph(
+                    HEAD + "perlin(octaves: %r).write(o0)\nrender(o0)" % literal))
+                self.assertEqual(emitted["octaves"], expected)
+                self.assertIs(type(emitted["octaves"]), int)
+
+    def test_zero_scale_is_emitted_not_replaced_by_the_default(self):
+        """0 is falsy but a legal scale: it must not fall back to the default."""
+        low, _ = self._bounds()["scale"]
+        if low != 0:
+            self.skipTest("catalog scale lower bound is %r, not 0" % (low,))
+        emitted, _ = perlin_pass(compile_graph(HEAD + "perlin(scale: 0).write(o0)\nrender(o0)"))
+        self.assertEqual(emitted["scale"], 0)
+        self.assertNotEqual(emitted["scale"], active_defaults()["scale"])
+
+    def test_integer_control_keeps_integer_type_at_the_bound(self):
+        """A float literal on an int control must emit an int, not 6.0."""
+        _, high = self._bounds()["octaves"]
+        for literal in ("%d.0" % high, repr(float(high)), "%d" % high):
+            with self.subTest(literal=literal):
+                emitted, pas = perlin_pass(compile_graph(
+                    HEAD + "perlin(octaves: %s).write(o0)\nrender(o0)" % literal))
+                self.assertEqual(emitted["octaves"], high)
+                self.assertIs(type(emitted["octaves"]), int)
+                self.assertEqual(pas["uniformSpecs"]["octaves"]["type"], "int")
+
+    def test_octaves_beyond_the_discrete_int_contract_are_rejected(self):
+        """2**24 is the exclusive float-exact limit; it must raise, not clamp."""
+        _, high = self._bounds()["octaves"]
+        emitted, _ = perlin_pass(compile_graph(
+            HEAD + "perlin(octaves: %d).write(o0)\nrender(o0)" % (2 ** 24 - 1)))
+        self.assertEqual(emitted["octaves"], high)
+        with self.assertRaises(CompilationError):
+            compile_graph(HEAD + "perlin(octaves: %d).write(o0)\nrender(o0)" % (2 ** 24))
+        with self.assertRaises(CompilationError):
+            compile_graph(HEAD + "perlin(octaves: %d).write(o0)\nrender(o0)" % (-(2 ** 24)))
+
+    def test_repeated_argument_takes_the_last_value(self):
+        """A duplicated control must not silently keep the first occurrence."""
+        emitted, _ = perlin_pass(compile_graph(
+            HEAD + "perlin(scale: 75, scale: 40).write(o0)\nrender(o0)"))
+        self.assertEqual(emitted["scale"], 40)
 
 
 class TransformTests(unittest.TestCase):

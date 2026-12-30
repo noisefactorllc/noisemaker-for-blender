@@ -10,7 +10,7 @@ import os
 import re
 import time as clock
 
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 
 from .diagnostics import DIAGNOSTIC_CODES
 from .preflight import preflight_effect
@@ -755,6 +755,11 @@ def _broadcast_particle_state_sizes(graph):
 
 
 def _is_volume_size_uniform(name):
+    # A uniform table can carry a non-string key (hand-built or re-loaded
+    # graph); `startswith` on it would abort the whole clamp sweep -- and with
+    # it the render -- instead of skipping a key no shader binds.
+    if not isinstance(name, str):
+        return False
     return (name == "volumeSize" or
             name.startswith("volumeSize_chain_") or
             name.startswith("volumeSize_node_") or
@@ -763,8 +768,12 @@ def _is_volume_size_uniform(name):
 
 def _clamp_volume_size(value, max_texture_size):
     """Clamp a volume atlas edge power-of-two-down to the device texture limit."""
+    # A limit below one texel cannot hold any atlas, so it is not a usable
+    # limit: every size passes through untouched. Without the `< 1` test a
+    # negative limit fell through to the power-of-two floor below and rewrote a
+    # legal 128 size to 16, which disagrees with the limit==0 pass-through.
     if (not isinstance(value, (int, float)) or isinstance(value, bool) or
-            not max_texture_size or not _finite_dimension_number(max_texture_size)):
+            not _finite_dimension_number(max_texture_size) or max_texture_size < 1):
         return value
     if not _finite_dimension_number(value) or value < 1:
         # A non-finite or non-positive atlas edge is not a size at all; fall
@@ -779,9 +788,13 @@ def _clamp_volume_size(value, max_texture_size):
 
 
 def _clamp_graph_volume_sizes(graph, max_texture_size):
-    for render_pass in graph.passes:
-        uniforms = render_pass.get("uniforms")
-        if not uniforms:
+    # Mirrors `_predict_volume_clamps`' guards exactly: a malformed pass entry
+    # (a string, list, or None) or a non-mapping `uniforms` table is skipped
+    # there, so raising `AttributeError` here would make the two lockstep
+    # paths disagree about a graph the prediction already declared clean.
+    for render_pass in (getattr(graph, "passes", None) or []):
+        uniforms = render_pass.get("uniforms") if isinstance(render_pass, Mapping) else None
+        if not isinstance(uniforms, MutableMapping) or not uniforms:
             continue
         for name, value in uniforms.items():
             if _is_volume_size_uniform(name):
@@ -1432,13 +1445,22 @@ def _predict_volume_clamps(graph, max_texture_size):
         return clamps
     for render_pass in (getattr(graph, "passes", None) or []):
         uniforms = render_pass.get("uniforms") if isinstance(render_pass, Mapping) else None
-        if not isinstance(uniforms, Mapping):
+        # A read-only uniform table (MappingProxyType) cannot be clamped in
+        # place by the runtime sweep, so predicting a clamp for it would hand
+        # the caller a clamp that never lands. Both paths skip it instead.
+        if not isinstance(uniforms, MutableMapping):
             continue
         for name, value in uniforms.items():
             if not _is_volume_size_uniform(name):
                 continue
             clamped = _clamp_volume_size(value, max_texture_size)
-            if clamped != value:
+            # `clamped != value` is true for NaN against itself, so an unusable
+            # limit (which passes the atlas through untouched) would report a
+            # clamp whose requested and clamped are the same NaN. Nothing moved,
+            # so nothing is reported.
+            nan_passthrough = (isinstance(value, float) and isinstance(clamped, float)
+                               and math.isnan(value) and math.isnan(clamped))
+            if clamped != value and not nan_passthrough:
                 clamps.append({
                     "pass": render_pass.get("name") or render_pass.get("id"),
                     "uniform": name,
