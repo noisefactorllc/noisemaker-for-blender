@@ -322,6 +322,11 @@ def validate(ast):
             # Only a literal name is a usable identifier; on descriptor nodes the
             # field holds a nested node, which must not reach the message.
             return name if isinstance(name, str) else None
+        if t == "Boolean" and isinstance(node.get("value"), bool):
+            # JS `node.name || String(node.value)`: a Boolean literal stringifies
+            # to "true"/"false", which is non-empty for BOTH spellings, so a
+            # false literal names itself instead of falling back to [Boolean].
+            return _js_string(node.get("value"))
         if _js_truthy(node.get("value")):
             value = node.get("value")
             if isinstance(value, list):
@@ -2954,7 +2959,10 @@ def _resolve_automation_enum(
         resolved = resolve_enum(node.get("path"))
     elif node and node.get("type") == "Ident":
         resolved = resolve_enum([enum_name, node.get("name")])
-    elif node and node.get("type") == "Number":
+    elif node and node.get("type") in ("Number", "Boolean"):
+        # A Boolean has no enum meaning, but it is still the offending value;
+        # carry it through so the diagnostic spells it (`got false`, not
+        # `got undefined`) instead of claiming it was unresolved.
         resolved = node.get("value")
     if isinstance(resolved, dict) and resolved.get("type") == "Number":
         resolved = resolved.get("value")
@@ -2964,7 +2972,10 @@ def _resolve_automation_enum(
         and float(resolved).is_integer()
         and resolved in valid_values
     ):
-        return resolved
+        # Canonicalise to the enum's integer: `-0` selects a band in JS (and
+        # JSON.stringify(-0) is "0"), so keeping -0.0 would serialise as "-0.0"
+        # and break plan parity with the reference.
+        return int(resolved)
 
     if node and node.get("type") == "String":
         push_diag(
@@ -2974,7 +2985,7 @@ def _resolve_automation_enum(
     else:
         if descriptor_name == "audio" and field_name == "band":
             message = "audio() band must resolve to an integer from 0 to 4 (got %s)" % (
-                None if resolved is _UNDEF else resolved
+                _js_string(resolved)
             )
         else:
             message = "%s() %s must resolve to a supported enum value" % (

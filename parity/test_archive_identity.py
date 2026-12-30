@@ -90,6 +90,17 @@ class StandaloneArchiveIdentityTests(unittest.TestCase):
             "packaged notice must be byte-identical to the repository LICENSE",
         )
 
+    def test_packaged_license_copy_tracks_the_repository_notice(self):
+        # LICENSE_SHA pins the digest but cannot notice both copies drifting
+        # together, and the kit ships the root LICENSE while the addon ships its
+        # own copy: the two files must stay byte-identical.
+        repo_notice = (ROOT / "LICENSE").read_bytes()
+        addon_notice = (ADDON_DIR / "LICENSE.txt").read_bytes()
+        self.assertEqual(
+            addon_notice, repo_notice,
+            "blender/noisemaker_blender/LICENSE.txt drifted from the root LICENSE",
+        )
+
     def test_standalone_zip_entry_point_and_source_identity(self):
         import ast
 
@@ -141,6 +152,44 @@ class StandaloneArchiveIdentityTests(unittest.TestCase):
                     cache_dir.rmdir()
                 except OSError:
                     pass
+
+    def test_archive_has_one_importable_top_level_package_and_no_nested_archive(self):
+        # Blender extracts the zip straight into scripts/addons, so every member
+        # must live under the single `noisemaker_blender/` package directory: a
+        # second top-level entry would install a stray module, a `..` member
+        # would escape the addons root, and a nested .zip would ship the build
+        # output inside itself. The member names are checked against the real
+        # kit target too, so the identity is the one the kit ships.
+        zf = zipfile.ZipFile(io.BytesIO(build_standalone_zip()))
+        names = zf.namelist()
+        self.assertEqual(len(names), len(set(names)), "duplicate archive members")
+        tops = sorted({n.split("/", 1)[0] for n in names})
+        for name in names:
+            with self.subTest(name=name):
+                self.assertTrue(name.startswith("noisemaker_blender/"))
+                self.assertNotIn("..", name.split("/"))
+                self.assertFalse(name.endswith(".zip"))
+        self.assertEqual(["noisemaker_blender"], tops)
+        # The kit zips this same directory to engine/<package>.zip; a rename of
+        # either side would install a package Blender cannot import.
+        config = json.loads((ROOT / "export-kit" / "kit.config.json").read_text())
+        targets = [
+            entry["to"] for entry in config["subtrees"]
+            if entry.get("mode") == "zip"
+        ]
+        self.assertEqual(["engine/noisemaker_blender.zip"], targets)
+        self.assertEqual(
+            tops[0] + ".zip", Path(targets[0]).name,
+            "kit zip name must match the packaged top-level directory",
+        )
+        # The archive must ship the package entry point and every subpackage
+        # __init__.py: an inventory that silently dropped one would produce an
+        # importable-looking zip with missing submodules.
+        for init in sorted(ADDON_DIR.rglob("__init__.py")):
+            self.assertIn(
+                init.relative_to(ADDON_DIR.parent).as_posix(), names,
+                "subpackage __init__.py missing from the archive",
+            )
 
     def test_kit_config_ships_the_license_notice_to_the_enclosing_kit(self):
         config = json.loads((ROOT / "export-kit" / "kit.config.json").read_text())
