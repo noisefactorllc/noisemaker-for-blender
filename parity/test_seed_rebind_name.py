@@ -77,6 +77,22 @@ EARLY = ('let a = noise().noise()\n'
          'let a = noise\n'
          'render(o0)')
 
+# Rebinding before the call: the saved ``c()`` is still not an effect name.
+LATE = ('let a = noise().noise()\n'
+        'let c = a()\n'
+        'let a = perlin\n'
+        'c().write(o0)\n'
+        'render(o0)')
+
+# Two rebindings: the binding in force at ``let d = c`` is the last one.
+LAST = ('let a = noise().noise()\n'
+        'let c = a()\n'
+        'let a = noise\n'
+        'let a = perlin\n'
+        'let d = c\n'
+        'd().write(o0)\n'
+        'render(o0)')
+
 
 class SeedRebindNameTests(unittest.TestCase):
     def test_bare_rebinding_calls_the_new_binding(self):
@@ -103,6 +119,39 @@ class SeedRebindNameTests(unittest.TestCase):
         with self.assertRaises(CompilationError) as caught:
             compile_graph(SEARCH + EARLY)
         self.assertIn("S001", [d["code"] for d in caught.exception.diagnostics])
+
+    def test_call_after_rebinding_is_still_s001(self):
+        # Rebinding ``a`` does not make the saved ``c()`` legal: a call names
+        # an effect, not a chain, whether the chain is still bound or not.
+        with self.assertRaises(CompilationError) as caught:
+            compile_graph(SEARCH + LATE)
+        self.assertIn("S001", [d["code"] for d in caught.exception.diagnostics])
+
+    def test_last_rebinding_is_the_one_a_call_names(self):
+        graph_passes = passes(LAST)
+        keys = [render_pass.get("effectKey") for render_pass in graph_passes]
+        self.assertEqual(keys.count("synth.perlin"), 1)
+        self.assertEqual(keys.count("synth.noise"), 0)
+        self.assertEqual([render_pass["uniforms"]["seed"]
+                          for render_pass in graph_passes
+                          if render_pass.get("effectKey") == "synth.perlin"],
+                         [43])
+
+    def test_rebinding_to_a_number_still_reports_s001(self):
+        # The rebound name need not name an effect or a chain: a scalar
+        # binding must produce the same S001 diagnostic, not a crash or a
+        # silently empty chain.
+        with self.assertRaises(CompilationError) as caught:
+            compile_graph(SEARCH +
+                          'let a = noise().noise()\n'
+                          'let c = a()\n'
+                          'let a = 5\n'
+                          'let d = c\n'
+                          'd().write(o0)\n'
+                          'render(o0)')
+        self.assertEqual(
+            [d["code"] for d in caught.exception.diagnostics if d["code"] == "S001"],
+            ["S001"])
 
     def test_compiling_twice_draws_the_same_seed(self):
         self.assertEqual(noise_seeds(BARE), noise_seeds(BARE))
