@@ -23,6 +23,10 @@ effect as well as the values: the pass stays ``synth.noise`` and no
 
 Assertions read the public ``compile_graph`` and pin literal uniform values and
 the pass-to-pass texture binding, so a change to the capture shows up here.
+Further cases: a second capture written after the rebind keeps the new values
+while the saved one keeps the old, a rebinding of a *value* let read inside the
+saved chain (``octaves: oct``) is captured too, and a copy of the saved effect
+(``let e = c`` / ``let d = e``) still resolves to the octaves-3 producer.
 """
 import os
 import sys
@@ -86,6 +90,71 @@ class SavedTextureArgument(unittest.TestCase):
         self.assertEqual(blend[0]["uniforms"]["octaves"], 5)
         self.assertEqual(blend[0]["inputs"]["tex"],
                          noise[0]["outputs"]["fragColor"])
+
+    def test_rebinding_after_the_save_does_not_leak_into_a_later_capture(self):
+        # The saved ``a`` keeps octaves 3 while a second capture written after
+        # the rebinding takes the new octaves 5 -- two producers, two seeds.
+        graph = passes(
+            "let c = noise(octaves: 3)\n"
+            "let a = blendMode(blendTex: c())\n"
+            "let c = noise(octaves: 5)\n"
+            "solid().a().write(o0)\n"
+            "solid().blendMode(blendTex: c()).write(o1)\n"
+            "render(o0)"
+        )
+        noise = by_key(graph, "synth.noise")
+        self.assertEqual(
+            [(p["uniforms"]["seed"], p["uniforms"]["octaves"]) for p in noise],
+            [(83, 3), (22, 5)],
+        )
+        blend = by_key(graph, "mixer.blendMode")
+        self.assertEqual(
+            [(p["uniforms"]["seed"], p["uniforms"]["octaves"]) for p in blend],
+            [(83, 3), (22, 5)],
+        )
+        # Each blend reads the producer that was in force when it was saved.
+        self.assertEqual(blend[0]["inputs"]["tex"], noise[0]["outputs"]["fragColor"])
+        self.assertEqual(blend[1]["inputs"]["tex"], noise[1]["outputs"]["fragColor"])
+        self.assertNotEqual(noise[0]["outputs"]["fragColor"],
+                            noise[1]["outputs"]["fragColor"])
+
+    def test_value_rebinding_inside_the_saved_chain_is_captured_too(self):
+        # The saved producer reads ``oct`` through a let; the later rebinding
+        # of that value must not reach into the already-saved argument.
+        graph = passes(
+            "let oct = 3\n"
+            "let c = noise(octaves: oct)\n"
+            "let a = blendMode(blendTex: c())\n"
+            "let oct = 5\n"
+            "solid().a().write(o0)\n"
+            "render(o0)"
+        )
+        noise = by_key(graph, "synth.noise")
+        self.assertEqual(len(noise), 1)
+        self.assertEqual(noise[0]["uniforms"]["seed"], 83)
+        self.assertEqual(noise[0]["uniforms"]["octaves"], 3)
+        blend = by_key(graph, "mixer.blendMode")
+        self.assertEqual(blend[0]["inputs"]["tex"], noise[0]["outputs"]["fragColor"])
+
+    def test_copy_of_the_saved_effect_is_captured_before_the_rebind(self):
+        # ``let e = c`` / ``let d = e`` then ``d()``: the copy still means the
+        # octaves-3 noise, and no octaves-5 pass is emitted at all.
+        graph = passes(
+            "let c = noise(octaves: 3)\n"
+            "let e = c\n"
+            "let d = e\n"
+            "let a = blendMode(blendTex: d())\n"
+            "let c = noise(octaves: 5)\n"
+            "solid().a().write(o0)\n"
+            "render(o0)"
+        )
+        noise = by_key(graph, "synth.noise")
+        self.assertEqual(len(noise), 1)
+        self.assertEqual(noise[0]["uniforms"]["seed"], 83)
+        self.assertEqual(noise[0]["uniforms"]["octaves"], 3)
+        blend = by_key(graph, "mixer.blendMode")
+        self.assertEqual(len(blend), 1)
+        self.assertEqual(blend[0]["inputs"]["tex"], noise[0]["outputs"]["fragColor"])
 
     def test_effect_binding_survives_noise_to_perlin(self):
         graph = passes(
