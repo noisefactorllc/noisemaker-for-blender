@@ -1093,7 +1093,18 @@ def resolve_surface_format(spec, diagnostics=None, warned=None):
     the warning still fires on every occurrence. An absent format is the
     default, not a fallback, and adds no diagnostic.
     """
-    fmt = str(spec.get("format", "rgba16f")).lower() if isinstance(spec, dict) else str(spec)
+    # Both the wrapped spec form and a bare format string are normalized the
+    # same way: authored formats are case-insensitive ('RGBA16F' is the same
+    # texture format as 'rgba16f'), so a bare string must not silently miss the
+    # table and take the rgba16f fallback diagnostic for a *known* format.
+    # An absent format is the default (reference: `spec.format || 'rgba16f'`).
+    # `||` is falsy, not nullish, so a bare/`None` spec, a `{"format": None}`
+    # wrapper and an empty string all take the default — none is an authored
+    # unknown format, so none may record a fallback or print a WARN.
+    fmt = spec.get("format") if isinstance(spec, dict) else spec
+    if not fmt:
+        fmt = "rgba16f"
+    fmt = str(fmt).lower()
     token = _FORMAT.get(fmt)
     if token is not None:
         return token

@@ -331,9 +331,14 @@ async function main () {
   const argv = process.argv.slice(2)
   const usage = 'Usage: convert-defs-blender.mjs [--dry-run] [namespace/effect]'
   const invalidFlag = argv.find(a => a.startsWith('-') && a !== '--dry-run')
+  // `''` is an (empty) filter, not "no filter". Treating it as absent fell
+  // through to the full clean regen below, silently deleting every namespace.
+  const emptyFilter = argv.some(a => !a.startsWith('-') && a.trim() === '')
   const filters = argv.filter(a => !a.startsWith('-'))
-  if (invalidFlag || filters.length > 1) {
-    throw new Error(`${usage}\n${invalidFlag ? `Unknown option: ${invalidFlag}` : 'Too many effect filters'}`)
+  if (invalidFlag || emptyFilter || filters.length > 1) {
+    const why = invalidFlag ? `Unknown option: ${invalidFlag}`
+      : emptyFilter ? 'Empty effect filter' : 'Too many effect filters'
+    throw new Error(`${usage}\n${why}`)
   }
   const dryRun = argv.includes('--dry-run')
   const filter = filters[0] || null
@@ -341,6 +346,11 @@ async function main () {
   const collected = await collectEffects(filter)
   if (process.exitCode) {
     throw new Error('[convert-defs] Aborting: validation or import errors encountered during collection')
+  }
+  // A filter that selects nothing is a mistyped id, not a successful empty
+  // run: a bare `0`/exit 0 is indistinguishable from success, so name the id.
+  if (filter && collected.length === 0) {
+    throw new Error(`${usage}\nNo effect matched filter: ${filter}`)
   }
 
   // Clean regen: remove stale per-namespace dirs so a renamed/removed effect

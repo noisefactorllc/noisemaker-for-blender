@@ -90,6 +90,56 @@ class ConvertDefsCliTests(unittest.TestCase):
         self.assertIn("broken import", result.stderr)
         self.assert_output_untouched()
 
+    def test_dry_run_writes_nothing_but_a_filtered_run_keeps_other_namespaces(self):
+        source = self.reference / "shaders" / "effects" / "synth" / "ok"
+        source.mkdir(parents=True)
+        (source / "definition.js").write_text(
+            "export default { name: 'ok', func: 'ok' }\n")
+
+        result = self.run_converter("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The count on stdout is the scripting contract; a dry run reports it
+        # without creating the namespace directory.
+        self.assertEqual(result.stdout.strip(), "1")
+        self.assertIn("would extract", result.stderr)
+        self.assert_output_untouched()
+
+        # A filtered run is not a clean regen: it must not sweep the sentinel's
+        # namespace, only write the selected effect.
+        result = self.run_converter("synth/ok")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.sentinel.exists())
+        self.assertTrue((self.output / "synth" / "ok.json").exists())
+
+        # A missing NM_REFERENCE_ROOT is refused before any write.
+        env = {k: v for k, v in os.environ.items() if k != "NM_REFERENCE_ROOT"}
+        env["NM_OUT_DIR"] = str(self.output)
+        result = subprocess.run(["node", str(CONVERTER)], env=env,
+                                capture_output=True, text=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NM_REFERENCE_ROOT", result.stderr)
+        self.assertTrue(self.sentinel.exists())
+
+    def test_nonempty_filter_that_matches_nothing_names_the_id_instead_of_dropping_it(self):
+        """A filter that names no effect must fail, not no-op.
+
+        The filter silently selects nothing, prints a bare `0` to stdout and
+        exits 0, which a caller cannot tell from a successful extraction; only
+        the id the user typed names the mistake.
+        """
+        result = self.run_converter("synth/typo")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("synth/typo", result.stderr)
+
+    def test_empty_filter_argument_is_rejected_and_never_sweeps_the_output(self):
+        # `""` is a filter, not "no filter": `"" || null` used to fall through
+        # to a full clean regen, which deleted every namespace dir in the
+        # output — the sentinel proves the sweep never ran.
+        result = self.run_converter("")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Usage:", result.stderr)
+        self.assert_output_untouched()
+
 
 if __name__ == "__main__":
     unittest.main()
