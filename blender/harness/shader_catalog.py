@@ -16,4 +16,11 @@ def grade_catalog(result, declared_unsupported=()):
         raise AssertionError("%d unexpected shader compile failures" % len(unexpected))
     if set(result["compiled"]) | {f["shader"] for f in failures} != executed:
         raise AssertionError("missing shader compile result")
+    # A program that compiled at least one variant is not unsupported: excusing
+    # its failed variant would hide the regression behind the permission.
+    excused = {f["shader"] for f in failures if f["shader"] in declared_unsupported}
+    both = sorted(excused & set(result["compiled"]))
+    if both:
+        raise AssertionError("%d shader programs both compiled and declared unsupported: %s"
+                             % (len(both), ", ".join(both)))
     result["status"] = "qualified"

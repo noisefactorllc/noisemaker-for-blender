@@ -20,6 +20,10 @@ def slab_ranges(vy, vh, cap=None):
     no gaps or overlap.
     """
     cap = _MAX_DRAW_SLAB if cap is None else cap
+    if cap <= 0:
+        # A non-positive cap would make every slab empty and the loop below
+        # never advance its offset.
+        raise ValueError("slab cap must be positive, got %r" % (cap,))
     out = []
     offset = 0
     while offset < vh:

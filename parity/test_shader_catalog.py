@@ -62,3 +62,12 @@ class ShaderCatalogTests(unittest.TestCase):
         missing = self.result["compiled"].pop()
         with self.assertRaises(AssertionError):
             grade_catalog(self.result, declared_unsupported={missing})
+
+    def test_declared_program_that_also_compiled_still_rejects(self):
+        # Compiling one variant and failing another must not be excused by the
+        # permission: a permission is for programs that never build at all.
+        shader = self.result["compiled"][0]
+        self.result["unexpected_failures"].append({"shader": shader})
+        with self.assertRaisesRegex(AssertionError, "both compiled and declared unsupported"):
+            grade_catalog(self.result, declared_unsupported={shader})
+        self.assertEqual(self.result["status"], "failed")
