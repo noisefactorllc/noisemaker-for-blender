@@ -567,6 +567,95 @@ class RenderSessionTests(unittest.TestCase):
         self.assertEqual(backend.free_count, 0)
         self.assertIn(backend, ContextBackend.deferred)
 
+    def test_rejected_request_leaves_last_valid_handle_readable(self):
+        # A request rejected by validation (*before* any GPU work) must not
+        # expire the previously written generation: nothing was overwritten.
+        with self.session() as session:
+            handle = session.evaluate(api.FrameRequest(frame=1))
+            epoch, generation = session._epoch, session.generation
+            for bad in (api.FrameRequest(frame=1, subframe=float("nan")),
+                        api.FrameRequest(frame=1, mode="surprise")):
+                with self.assertRaises(ValueError):
+                    session.evaluate(bad)
+            self.assertEqual((session._epoch, session.generation), (epoch, generation))
+            self.assertEqual(session.read_float(handle), ("o0", 257, 129))
+            self.assertEqual(session.output().generation, generation)
+
+    def test_closed_session_refuses_every_gpu_entry_point(self):
+        session = api.open_session(self.program, width=16, height=8,
+                                   backend_factory=FakeBackend)
+        handle = session.evaluate(api.FrameRequest(frame=1))
+        backend = session.backend
+        session.close()
+        # A closed session is a hard stop for work that would touch the backend;
+        # the already-borrowed handle is expired by generation, not by a crash.
+        for call in (lambda: session.evaluate(api.FrameRequest(frame=2)),
+                     lambda: session.output(),
+                     lambda: session.set_parameter("noise#0.seed", 2),
+                     lambda: session.resize(8, 8),
+                     lambda: session.bind_input("imageTex_step_0", None),
+                     lambda: session.__enter__()):
+            with self.assertRaisesRegex(RuntimeError, "render session is closed"):
+                call()
+        # An unchanged size never reaches ``_replace``, so only an explicit
+        # open check can refuse it; a size *change* would mask the gap by
+        # raising from the rebuild path instead.
+        with self.assertRaisesRegex(RuntimeError, "render session is closed"):
+            session.resize(16, 8)
+        with self.assertRaises(StaleOutputError):
+            session.read_float(handle)
+        with self.assertRaises(StaleOutputError):
+            session.read_quantized(handle)
+        self.assertEqual(backend.free_count, 1)
+        self.assertEqual(backend.executions, 1)
+        self.assertEqual((session.width, session.height), (16, 8))
+        session.close()  # idempotent: no second free
+        self.assertEqual(backend.free_count, 1)
+
+    def test_resize_is_atomic_and_ignores_unchanged_dimensions(self):
+        with self.session(width=16, height=8) as session:
+            handle = session.evaluate(api.FrameRequest(frame=1))
+            backend = session.backend
+            epoch = session._epoch
+            session.resize(16, 8)  # no-op: same size keeps backend and handle
+            self.assertIs(session.backend, backend)
+            self.assertEqual(session._epoch, epoch)
+            self.assertEqual(session.read_float(handle), ("o0", 16, 8))
+            for bad in ((0, 8), (8, -1), (True, 8), (8.0, 8)):
+                with self.assertRaisesRegex(ValueError, "positive integers"):
+                    session.resize(*bad)
+            self.assertIs(session.backend, backend)
+            self.assertEqual(backend.free_count, 0)
+            self.assertEqual((session.width, session.height), (16, 8))
+            self.assertEqual(session.read_float(handle), ("o0", 16, 8))
+
+    def test_publish_image_role_and_alpha_mode_are_fixed_per_session(self):
+        from noisemaker_blender.integration import images
+        seen = []
+        class Publisher:
+            def __init__(self, owner_id, image=None, **kwargs):
+                self.owner_id = owner_id
+                self.role = kwargs["role"]
+                self.alpha_mode = kwargs["alpha_mode"]
+                seen.append((owner_id, image, self.role, self.alpha_mode))
+            def publish(self, pixels, **kwargs):
+                return ("image", kwargs["generation"])
+        with self.session() as session:
+            handle = session.evaluate(api.FrameRequest(frame=1))
+            with patch.object(images, "ImagePublisher", Publisher):
+                self.assertEqual(session.publish_image(handle),
+                                 ("image", handle.generation))
+                self.assertEqual(session.publish_image(handle),  # same role is fine
+                                 ("image", handle.generation))
+                with self.assertRaisesRegex(ValueError, "must remain stable"):
+                    session.publish_image(handle, role="data")
+                with self.assertRaisesRegex(ValueError, "must remain stable"):
+                    session.publish_image(handle, alpha_mode="STRAIGHT")
+            with self.assertRaises(TypeError):
+                session.publish_image(object())
+        self.assertEqual([(role, alpha) for _o, _i, role, alpha in seen],
+                         [("color", "PREMUL")])
+
     def test_bounded_replay_resolves_host_input_at_each_step(self):
         stateful = graph()
         stateful["passes"][0]["inputs"] = {

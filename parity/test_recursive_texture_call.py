@@ -292,6 +292,67 @@ class RecursiveTextureCallTests(unittest.TestCase):
             [(d["code"], d["identifier"], d["location"]) for d in out["diagnostics"]],
             [("S005", "blendMode", {"line": 3, "column": 29})])
 
+    def test_three_let_cycle_is_refused_once_at_the_closing_call(self):
+        # ``a`` -> ``b`` -> ``c`` -> ``a``: the cycle only closes on the third
+        # hop, so a guard that only handles a direct two-let cycle would recurse.
+        # The refusal is reported once, at the ``a`` that re-enters the binding
+        # being expanded (line 5, column 37 — ``noise().a()`` inside ``c``).
+        out = compile_bounded(
+            "seed 7\n"
+            "let a = blendMode(blendTex: noise().b())\n"
+            "let b = blendMode(blendTex: noise().c())\n"
+            "let c = blendMode(blendTex: noise().a())\n"
+            "noise().a().write(o0)\n"
+            "render(o0)")
+        self.assertEqual(out["status"], "refused", out.get("stderr"))
+        self.assertEqual([(d["code"], d["identifier"], d["severity"], d["location"])
+                          for d in out["diagnostics"]],
+                         [("S005", "blendMode", "error", {"line": 5, "column": 37})])
+        self.assertNotIn("passes", out)
+
+    def test_unused_three_let_cycle_still_compiles(self):
+        # Nothing calls the cycle, so the resolver never expands it: a longer
+        # cycle is not rejected by name or by shape, only when reached.
+        out = compile_bounded(
+            "seed 7\n"
+            "let a = blendMode(blendTex: noise().b())\n"
+            "let b = blendMode(blendTex: noise().c())\n"
+            "let c = blendMode(blendTex: noise().a())\n"
+            "noise().write(o0)\n"
+            "render(o0)")
+        self.assertEqual(out["status"], "compiled", out.get("stderr"))
+        self.assertEqual([p["effect"] for p in out["passes"]], ["synth.noise", None])
+        self.assertEqual(out["passes"][1]["inputs"], {"src": "node_0_out"})
+        self.assertIsNotNone(out["passes"][0]["seed"])
+
+    def test_two_distinct_uses_report_each_position_once(self):
+        # The seen-S005 guard is keyed on the *position* of the nested call, not
+        # on the effect: the recursive ``c()`` is reached from the use's own
+        # ``blendTex`` argument (line 4) and from the saved ``c()`` inside the
+        # let (line 3).  Each position is reported exactly once, so the pair is
+        # {one on the use line, one on the let line} and never a duplicate.
+        out = compile_bounded(
+            "seed 7\n"
+            "let c = blendMode(blendTex: c())\n"
+            "noise().blendMode(blendTex: c()).c().write(o0)\n"
+            "render(o0)")
+        self.assertEqual(out["status"], "refused", out.get("stderr"))
+        self.assertEqual(
+            sorted((d["code"], d["identifier"], d["location"]["line"],
+                    d["location"]["column"]) for d in out["diagnostics"]),
+            [("S005", "blendMode", 3, 29), ("S005", "blendMode", 4, 29)])
+        self.assertNotIn("passes", out)
+
+    def test_nested_non_starter_argument_is_refused_once_at_the_saved_call(self):
+        # The recursive argument sits one level deeper here (a ``blendMode``
+        # used directly as the ``blendTex`` argument), so the offending nested
+        # call is an inner non-starter rather than a chained saved call.  It is
+        # still a single S005 at the saved ``c()`` position.
+        self.assert_refused("seed 7\n"
+                            "let c = blendMode(blendTex: blendMode(blendTex: c()))\n"
+                            "noise().c().write(o0)\n"
+                            "render(o0)")
+
     def test_chained_recursive_argument_with_earlier_capture_stays_legal(self):
         # The earlier ``let c = noise()`` is captured; only the later binding
         # that shadows it is recursive, and its argument restarts the chain.

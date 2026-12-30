@@ -234,6 +234,9 @@ class RenderSession:
         previous.free()
 
     def resize(self, width, height):
+        # An unchanged size is a no-op on the backend, but a closed session must
+        # still refuse the call rather than silently accept work it cannot do.
+        self._assert_open()
         width, height = _dimensions(None, width, height)
         if (width, height) != (self.width, self.height):
             self._replace(self.program, width, height, self._parameters)
