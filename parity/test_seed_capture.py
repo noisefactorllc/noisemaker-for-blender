@@ -38,6 +38,15 @@ RENAMED = ('let c = noise()\n'
            'noise().d().noise().write(o0)\n'
            'render(o0)')
 
+# The saved ``c()`` used a second time after the rebinding let: it must resolve
+# to the same declaration pass (node_1) as its first use, and the rebinding must
+# not re-draw it -- one ``synth.noise`` for ``let c = noise()`` however many
+# times the name is read.
+REUSED = ('let c = noise()\n'
+          'let d = blendMode(blendTex: c())\n'
+          'noise().d().c().write(o0)\n'
+          'render(o0)')
+
 
 def steps(body):
     """Pass-level view of the compiled graph: effect, seed, inputs, outputs."""
@@ -91,6 +100,27 @@ class SeedCaptureTests(unittest.TestCase):
         for key in ("passes", "programs", "allocations", "textures", "renderSurface"):
             self.assertEqual(rebind[key], renamed[key], key)
         self.assertNotEqual(rebind["id"], renamed["id"])
+
+    def test_repeated_use_of_the_saved_name_reexpands_with_its_own_seed(self):
+        reused = steps(REUSED)
+        renamed = steps(RENAMED)
+        # The argument's ``c()`` still captures the declaration pass node_1.
+        self.assertEqual(reused[2]["inputs"],
+                         {"inputTex": "node_0_out", "tex": "node_1_out"})
+        # A second use of the saved name re-expands the same chain into a new
+        # pass (node_3, not node_1) but draws the declaration's seed again, so
+        # the earlier steps keep their seeds; a literally written ``.noise()``
+        # in that position would draw the next seed instead (61 vs 83).
+        self.assertEqual([step["effect"] for step in reused],
+                         ["synth.noise", "synth.noise", "mixer.blendMode",
+                          "synth.noise", None])
+        self.assertEqual(reused[3]["outputs"], {"fragColor": "node_3_out"})
+        self.assertEqual(reused[3]["seed"], reused[1]["seed"])
+        self.assertNotEqual(reused[3]["outputs"], reused[1]["outputs"])
+        self.assertNotEqual(renamed[3]["seed"], reused[3]["seed"])
+        # The seeds of everything drawn before the reuse are unaffected.
+        self.assertEqual([step["seed"] for step in reused[:3]],
+                         [step["seed"] for step in renamed[:3]])
 
     def test_compiling_twice_draws_the_same_seeds(self):
         self.assertEqual(steps(REBIND), steps(REBIND))
