@@ -163,6 +163,18 @@ class TexturePoolingPlanTests(unittest.TestCase):
             self.assertNotIn("node_0_texC", plan, field)
             self.assertEqual(plan.get("node_0_texB"), "node_0_texB", field)
 
+    def test_false_policy_fields_do_not_block_pooling(self):
+        # The exclusion is an identity check on `True`: a spec that explicitly
+        # disables persistence/mipmaps is a plain 2D texture and pools
+        # normally. Only the declaring side of these fields is covered above.
+        g = chain_graph(extra_textures={
+            "node_0_texA": dict(SCREEN, persistent=False, mipmaps=False),
+            "node_0_texC": dict(SCREEN, persistent=False, mipmaps=False),
+        })
+        plan = build_texture_pooling_plan(g)
+        self.assertEqual(plan.get("node_0_texC"), "node_0_texA", str(plan))
+        self.assertEqual(plan.get("node_0_texD"), "node_0_texB", str(plan))
+
     def test_mismatched_signature_blocks_pooling(self):
         g = chain_graph(extra_textures={
             "node_0_texC": {"width": 64, "height": 64, "format": "rgba32f"}})
