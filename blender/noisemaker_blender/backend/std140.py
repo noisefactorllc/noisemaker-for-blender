@@ -733,10 +733,20 @@ def pack_with_layout(uniforms, layout, slots):
         comps = spec["components"]
         base = spec["slot"] * 4 + _COMP_IDX[comps[0]]
         if len(comps) == 1:
-            buf[base] = 1.0 if v is True else (0.0 if v is False else float(v))
+            seq = [v]
         else:
             seq, _ = vector_components(v, len(comps), allow_hex=True,
                                        allow_scalar=True, name=name)
+        if base + len(seq) > buf.size:
+            # A slots/layout mismatch must fail loudly and name the entry: dropping
+            # the run would leave the shader reading zeros, and a bare numpy
+            # IndexError would not say which uniform came from which slot.
+            raise ValueError(
+                "%s overruns the uniform block: slot %d, components %r needs "
+                "%d vec4 slots" % (name, spec["slot"], comps, slots))
+        if len(comps) == 1:
+            buf[base] = 1.0 if v is True else (0.0 if v is False else float(v))
+        else:
             for i in range(len(seq)):
                 buf[base + i] = 0.0 if seq[i] is None else float(seq[i])
     return buf

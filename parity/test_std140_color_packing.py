@@ -67,6 +67,40 @@ class Std140ColorPackingTests(unittest.TestCase):
             std140.pack_with_layout({"color": "#ff8040"},
                                     {"color": {"slot": 0, "components": "xy"}}, 1)
 
+    def test_pack_hex_respects_the_declared_component_width(self):
+        # An 8-digit hex widened into VEC3 drops alpha instead of widening the slot.
+        vec3 = std140.pack([("VEC3", "color"), ("FLOAT", "next")],
+                           {"color": "#ff804080", "next": 0.5})
+        for actual, expected in zip(vec3[:3], (1.0, 128 / 255, 64 / 255)):
+            self.assertAlmostEqual(actual, expected)
+        self.assertEqual(vec3[3], 0.0)
+        self.assertEqual(vec3[4], 0.5)
+        # Only the 6- and 8-digit forms are hex colors; the 3-digit shorthand the
+        # DSL expands itself is refused here rather than silently misread.
+        with self.assertRaises(TypeError):
+            std140.pack([("VEC3", "color")], {"color": "#fff"})
+
+    def test_pack_with_layout_refuses_components_past_the_buffer_end(self):
+        # base = slot*4 + lane index. A run that starts late in the last slot
+        # would write past the slots*4 buffer; that is a slots/layout mismatch,
+        # so it must name the offending entry instead of raising a bare numpy
+        # IndexError (and must not be silently truncated to zeros).
+        with self.assertRaises(ValueError) as caught:
+            std140.pack_with_layout({"color": [1, 2, 3, 4]},
+                                    {"color": {"slot": 1, "components": "yzwx"}}, 2)
+        message = str(caught.exception)
+        self.assertIn("color", message)
+        self.assertIn("slot 1", message)
+        # A single-component entry in the last lane still packs, and one lane
+        # further is the mismatch.
+        last = std140.pack_with_layout({"value": 7},
+                                       {"value": {"slot": 1, "components": "w"}}, 2)
+        self.assertEqual(last[7], 7.0)
+        self.assertEqual(last[:7].tolist(), [0.0] * 7)
+        with self.assertRaises(ValueError):
+            std140.pack_with_layout({"value": 7},
+                                    {"value": {"slot": 2, "components": "w"}}, 2)
+
     def test_malformed_hex_strings_raise_type_error(self):
         with self.assertRaises(TypeError):
             std140.pack([("VEC3", "color")], {"color": "#not-a-color"})

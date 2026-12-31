@@ -205,6 +205,34 @@ class StatefulInstanceTests(unittest.TestCase):
                  for i in range(len(nodes))]
         self.assertEqual(zooms, [4, 8, 16])
 
+    def test_three_instances_get_distinct_state_and_sizing_parameters(self):
+        chain = ("reactionDiffusion(zoom: x4)"
+                 ".blendMode(blendTex: reactionDiffusion())"
+                 ".blendMode(blendTex: reactionDiffusion(zoom: x16)).write(o0)")
+        graph = build(chain)
+        nodes = instances(graph, "reactionDiffusion", "global_rd_state")
+        self.assertEqual(len(nodes), 3)
+        # Distinct state textures alone would still let two instances share one
+        # sizing parameter, so a runtime zoom change would resize both.
+        self.assertEqual(len({n["texture"] for n in nodes}), 3)
+        params = [zoom_param(graph, n) for n in nodes]
+        self.assertEqual(len(set(params)), 3)
+        self.assertEqual(params[0], "zoom_chain_0",
+                         "the first instance keeps the chain-scoped sizing param")
+        for node, param in zip(nodes, params):
+            for p in node["passes"]:
+                self.assertEqual(p["scopedParams"]["zoom"], param)
+
+        # Updating the middle instance at runtime must resize only its own
+        # state, even though it is neither the chain-scoped nor the last node.
+        source = "%s%s\nrender(o0)" % (SEARCH, chain)
+        session = RenderSession(
+            Program.from_graph(source, compile_graph(source)),
+            size=256, backend_factory=RecordingBackend)
+        self.assertEqual([session.backend.uniforms[p] for p in params], [4, 8, 16])
+        session.set_parameter("synth.reactionDiffusion#1.zoom", 2)
+        self.assertEqual([session.backend.uniforms[p] for p in params], [4, 2, 16])
+
     def test_repeated_mesh_renderers_keep_external_buffers_across_chains(self):
         graph = build("meshLoader().write(o0)\n"
                       "read(o0).meshRender().meshRender().write(o1)")
