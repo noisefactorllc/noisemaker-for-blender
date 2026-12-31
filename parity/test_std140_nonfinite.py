@@ -14,6 +14,8 @@ sys.path.insert(0, str(ROOT / "blender"))
 from noisemaker_blender.backend import std140  # noqa: E402
 from noisemaker_blender.compiler import compile_graph  # noqa: E402
 
+import numpy as np  # noqa: E402
+
 
 class Std140NonFinitePackingTests(unittest.TestCase):
     def test_view_matrices_and_following_scalar_keep_column_alignment(self):
@@ -40,8 +42,21 @@ class Std140NonFinitePackingTests(unittest.TestCase):
             data = [i / 128 for i in range(128)]
             self.assertEqual(std140.pack_audio(block, {uniform: data}).tolist(), data)
             self.assertEqual(std140.pack_audio(block, {}).tolist(), [0.0] * 128)
+            # A JSON-cloned host frame can carry null samples; a null must read as 0.0
+            # (as std140.pack does for a vector component) rather than become NaN.
+            holed = list(data)
+            holed[5] = None
+            expected = list(data)
+            expected[5] = 0.0
+            self.assertEqual(std140.pack_audio(block, {uniform: holed}).tolist(), expected)
+            # The same frame may arrive as an object-dtype array; it must coerce
+            # identically instead of falling through the list-only branch to NaN.
+            as_object = np.array(holed, dtype=object)
+            self.assertEqual(std140.pack_audio(block, {uniform: as_object}).tolist(), expected)
             with self.assertRaises(ValueError):
                 std140.pack_audio(block, {uniform: data[:-1]})
+            with self.assertRaises(ValueError):
+                std140.pack_audio(block, {uniform: as_object.reshape(32, 4).tolist()})
 
     def test_remap_let_nonfinite_array_packs_default_bounds(self):
         graph = compile_graph(

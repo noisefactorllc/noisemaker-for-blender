@@ -696,7 +696,16 @@ def pack_audio(block, uniforms):
     samples = uniforms.get(name)
     if samples is None:
         return np.zeros(count, dtype=np.float32)
-    data = np.asarray(samples, dtype=np.float32)
+    if isinstance(samples, np.ndarray) and samples.dtype != object:
+        data = np.asarray(samples, dtype=np.float32)
+    else:
+        # A JSON-cloned host audio frame can carry null samples. numpy would turn
+        # each of them into NaN (poisoning the whole waveform), while every other
+        # packing path in this module — and gpu_backend._set_uniform — reads a null
+        # component as 0.0. Coerce a plain list or an object-dtype array here so
+        # both host shapes agree.
+        samples = [0.0 if sample is None else sample for sample in samples]
+        data = np.asarray(samples, dtype=np.float32)
     if data.shape != (count,):
         raise ValueError(f"{name} expects {count} audio samples")
     return np.ascontiguousarray(data)
