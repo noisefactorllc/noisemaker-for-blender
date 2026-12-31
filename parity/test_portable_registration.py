@@ -169,6 +169,76 @@ class PortableRegistrationTests(unittest.TestCase):
         self.assertEqual(registered["func"], "portableNameOnly")
         self.assertTrue(ops.is_starter_op("user.portableNameOnly"))
 
+    def test_keyed_version_2_passes_are_normalized_and_leave_the_caller_object_untouched(self):
+        # The version 2 wire form keys passes by name; registration normalizes
+        # the key into the pass's ``name`` without mutating the caller's dict.
+        raw = definition("portableKeyedPasses", {
+            "format": ops.PORTABLE_FORMAT,
+            "version": 2,
+            "passes": {"main": {"type": "compute", "program": "main",
+                                "inputs": {}, "outputs": {"fragColor": "outputTex"}}},
+        })
+        registered = register_portable_effect(raw)
+        self.assertEqual(registered["passes"], [{
+            "name": "main",
+            "type": "compute",
+            "program": "main",
+            "inputs": {},
+            "outputs": {"fragColor": "outputTex"},
+        }])
+        self.assertIsInstance(raw["passes"], dict)
+
+        invalid = [
+            {"passes": {}},
+            {"passes": {"bad-key": {"program": "main"}}},
+            {"passes": {"main": None}},
+            {"passes": {"main": {"name": "other", "program": "main"}}},
+        ]
+        for overrides in invalid:
+            overrides.update({"format": ops.PORTABLE_FORMAT, "version": 2})
+            with self.subTest(passes=overrides["passes"]):
+                with self.assertRaisesRegex(PortableEffectError, "pass"):
+                    register_portable_effect(definition("portableKeyedInvalid", overrides))
+                self.assertIsNone(registry.get_effect("user.portableKeyedInvalid"))
+
+    def test_keyed_version_2_passes_require_the_declared_format(self):
+        # A keyed ``passes`` object is only legal with the explicit version 2
+        # header; silently reading it as a v1 list would lose every pass.
+        with self.assertRaisesRegex(PortableEffectError, "noisemaker-portable-effect"):
+            register_portable_effect(definition("portableKeyedHeader", {
+                "passes": {"main": {"program": "main"}},
+            }))
+        self.assertIsNone(registry.get_effect("user.portableKeyedHeader"))
+
+    def test_format_version_accepts_only_the_integer_range_endpoints(self):
+        for version in (1, 2):
+            func = "portableFormat%d" % version
+            registered = register_portable_effect(
+                definition(func, {"formatVersion": version}))
+            self.assertEqual(registered["formatVersion"], version)
+        for rejected in (0, 3, True, "2", None):
+            with self.subTest(formatVersion=rejected):
+                with self.assertRaisesRegex(PortableEffectError, "formatVersion"):
+                    register_portable_effect(
+                        definition("portableFormatBad", {"formatVersion": rejected}))
+                self.assertIsNone(registry.get_effect("user.portableFormatBad"))
+
+    def test_registered_op_args_and_choice_enums_survive_a_registry_rebuild(self):
+        register_portable_effect(definition("portableRebuild", {
+            "globals": {"mode": {"type": "int", "default": 0,
+                                 "choices": {"Modes:": -1, "Soft Light": 3}}},
+        }))
+        before_args = [dict(arg) for arg in ops.get_op("user.portableRebuild")["args"]]
+        before_enum = dict(ops.enums()["user"]["portableRebuild"]["mode"])
+
+        ops.rebuild()
+
+        self.assertIsNotNone(registry.get_effect("user.portableRebuild"))
+        self.assertEqual([dict(arg) for arg in ops.get_op("user.portableRebuild")["args"]],
+                         before_args)
+        self.assertEqual(dict(ops.enums()["user"]["portableRebuild"]["mode"]), before_enum)
+        self.assertNotIn("Modes:", before_enum)
+
     def test_duplicate_portable_names_cannot_replace_an_accepted_effect(self):
         first = register_portable_effect(definition("portableDuplicate"))
         with self.assertRaisesRegex(PortableEffectError, "already registered"):

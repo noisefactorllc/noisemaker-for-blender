@@ -255,6 +255,63 @@ class PipelineSinkTests(unittest.TestCase):
         self.assertEqual(sink_reported, [])
         self.assertEqual(manager.stats[sink], {"accepted": 1, "dropped": 0, "failed": 1})
 
+    def test_a_sink_removed_mid_submit_is_not_delivered_again_and_is_closed(self):
+        events = []
+        backend = RecordingBackend(events)
+        graph = EmptyGraph()
+        manager = SinkManager()
+        submissions = []
+
+        class SelfRemovingSink(RecordingSink):
+            def submit(self, texture_id, timestamp):
+                submissions.append(texture_id)
+                manager.remove(self)
+                return True
+
+            def close(self, options=None):
+                events.append(("close", options))
+
+        sink = SelfRemovingSink(events)
+        manager.add(sink)
+
+        result = pipeline.render(backend, graph, frames=3, sink_manager=manager)
+
+        self.assertEqual(result, "pixels")
+        # One delivery: the tombstoned registration survives the rest of the
+        # in-flight iteration but is skipped, and compacted away, afterwards.
+        self.assertEqual(len(submissions), 1)
+        self.assertEqual(len([e for e in events if e[0] == "close"]), 1)
+        self.assertNotIn(sink, manager.stats)
+
+    def test_a_sink_closing_the_manager_mid_submit_stops_delivery_to_later_sinks(self):
+        # close() is terminal and clears the stats table, so the in-flight
+        # submit loop must not keep walking the registrations it just dropped.
+        events = []
+        backend = RecordingBackend(events)
+        graph = EmptyGraph()
+        manager = SinkManager()
+        delivered = []
+
+        class ClosingSink(RecordingSink):
+            def submit(self, texture_id, timestamp):
+                delivered.append("closing")
+                manager.close()
+                return True
+
+        class LaterSink(RecordingSink):
+            def submit(self, texture_id, timestamp):
+                delivered.append("later")
+                return True
+
+        manager.add(ClosingSink(events))
+        manager.add(LaterSink(events))
+
+        result = pipeline.render(backend, graph, frames=1, sink_manager=manager)
+
+        self.assertEqual(result, "pixels")
+        self.assertEqual(delivered, ["closing"])
+        self.assertEqual(len(manager.stats), 0)
+
     def test_render_handles_non_callable_should_defer_render_attribute(self):
         events = []
         backend = RecordingBackend(events)
