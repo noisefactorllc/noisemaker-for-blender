@@ -8,6 +8,7 @@ from fresh GPU evaluation, and multi-state motion blur remains unqualified.
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
+import math
 import tempfile
 
 from ..runtime.clock import FrameRequest
@@ -52,7 +53,12 @@ def _registry(value):
 def _validate(scene, policy):
     if getattr(scene.render, 'use_motion_blur', False):
         raise RenderPreparationError('Procedural multi-state motion blur is not qualified')
-    if not 0 <= policy.subframe < 1:
+    subframe = policy.subframe
+    # Persisted/scripted policies can carry a non-numeric or non-finite
+    # subframe; the chained comparison below would raise TypeError instead of
+    # the documented preparation error.
+    if (isinstance(subframe, bool) or not isinstance(subframe, (int, float))
+            or not math.isfinite(subframe) or not 0 <= subframe < 1):
         raise RenderPreparationError('Render subframe must be in [0, 1)')
 
 

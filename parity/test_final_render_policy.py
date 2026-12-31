@@ -159,6 +159,20 @@ class FinalPolicyTests(unittest.TestCase):
             prepare_render(Scene(), [1, 1], registry=registry)
         self.assertEqual(registry.events, [])
 
+    def test_malformed_subframe_policy_fails_before_renderer_entry(self):
+        for subframe in ('0.5', None, True, float('nan'), float('-inf'), -0.25, 1.0):
+            scene = Scene()
+            calls = []
+            registry = Registry()
+            with self.assertRaisesRegex(RenderPreparationError, 'subframe'):
+                render_animation(scene, 1, 2, RenderPolicy(subframe=subframe),
+                                 registry=registry,
+                                 renderer=lambda target: calls.append(target) or {'FINISHED'})
+            self.assertEqual(calls, [])
+            # Neither the scene timeline nor the scheduler may be touched.
+            self.assertEqual(registry.events, [])
+            self.assertEqual((scene.frame_current, scene.frame_subframe), (7, .25))
+
     def test_motion_blur_is_unqualified_not_silently_integer_frame(self):
         scene = Scene()
         scene.render = types.SimpleNamespace(**vars(Scene.render))
