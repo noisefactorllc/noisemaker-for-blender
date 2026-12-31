@@ -16,6 +16,7 @@ import hashlib
 import os
 import re
 import struct
+from collections import Counter
 
 ALLOWED_INCLUDES = frozenset(["shared/hash.glsl", "shared/hash.wgsl"])
 
@@ -23,9 +24,40 @@ _BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 _PACKAGE_DIR = os.path.dirname(_BACKEND_DIR)
 DEFAULT_SHARED_DIR = os.path.join(_PACKAGE_DIR, "shaders", "shared")
 
-_INCLUDE_DIRECTIVE_RE = re.compile(r"^[ \t]*#include\b(.*)$")
-_QUOTED_INCLUDE_RE = re.compile(r'^[ \t]*"([^"\r\n]+)"[ \t]*(?://.*)?$')
-_VERSION_DIRECTIVE_RE = re.compile(r"^[ \t]*#version(?:\b|$)")
+# Horizontal whitespace is legal between ``#`` and the directive name (C
+# preprocessor grammar, and GLSL's own horizontal-space set includes the
+# vertical tab and form feed), so the fail-closed scans must tolerate all of
+# it: otherwise ``# include "shared/hash.glsl"`` or ``#\x0cinclude ...`` slips
+# through as inert text while a real GLSL compiler still processes it.
+_WS = r"[ \t\v\f]"
+_INCLUDE_DIRECTIVE_RE = re.compile(r"^" + _WS + r"*#" + _WS + r"*include\b(.*)$")
+_QUOTED_INCLUDE_RE = re.compile(r'^' + _WS + r'*"([^"\r\n]+)"' + _WS + r'*(?://.*)?$')
+_VERSION_DIRECTIVE_RE = re.compile(r"^" + _WS + r"*#" + _WS + r"*version(?:\b|$)")
+
+
+_LINE_TERMINATOR_RE = re.compile(r"\r\n|\r|\n")
+
+# C/GLSL line splicing: a backslash immediately before a line terminator joins
+# the two lines *before* the preprocessor looks for directives, so
+# ``#inc\<LF>lude "shared/hash.glsl"`` is a real include to a compiler while a
+# line-oriented scan sees plain text. The scans below compare the directives
+# found before and after splicing and fail closed on any difference.
+_SPLICE_RE = re.compile(r"\\\r\n|\\\n|\\\r")
+
+
+def _split_lines(text: str) -> list[str]:
+    """Split on GLSL line terminators only (CR, LF, CRLF).
+
+    ``str.splitlines`` also breaks on vertical tab, form feed, MS-DOS EOF,
+    U+0085, U+2028 and U+2029. GLSL treats those as horizontal whitespace, so
+    splitting on them would tear ``#\\x0cinclude "shared/hash.glsl"`` into a
+    bare ``#`` and an ``include`` fragment: the directive would then be passed
+    through unresolved while a real compiler still honours it.
+    """
+    lines = _LINE_TERMINATOR_RE.split(text)
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
 
 
 class IncludeError(ValueError):
@@ -81,6 +113,49 @@ def _strip_comments_for_directive_scan(line: str, in_block_comment: bool) -> tup
     return "".join(out), in_block_comment
 
 
+def _directive_lines(text: str) -> list[tuple[int, str]]:
+    """Return ``(line_no, code)`` for lines that look like include/version directives."""
+    found: list[tuple[int, str]] = []
+    in_block = False
+    for line_no, raw_line in enumerate(_split_lines(text), start=1):
+        code, in_block = _strip_comments_for_directive_scan(raw_line, in_block)
+        if _INCLUDE_DIRECTIVE_RE.match(code) or _VERSION_DIRECTIVE_RE.match(code):
+            found.append((line_no, code))
+    return found
+
+
+def _splicing_hides_a_directive(text: str) -> bool:
+    """True when line splicing would turn inert text into an active directive.
+
+    Line-oriented scanning cannot see a directive split by a backslash-newline.
+    Rather than reason about splice seam positions, re-scan the spliced text and
+    compare counts: any directive that only appears after splicing is a bypass.
+    The comparison is one-directional on purpose: splicing that *removes* a
+    directive is not a bypass in itself, it is a comment continued onto the
+    next line. Callers must still scan the spliced text (see ``_spliced``), or
+    they will *expand* a directive a compiler only ever sees as comment text.
+    """
+    if "\\" not in text:
+        return False
+    plain = Counter(code for _, code in _directive_lines(text))
+    spliced = Counter(code for _, code in _directive_lines(_SPLICE_RE.sub("", text)))
+    return bool(spliced - plain)
+
+
+def _spliced(text: str) -> str:
+    """Apply C/GLSL phase-2 line splicing.
+
+    A real preprocessor splices backslash-newline *before* it strips comments,
+    so ``// note \\<LF>#include "..."`` is one comment line and the directive is
+    inert. Scanning the physical lines instead would see the include as active
+    and inject the allowlisted body into text the driver still reads as a
+    comment. Splicing first keeps the scan aligned with the compiler.
+    """
+    if "\\" not in text:
+        return text
+    return _SPLICE_RE.sub("", text)
+
+
 def _load_shared_include(include_path: str, shared_dir: str) -> str:
     if include_path.startswith("/") or "\\" in include_path or ".." in include_path.split("/"):
         raise IncludeError(f"invalid include path '{include_path}'")
@@ -92,8 +167,12 @@ def _load_shared_include(include_path: str, shared_dir: str) -> str:
         raise IncludeError(f"missing shared include file '{include_path}'")
     with open(full_path, "r", encoding="utf-8") as fh:
         content = fh.read()
+    if _splicing_hides_a_directive(content):
+        raise IncludeError(
+            f"{include_path}: line splicing would expose a nested #include or #version directive"
+        )
     in_block = False
-    for line_no, raw_line in enumerate(content.splitlines(), start=1):
+    for line_no, raw_line in enumerate(_split_lines(_spliced(content)), start=1):
         code, in_block = _strip_comments_for_directive_scan(raw_line, in_block)
         if _INCLUDE_DIRECTIVE_RE.match(code):
             raise IncludeError(
@@ -117,12 +196,16 @@ def expand_glsl_includes(
     Returns ``(expanded_source, resolved_includes)`` where ``resolved_includes``
     is a deduplicated ordered list of ``(include_path, included_source)`` pairs.
     """
-    if "#include" not in source:
+    if "#" not in source:
         return source, []
+    if _splicing_hides_a_directive(source):
+        raise IncludeError(
+            f"{stage_path}: line splicing would expose an #include or #version directive"
+        )
     out_lines: list[str] = []
     resolved: dict[str, str] = {}
     in_block = False
-    for line_no, raw_line in enumerate(source.splitlines(), start=1):
+    for line_no, raw_line in enumerate(_split_lines(_spliced(source)), start=1):
         code, in_block = _strip_comments_for_directive_scan(raw_line, in_block)
         m = _INCLUDE_DIRECTIVE_RE.match(code)
         if not m:
