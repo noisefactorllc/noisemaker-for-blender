@@ -179,6 +179,74 @@ class DiscreteIntTests(unittest.TestCase):
         self.assertEqual(coerce_discrete_int(False), (True, 0, False))
         self.assertEqual(coerce_discrete_int(True), (True, 1, False))
 
+    def test_fractional_bounds_round_with_math_round_like_the_value(self):
+        # A bound is rounded by the same Math.round as the value, so it can
+        # name the excluded endpoint 2**24 or a plain integer. A bound that
+        # lands on 2**24 is not a transportable target, so a clamp onto it is
+        # refused; a fractional bound that rounds inside the range is exact.
+        self.assertEqual(coerce_discrete_int(8388608, None, 8388607.5), (True, 8388608, False))
+        self.assertEqual(coerce_discrete_int(9, None, 8388607.5), (True, 9, False))
+        self.assertEqual(coerce_discrete_int(5, None, -16777215.5), (True, -16777215, True))
+        self.assertEqual(coerce_discrete_int(5, 16777215.5, None), (False, None, False))
+
+    def test_signed_zero_bounds_are_indistinguishable_from_zero(self):
+        self.assertEqual(coerce_discrete_int(-0.5, -0.0, None), (True, 0, False))
+        self.assertEqual(coerce_discrete_int(0.0, None, -0.0), (True, 0, False))
+        self.assertEqual(round_discrete_canonical(-0.0), 0)
+        self.assertEqual(repr(coerce_discrete_int(-0.0)[1]), "0")
+
+    def test_nan_bound_is_inert_on_both_sides(self):
+        # The reference applies min/max only "when they are numbers"; NaN is
+        # not a usable clamp target and must not refuse a value it cannot clamp.
+        nan = float("nan")
+        for flags in (False, True):
+            with self.subTest(validate_clamped_result=flags):
+                self.assertEqual(coerce_discrete_int(5, nan, None, flags), (True, 5, False))
+                self.assertEqual(coerce_discrete_int(5, None, nan, flags), (True, 5, False))
+        self.assertEqual(coerce_discrete_int(9, nan, 4), (True, 4, True))
+        self.assertEqual(coerce_discrete_int(0, nan, 4), (True, 0, False))
+
+    def test_bound_outside_the_transport_range_only_matters_when_it_fires(self):
+        # _round_bound keeps an int past binary64 (or an infinite float) as-is.
+        # Such a bound cannot be a transported clamp target, so a value it
+        # actually clamps is refused; on the idle side the guard is never
+        # reached and the value must survive untouched.
+        refused, kept = (False, None, False), (True, 5, False)
+        for flags in (False, True):
+            with self.subTest(validate_clamped_result=flags):
+                for high in (float("inf"), 1e300, 10 ** 400):
+                    self.assertEqual(coerce_discrete_int(5, high, None, flags), refused)
+                    self.assertEqual(coerce_discrete_int(5, None, high, flags), kept)
+                for low in (float("-inf"), -1e300, -10 ** 400):
+                    self.assertEqual(coerce_discrete_int(5, low, None, flags), kept)
+                    self.assertEqual(coerce_discrete_int(5, None, low, flags), refused)
+
+    def test_predicate_and_coercion_agree_on_exactly_representable_ints(self):
+        # is_valid_discrete_int_bound is the manifest-side predicate; for every
+        # value it accepts the coercion must accept the same value, and every
+        # value it rejects must be refused. Fractional and boolean inputs are
+        # checked separately because they are rounded, not transmitted.
+        limit = DISCRETE_INT_LIMIT
+        table = [0, 1, -1, limit - 1, -(limit - 1), limit, -limit, limit + 1, -(limit + 1),
+                 limit + 2, -(limit + 2), 2 ** 53, 10 ** 400, -10 ** 400, 1e20, -1e20]
+        for value in table:
+            with self.subTest(value=value):
+                verdict = is_valid_discrete_int_bound(value)
+                ok, coerced, clamped = coerce_discrete_int(value)
+                self.assertEqual(ok, verdict)
+                self.assertFalse(clamped)
+                self.assertEqual(coerced, value if verdict else None)
+
+    def test_bool_and_fractional_inputs_round_although_the_bound_predicate_rejects_them(self):
+        # The predicate answers "is this exact transported value in range", so
+        # it is False for 1.5 and True; the coercion rounds them instead. Both
+        # halves of that asymmetry are load-bearing, so pin both.
+        for value, expected in ((True, 1), (False, 0), (1.5, 2), (2.5, 3),
+                                (-1.5, -1), (-2.5, -2)):
+            with self.subTest(value=value):
+                self.assertFalse(is_valid_discrete_int_bound(value))
+                self.assertEqual(coerce_discrete_int(value), (True, expected, False))
+
     def test_validator_rounds_int_and_emits_s016_on_overflow(self):
         res_round = compile_dsl("search synth\nnoise(seed: 2.5, octaves: 3).write(o0)\nrender(o0)\n")
         self.assertEqual(res_round["diagnostics"], [])
