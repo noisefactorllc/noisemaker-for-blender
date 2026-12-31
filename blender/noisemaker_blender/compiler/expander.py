@@ -1657,8 +1657,19 @@ def expand(compilation_result, options=None):
                         texture_map["%s_outGeo" % node_id] = current_input_geo
                 else:
                     virtual_geo_id = "%s_%s" % (state_id, geo_tex_name)
-                    texture_map["%s_outGeo" % node_id] = virtual_geo_id
-                    current_input_geo = virtual_geo_id
+                    # Adopt the declared geometry surface only when one of this
+                    # effect's own passes writes it. A definition may declare
+                    # ``outputGeo`` for a geometry lane it never emits (e.g.
+                    # filter3d.flow3d's ``geoBuffer``); adopting it leaves a
+                    # never-produced texture that a later ``inputGeo`` binding
+                    # (renderLandscape3d's analyticalGeo) would read as empty.
+                    geo_produced = any(
+                        virtual_geo_id in (p.get("outputs") or {}).values()
+                        for p in passes if p.get("nodeId") == node_id
+                    )
+                    if geo_produced:
+                        texture_map["%s_outGeo" % node_id] = virtual_geo_id
+                        current_input_geo = virtual_geo_id
 
             # Explicit agent-state output properties (DEAD for the agent effects;
             # see module docstring -- kept verbatim for fidelity).

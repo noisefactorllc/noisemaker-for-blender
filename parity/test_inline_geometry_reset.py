@@ -87,5 +87,55 @@ class InlineGeometryResetTests(unittest.TestCase):
             self.assertNotEqual(render["inputs"].get("xyzTex"), "global_xyz_node_1")
 
 
+# A filter whose definition declares ``outputGeo`` for a lane none of its own
+# passes write (filter3d.flow3d's ``geoBuffer``).
+_UNDECLARED_GEO = (
+    "search synth3d, filter3d, render\n"
+    "noise3d(volumeSize: x32).cell3d().flow3d().renderLandscape3d().write(o0)\n"
+    "render(o0)\n"
+)
+
+# Control: a filter that declares ``outputGeo: inputGeo`` and forwards upstream.
+_GEO_PASSTHROUGH = (
+    "search synth3d, filter3d, render\n"
+    "noise3d(volumeSize: x32).cell3d().palette3d().renderLandscape3d().write(o0)\n"
+    "render(o0)\n"
+)
+
+
+def _producers(graph):
+    produced = set()
+    for p in graph["passes"]:
+        produced.update((p.get("outputs") or {}).values())
+    return produced
+
+
+class GeometryBindingContractTests(unittest.TestCase):
+    """Every geometry binding must resolve to a texture some pass writes."""
+
+    def test_declared_but_unemitted_geometry_is_not_adopted(self):
+        graph = compile_graph(_UNDECLARED_GEO)
+        landscape = _landscape(_passes(graph))
+        produced = _producers(graph)
+        self.assertEqual(landscape["inputs"]["analyticalGeo"], "node_1_geoBuffer")
+        self.assertIn(landscape["inputs"]["analyticalGeo"], produced)
+        # The filter's phantom atlas is never bound nor produced.
+        self.assertNotIn("node_2_geoBuffer", landscape["inputs"].values())
+        self.assertNotIn("node_2_geoBuffer", produced)
+
+    def test_geometry_passthrough_filter_still_forwards(self):
+        graph = compile_graph(_GEO_PASSTHROUGH)
+        landscape = _landscape(_passes(graph))
+        self.assertEqual(landscape["inputs"]["analyticalGeo"], "node_1_geoBuffer")
+        self.assertIn("node_1_geoBuffer", _producers(graph))
+
+    def test_geometry_binding_precedes_its_reader(self):
+        graph = compile_graph(_UNDECLARED_GEO)
+        passes = graph["passes"]
+        producer = next(p for p in passes if "node_1_geoBuffer" in (p.get("outputs") or {}).values())
+        reader = _landscape(_passes(graph))
+        self.assertLess(passes.index(producer), passes.index(reader))
+
+
 if __name__ == "__main__":
     unittest.main()
