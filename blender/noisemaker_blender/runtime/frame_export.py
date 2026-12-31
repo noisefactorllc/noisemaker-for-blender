@@ -94,6 +94,11 @@ class FrameExportQueue:
             return False
         if self._closed or not self._configured:
             return False
+        if not record["pending"]:
+            # A reentrant configure()/close() from begin() released and
+            # destroyed this record's slot, so the frame is already accounted
+            # for as dropped and can never reach its callback.
+            return False
         self.stats["accepted"] += 1
         return True
 

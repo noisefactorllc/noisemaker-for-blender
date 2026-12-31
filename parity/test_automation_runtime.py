@@ -163,6 +163,21 @@ class AutomationRuntimeTests(unittest.TestCase):
 
         self.assertEqual(0, resolve_uniform_value(cyclic, 0.5))
 
+    def test_boolean_osc_type_is_rejected_for_carriers_and_rate_modulators(self):
+        # ``True == 1`` and ``range(5)`` contains ``True``, so a boolean
+        # oscType must never select linear (1) — at the carrier position or as
+        # an integrated rate modulator, which would otherwise build a linear
+        # ramp from a flag.
+        unknown_rate = resolve_uniform_value(oscillator(2, speed=oscillator(9)), 0.3)
+        self.assertEqual(0, unknown_rate)
+        for flag in (True, False):
+            with self.subTest(oscType=flag):
+                self.assertEqual(0, resolve_uniform_value(oscillator(flag), 0.3))
+                self.assertEqual(
+                    unknown_rate,
+                    resolve_uniform_value(oscillator(2, speed=oscillator(flag)), 0.3),
+                )
+
     def test_eight_nested_rate_modulators_stay_bounded_and_deterministic(self):
         rate = oscillator(0)
         for _ in range(7):

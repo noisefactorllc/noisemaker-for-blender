@@ -157,6 +157,38 @@ class FrameExportQueueTests(unittest.TestCase):
         })
         self.assertIsNone(queue.adapter)
 
+    def test_enqueue_reports_failure_when_begin_reentrantly_reconfigures(self):
+        # configure() inside begin() releases the in-flight record and destroys
+        # its slot, so the frame can never be read; reporting success would
+        # promise a callback that never runs.
+        adapter = FakeAdapter()
+        queue = FrameExportQueue(adapter, slots=2)
+        queue.configure({"width": 1})
+        delivered = []
+        original_begin = adapter.begin
+
+        def reconfiguring_begin(slot, texture_id, timestamp):
+            original_begin(slot, texture_id, timestamp)
+            adapter.begin = original_begin
+            queue.configure({"width": 2})
+
+        adapter.begin = reconfiguring_begin
+
+        self.assertFalse(queue.enqueue("orphaned", 1, lambda *frame: delivered.append(frame)))
+        self.assertEqual(queue.stats, {
+            "accepted": 0, "dropped": 1, "completed": 0, "failed": 0,
+        })
+
+        for slot in adapter.slots:
+            slot["ready"] = True
+        queue.poll()
+
+        self.assertEqual(delivered, [])
+        self.assertEqual(queue.stats, {
+            "accepted": 0, "dropped": 1, "completed": 0, "failed": 0,
+        })
+        self.assertTrue(queue.available)
+
     def test_poll_stops_when_adapter_poll_reentrantly_closes_queue(self):
         class ClosingAdapter(FakeAdapter):
             def poll(self, slot):

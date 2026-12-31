@@ -237,8 +237,13 @@ def _osc_primitive(osc_type, value):
 
 
 def _can_integrate_oscillator_exactly(config):
+    osc_type = config.get("oscType")
     return (
-        config.get("oscType") in range(5)
+        # ``True in range(5)`` is true because ``True == 1``; a boolean
+        # oscType must fall back to the evaluated path, which rejects it, so
+        # an integrated rate modulator cannot silently become a linear ramp.
+        not isinstance(osc_type, bool)
+        and osc_type in range(5)
         and all(_finite_number(config.get(field)) for field in ("min", "max", "speed", "offset", "seed"))
     )
 
@@ -320,6 +325,11 @@ def _evaluate_oscillator(
         phase = normalized_time * (speed if _finite_number(speed) else 1)
     value = phase + offset
     osc_type = config.get("oscType")
+    if isinstance(osc_type, bool):
+        # ``True == 1`` (and ``range(5)`` contains ``True``), so a boolean
+        # oscType must be rejected before the numeric comparisons instead of
+        # silently selecting tri/square or integrating as a number.
+        osc_type = None
     if osc_type == 0:
         raw = _osc_sine(value)
     elif osc_type == 1:
