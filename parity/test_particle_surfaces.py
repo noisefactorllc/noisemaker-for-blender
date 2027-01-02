@@ -200,6 +200,81 @@ class ParticleSurfacesTests(unittest.TestCase):
         self.assertEqual(dep["inputs"]["rgbaTex"], rgba)
         self.assertNotIn("velTex", dep["inputs"])
 
+    def _behave_steps(self, source):
+        exp = expand(compile_dsl(source))
+        return [(p["inputs"], p["uniforms"]) for p in exp["passes"]
+                if p.get("effectFunc") == "behaveSurf" and p.get("name") == "step"]
+
+    _SURF_HEADER = "search user\nsrcTex().write(o1)\nsrcTex().write(o2)\n"
+
+    def test_labelled_emitters_do_not_share_surface_state(self):
+        src = (self._SURF_HEADER
+               + 'emitSurf(_id: "a", heightTex: o1, diffuseTex: o2).behaveSurf().write(o3)\n'
+               + 'emitSurf(_id: "b", heightTex: o2, diffuseTex: o1).behaveSurf().write(o4)\n'
+               + "render(o3)\n")
+        steps = self._behave_steps(src)
+        self.assertEqual(len(steps), 2)
+        self.assertEqual(steps[0][0]["h"], "global_o1")
+        self.assertEqual(steps[0][0]["d"], "global_o2")
+        self.assertEqual(steps[1][0]["h"], "global_o2")
+        self.assertEqual(steps[1][0]["d"], "global_o1")
+
+    def test_inherited_surfaces_survive_unrelated_filter_steps(self):
+        src = (self._SURF_HEADER.replace("search user", "search user, filter")
+               + "emitSurf(heightTex: o1, diffuseTex: o2).blur().behaveSurf()"
+               + "  .behaveSurf().write(o3)\nrender(o3)\n")
+        steps = self._behave_steps(src)
+        self.assertEqual(len(steps), 2)
+        for inputs, uniforms in steps:
+            self.assertEqual(inputs["h"], "global_o1")
+            self.assertEqual(inputs["d"], "global_o2")
+            self.assertEqual(uniforms["fieldActive"], 1)
+            self.assertEqual(uniforms["diffuseActive"], 1)
+
+    def test_surface_activity_flag_tracks_none_binding(self):
+        for height, diffuse in (("o1", "o2"), ("none", "o2"), ("o1", "none"),
+                                ("none", "none"), ('"none"', '"none"')):
+            with self.subTest(heightTex=height, diffuseTex=diffuse):
+                src = (self._SURF_HEADER
+                       + "emitSurf(heightTex: %s, diffuseTex: %s).behaveSurf()"
+                         ".write(o3)\nrender(o3)\n" % (height, diffuse))
+                steps = self._behave_steps(src)
+                self.assertEqual(len(steps), 1)
+                inputs, uniforms = steps[0]
+                self.assertEqual(uniforms["fieldActive"], 0 if inputs["h"] == "none" else 1)
+                self.assertEqual(uniforms["diffuseActive"], 0 if inputs["d"] == "none" else 1)
+
+    def test_per_step_surface_override_reverts_to_the_emitter_default(self):
+        src = (self._SURF_HEADER
+               + "emitSurf(heightTex: o1).write(o3).behaveSurf(heightTex: o2)"
+                 ".behaveSurf().write(o4)\nrender(o4)\n")
+        steps = self._behave_steps(src)
+        self.assertEqual(len(steps), 2)
+        self.assertEqual(steps[0][0]["h"], "global_o2")
+        self.assertEqual(steps[1][0]["h"], "global_o1")
+        self.assertEqual(steps[1][1]["fieldActive"], 1)
+
+    def test_emitter_without_surface_args_binds_no_caller_surface(self):
+        # The compiler implicitly feeds a caller/output surface into a plain
+        # surface global. A particle emitter must not inherit that: its
+        # stateSize-named global_xyz is emitter-owned scratch, and binding a
+        # chain surface would both sample the wrong texture and report the
+        # field as active when nothing was authored.
+        for label, src in (
+            ("no arguments", "emitSurf().behaveSurf()"),
+            ("diffuse only", "emitSurf(diffuseTex: o2).behaveSurf()"),
+        ):
+            with self.subTest(case=label):
+                steps = self._behave_steps(
+                    self._SURF_HEADER + src + ".write(o3)\nrender(o3)\n")
+                self.assertEqual(len(steps), 1)
+                inputs, uniforms = steps[0]
+                self.assertEqual(inputs["h"], "none")
+                self.assertEqual(uniforms["fieldActive"], 0)
+                self.assertEqual(inputs["d"], "none" if label == "no arguments" else "global_o2")
+                self.assertEqual(uniforms["diffuseActive"], 0 if label == "no arguments" else 1)
+
+
 
 if __name__ == "__main__":
     unittest.main()

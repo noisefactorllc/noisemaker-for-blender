@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender"))
 
 from noisemaker_blender.compiler import compile_graph  # noqa: E402
+from noisemaker_blender.compiler.compiler import CompilationError  # noqa: E402
+from noisemaker_blender.runtime.pipeline import resolve_dimension as pipeline_resolve  # noqa: E402
 from noisemaker_blender.runtime.graph_loader import Graph  # noqa: E402
 from noisemaker_blender.runtime.pipeline import FrameStepper  # noqa: E402
 from noisemaker_blender.runtime.session import Program, RenderSession  # noqa: E402
@@ -202,6 +204,93 @@ class ParticleStateSizeTests(unittest.TestCase):
                     sys.modules.pop(key, None)
                 else:
                     sys.modules[key] = prev
+
+    def test_authored_state_size_is_rounded_floor_limited_and_device_clamped(self):
+        header = "search synth, render, points\n"
+        cases = {
+            "0": 64, "-5": 64, "1": 64, "64": 64, "65": 65,
+            "64.5": 65, "100.5": 101, "2047": 2047, "2048": 2048, "2049": 2048,
+        }
+        for authored, expected in cases.items():
+            with self.subTest(stateSize=authored):
+                source = header + (
+                    "noise().pointsEmit(stateSize: %s)"
+                    ".pointsRender().write(o0)\nrender(o0)" % authored)
+                graph = Graph(compile_graph(source))
+                backend = RecordingBackend()
+                FrameStepper(backend, graph)
+                self.assertEqual(backend.uniforms["stateSize_node_1"], expected)
+                self.assertEqual(backend.uniforms["stateSize"], expected)
+                width = graph.data["textures"]["global_xyz_node_1"]["width"]
+                self.assertEqual(width["param"], "stateSize_node_1")
+                self.assertEqual(
+                    pipeline_resolve(width, 256, backend.uniforms), expected)
+
+    def test_authored_state_size_beyond_transport_bound_is_rejected(self):
+        source = ("search synth, render, points\n"
+                  "noise().pointsEmit(stateSize: 16777216)"
+                  ".pointsRender().write(o0)\nrender(o0)")
+        with self.assertRaisesRegex(CompilationError, "stateSize"):
+            compile_graph(source)
+
+    def test_authored_state_size_bound_is_symmetric_and_excludes_the_edge(self):
+        # DISCRETE_INT_LIMIT is 2**24 and the contract is strict |value| < limit,
+        # so both edges reject while the largest interior integer is accepted.
+        header = "search synth, render, points\n"
+        for authored in ("16777216", "-16777216", "16777215.9"):
+            with self.subTest(stateSize=authored):
+                source = header + (
+                    "noise().pointsEmit(stateSize: %s)"
+                    ".pointsRender().write(o0)\nrender(o0)" % authored)
+                with self.assertRaisesRegex(CompilationError, "stateSize"):
+                    compile_graph(source)
+
+    def test_function_state_size_keeps_each_scope_independent(self):
+        source = ("search synth, render, points\n"
+                  "noise(seed: 1).pointsEmit(stateSize: () => 128)"
+                  ".pointsBillboardRender().write(o0)\n"
+                  "noise(seed: 2).pointsEmit(stateSize: () => 512)"
+                  ".pointsBillboardRender().write(o1)\n"
+                  "render(o0)")
+        graph = Graph(compile_graph(source))
+        backend = RecordingBackend()
+        FrameStepper(backend, graph)
+        self.assertEqual(backend.uniforms["stateSize_node_1"], 128)
+        self.assertEqual(backend.uniforms["stateSize_node_5"], 512)
+        for render_pass in graph.passes:
+            uniforms = render_pass.get("uniforms", {})
+            for scope, expected in (("stateSize_node_1", 128),
+                                    ("stateSize_node_5", 512)):
+                if scope in uniforms:
+                    self.assertEqual(uniforms[scope], expected)
+                    if "stateSize" in uniforms:
+                        self.assertEqual(uniforms["stateSize"], expected)
+
+    def test_frame_function_state_size_clamps_after_rounding(self):
+        header = "search synth, render, points\n"
+        cases = {"() => 100.5": 101, "() => 2049": 2048,
+                 "() => 16777215": 2048, "() => 16777216": 2048}
+        for expression, expected in cases.items():
+            with self.subTest(stateSize=expression):
+                source = header + (
+                    "noise().pointsEmit(stateSize: %s)"
+                    ".pointsRender().write(o0)\nrender(o0)" % expression)
+                backend = RecordingBackend()
+                FrameStepper(backend, Graph(compile_graph(source)))
+                self.assertEqual(backend.uniforms["stateSize_node_1"], expected)
+                self.assertEqual(backend.uniforms["stateSize"], expected)
+
+    def test_frame_function_state_size_rejects_nonfinite_values(self):
+        header = "search synth, render, points\n"
+        for expression in ("() => 1/0", "() => 0/0"):
+            with self.subTest(stateSize=expression):
+                source = header + (
+                    "noise().pointsEmit(stateSize: %s)"
+                    ".pointsRender().write(o0)\nrender(o0)" % expression)
+                with self.assertRaisesRegex(
+                        ValueError, "invalid discrete integer frame value"):
+                    FrameStepper(RecordingBackend(), Graph(compile_graph(source)))
+
 
 
 if __name__ == "__main__":
