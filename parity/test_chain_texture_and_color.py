@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / "blender"))
 from noisemaker_blender.compiler import (  # noqa: E402
     compile,
     compile_graph,
+    draws,
 )
 
 SEARCH = "search synth, filter, mixer\n"
@@ -43,6 +44,36 @@ CHAIN_TEXTURE = (
 )
 
 AUTHORED_COLOR = "solid(vec3(0.1, 0.2, 0.3)).write(o0)\nrender(o0)"
+
+TWO_SOLIDS = (
+    "solid(vec3(0.1, 0.2, 0.3)).write(o0)\n"
+    "solid(vec3(0.7, 0.8, 0.9)).write(o1)\n"
+    "render(o0)"
+)
+
+# A captured chain rebound to itself, then used as the texture argument.
+REBOUND_TEXTURE = (
+    "let c = noise().blur()\n"
+    "let c = c\n"
+    "solid().blendMode(c).write(o0)\n"
+)
+
+
+def _noise_seed(key):
+    """The inherited noise seed for ``key`` under ``seed 7``, recomputed."""
+    return draws.integer(
+        draws.draw(7, "%s/synth.noise@noise_1/seed/inherit" % key), 1, 100)
+
+
+def rebind_seed():
+    """Seed of the declaration draw that the self-rebind must replay."""
+    return _noise_seed("let:c")
+
+
+def inline_seed():
+    """Seed of an unbound ``noise()`` occurrence: the plausible-wrong value."""
+    return _noise_seed("synth.noise@noise_1")
+
 
 
 def graph_of(body):
@@ -137,6 +168,37 @@ class ChainTextureArgumentTests(unittest.TestCase):
         blend = passes_for(graph, "blendMode")[0]
         self.assertEqual(producer_of(graph, blend["inputs"]["tex"])["func"], "blur")
         self.assertEqual([p["func"] for p in graph["passes"]].count("noise"), 2)
+
+    def test_self_rebound_chain_keeps_its_blur_surface(self):
+        # A ``let c = c`` self-rebind replays the same Chain (validator §2.10),
+        # so blendMode must still sample the blur temp, not the solid, and the
+        # traced noise seed must stay the declaration draw.  The expected seed
+        # is recomputed from the draw primitive (83 in this scope) instead of
+        # being copied from the compiler; the inline control below draws 8, so
+        # a resolver that loses the declaration site shows up here.
+        graph = graph_of(REBOUND_TEXTURE + "render(o0)")
+        blends = passes_for(graph, "blendMode")
+        self.assertEqual(len(blends), 1)
+        blend = blends[0]
+        self.assertEqual(blend["inputs"]["inputTex"], "node_0_out")
+        chain = trace_producers(graph, blend["inputs"]["tex"])
+        self.assertEqual([p["effectKey"] for p in chain],
+                         ["filter.blur", "filter.blur", "synth.noise"])
+        noise = chain[-1]
+        self.assertEqual(noise["uniforms"].get("seed"), rebind_seed())
+        self.assertEqual(noise["uniforms"].get("seed"), 83)
+        self.assertNotEqual(noise["uniforms"].get("seed"), inline_seed())
+
+    def test_self_rebind_does_not_double_the_blur_passes(self):
+        # The rebind must not re-expand the saved chain: the same program as
+        # test_blend_samples_the_blur_output_not_the_solid (three passes with
+        # two blurs) and exactly one render blit.
+        graph = graph_of(REBOUND_TEXTURE + "render(o0)")
+        self.assertEqual([p["func"] for p in graph["passes"]].count("blur"), 2)
+        self.assertEqual([p["func"] for p in graph["passes"]].count("noise"), 1)
+        blits = [p for p in graph["passes"] if p.get("func") == "blit"]
+        self.assertEqual(len(blits), 1)
+        self.assertEqual(blits[0]["outputs"]["color"], "global_o0")
 
 
 class AuthoredSolidColorTests(unittest.TestCase):
@@ -276,6 +338,40 @@ class AuthoredSolidColorTests(unittest.TestCase):
         self.assertNotIn(
             "S001",
             [d["code"] for d in compile(SEARCH + SEED + AUTHORED_COLOR)["diagnostics"]])
+
+    def test_authored_colors_do_not_bleed_between_chains(self):
+        # Two solid chains in one program keep their own colour arguments: the
+        # plan args, the pass uniform and the write target all pair up in
+        # source order.  A resolver that reuses one argument slot shows the
+        # first colour twice.
+        result = compile(SEARCH + SEED + TWO_SOLIDS)
+        self.assertEqual(result["diagnostics"], [])
+        colors = [[entry["args"].get("color")
+                   for entry in plan["chain"] if entry["op"] == "synth.solid"]
+                  for plan in result["plans"]]
+        self.assertEqual(colors, [[[0.1, 0.2, 0.3]], [[0.7, 0.8, 0.9]]])
+        self.assertEqual([plan["write"]["name"] for plan in result["plans"]], ["o0", "o1"])
+        graph = graph_of(TWO_SOLIDS)
+        self.assertEqual([p["uniforms"].get("color") for p in passes_for(graph, "solid")],
+                         [[0.1, 0.2, 0.3], [0.7, 0.8, 0.9]])
+
+    def test_color_survives_around_a_self_rebound_chain(self):
+        # The colour argument is still propagated when the texture argument is
+        # a chain rebound to itself: solid keeps [0.2, 0.4, 0.6] (not the grey
+        # default) while blendMode samples the blur temp at its declaration
+        # draw (83, recomputed above; the inline control is 8).
+        body = REBOUND_TEXTURE.replace(
+            "solid()", "solid(vec3(0.2, 0.4, 0.6))") + "render(o0)"
+        graph = graph_of(body)
+        solid = passes_for(graph, "solid")
+        self.assertEqual(len(solid), 1)
+        self.assertEqual(solid[0]["uniforms"]["color"], [0.2, 0.4, 0.6])
+        blend = passes_for(graph, "blendMode")[0]
+        self.assertEqual(blend["inputs"]["inputTex"], solid[0]["outputs"]["color"])
+        noise = trace_producers(graph, blend["inputs"]["tex"])[-1]
+        self.assertEqual(noise["effectKey"], "synth.noise")
+        self.assertEqual(noise["uniforms"].get("seed"), rebind_seed())
+        self.assertNotEqual(noise["uniforms"].get("seed"), inline_seed())
 
 
 if __name__ == "__main__":
